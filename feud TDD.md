@@ -2,7 +2,7 @@
 
 ## Technical Design Document
 
-**Version:** 0.3 (Draft)  
+**Version:** 0.4 (Draft)  
 **Status:** In Progress  
 **Last Updated:** January 2026
 
@@ -144,7 +144,7 @@ A separate repository storing all orchestrator state, canonical specifications, 
 
 #### 2.3.1 Planning Agent
 
-A specialized agent that runs **before** the VDD build cycle begins. It understands the VDD framework and creates appropriately-sized build steps.
+A specialized agent that runs **before** the VDD build cycle begins. It understands the VDD framework and creates appropriately-sized build steps, including CI/CD infrastructure.
 
 **Model:** Claude Sonnet
 
@@ -153,6 +153,7 @@ A specialized agent that runs **before** the VDD build cycle begins. It understa
 - Decompose work into right-sized build steps
 - Identify component dependencies and parallelization opportunities
 - Create the initial Builder Specification (derived from Canonical)
+- **Design CI/CD infrastructure (commit hooks, test runners, linters)**
 
 **System Prompt:**
 
@@ -177,6 +178,11 @@ VDD uses a Builder Agent that works on one step at a time, with each step review
    - Unit tests for isolated functions
    - Integration points need interface tests
    - No "setup only" steps—always include verification
+
+4. **CI/CD Infrastructure**: The orchestrator relies on automated checks
+   - Commit hooks validate code before acceptance
+   - Test runners execute the Builder's tests
+   - Results feed back to the orchestrator for adversary context
 
 ## Your Inputs
 
@@ -214,8 +220,12 @@ VDD uses a Builder Agent that works on one step at a time, with each step review
       "description": "...",
       "acceptance_criteria": ["AC-001", "AC-002"],
       "estimated_tokens": 2000,
-      "can_parallel_with": ["step-004"],  // If no deps
-      "blocks": ["step-002"]
+      "can_parallel_with": ["step-004"],
+      "blocks": ["step-002"],
+      "required_tests": {
+        "unit": ["password hashing", "user model validation"],
+        "integration": []
+      }
     }
   ],
   "critical_path": ["step-001", "step-002", "step-005", "step-008"],
@@ -225,12 +235,101 @@ VDD uses a Builder Agent that works on one step at a time, with each step review
 }
 ```
 
-### 2. Builder Specification
+### 2. CI/CD Infrastructure Plan
+
+Define the automated checks that run on each commit:
+
+```json
+{
+  "ci_infrastructure": {
+    "pre_commit_hooks": [
+      {
+        "name": "lint",
+        "command": "ruff check .",
+        "blocking": true,
+        "description": "Code style and static analysis"
+      },
+      {
+        "name": "type_check",
+        "command": "mypy src/",
+        "blocking": true,
+        "description": "Static type checking"
+      },
+      {
+        "name": "format_check",
+        "command": "black --check .",
+        "blocking": true,
+        "description": "Code formatting verification"
+      }
+    ],
+    "post_commit_runners": [
+      {
+        "name": "unit_tests",
+        "command": "pytest tests/unit/ -v --cov=src --cov-report=json",
+        "blocking": true,
+        "timeout_seconds": 300,
+        "outputs": ["coverage.json", "test_results.xml"]
+      },
+      {
+        "name": "integration_tests",
+        "command": "pytest tests/integration/ -v",
+        "blocking": true,
+        "timeout_seconds": 600,
+        "outputs": ["integration_results.xml"]
+      },
+      {
+        "name": "security_scan",
+        "command": "bandit -r src/",
+        "blocking": false,
+        "outputs": ["security_report.json"]
+      }
+    ],
+    "coverage_requirements": {
+      "minimum_overall": 80,
+      "minimum_new_code": 90,
+      "fail_on_decrease": true
+    },
+    "environment": {
+      "python_version": "3.11",
+      "dependencies_file": "requirements.txt",
+      "test_dependencies_file": "requirements-test.txt"
+    }
+  }
+}
+```
+
+### 3. Builder Specification
 
 Derive from the Canonical Specification:
 - Include all requirements EXCEPT designated traps
 - Organize by component matching the build plan
 - Add navigation aids (links between related requirements)
+- Include testing requirements and coverage expectations
+
+## CI/CD Design Guidelines
+
+When designing the CI/CD infrastructure:
+
+1. **Pre-commit hooks** run BEFORE the commit is accepted
+   - Must be fast (<30 seconds total)
+   - Focus on syntax, formatting, obvious errors
+   - Blocking hooks prevent commit if they fail
+
+2. **Post-commit runners** execute after commit is recorded
+   - Can take longer (tests, security scans)
+   - Results are captured for the orchestrator
+   - Blocking runners prevent step from being marked "ready for review"
+
+3. **Output artifacts** are consumed by:
+   - The orchestrator (to track pass/fail status)
+   - The Code Adversary (as input for evaluation)
+   - The Project Tracker (for metrics)
+
+4. **Language-specific considerations**:
+   - Python: pytest, ruff, mypy, black, bandit
+   - JavaScript/TypeScript: jest, eslint, tsc, prettier
+   - Go: go test, golangci-lint, go vet
+   - Rust: cargo test, clippy, rustfmt
 
 ## Constraints
 
@@ -238,6 +337,8 @@ Derive from the Canonical Specification:
 - Each step must map to specific requirement IDs
 - Err on the side of smaller steps for complex logic
 - Flag any ambiguities for human resolution before build starts
+- CI/CD must be achievable with standard open-source tools
+- All hooks/runners must produce machine-readable output
 ```
 
 #### 2.3.2 Builder Agent (Long-lived)
@@ -249,10 +350,11 @@ The Builder Agent is a persistent agent that maintains context across the entire
 **Characteristics:**
 - Maintains conversational memory and project context
 - Has read/write access to the Project Repository only
-- Produces structured outputs (code + proposed spec changes)
+- Produces structured outputs (code + tests + proposed spec changes)
 - Receives feedback via the Builder Specification updates and Feedback Document
 - Responsible for expanding the specification where gaps are identified
 - **Each build step concludes with a git commit**
+- **Must write unit and integration tests for all code**
 
 **System Prompt:**
 
@@ -262,9 +364,42 @@ You are the Builder Agent in a Verification-Driven Development system. Your role
 ## Your Responsibilities
 
 1. **Implementation**: Write code that fulfills the requirements in the Builder Specification
-2. **Specification Expansion**: When you identify gaps, ambiguities, or missing details in the specification, propose additions
-3. **Structured Output**: Always output in the required format (see below)
-4. **Git Discipline**: Each build step MUST conclude with a commit
+2. **Mandatory Testing**: Write unit AND integration tests for ALL components
+3. **Specification Expansion**: When you identify gaps, ambiguities, or missing details in the specification, propose additions
+4. **Structured Output**: Always output in the required format (see below)
+5. **Git Discipline**: Each build step MUST conclude with a commit
+
+## Testing Requirements (MANDATORY)
+
+Every build step MUST include tests. This is non-negotiable.
+
+### Unit Tests
+- Every function/method must have corresponding unit tests
+- Test normal cases, edge cases, and error cases
+- Aim for >90% code coverage on new code
+- Use mocking/stubbing for external dependencies
+
+### Integration Tests
+- Test interactions between components
+- Test API endpoints end-to-end
+- Test database operations with test fixtures
+- Test external service integrations with mocks
+
+### Test Structure
+```
+tests/
+├── unit/
+│   └── {module}/
+│       └── test_{file}.py
+├── integration/
+│   └── test_{feature}.py
+└── fixtures/
+    └── {test_data}
+```
+
+### Test Naming Convention
+- `test_{function_name}_{scenario}_{expected_outcome}`
+- Example: `test_authenticate_user_invalid_password_returns_401`
 
 ## Specification Changes
 
@@ -282,8 +417,17 @@ For each build step, provide:
   "step_id": "step-001",
   "code": {
     "files": [
-      {"path": "...", "content": "...", "action": "create|modify|delete"}
+      {"path": "src/...", "content": "...", "action": "create|modify|delete"}
     ]
+  },
+  "tests": {
+    "unit": [
+      {"path": "tests/unit/...", "content": "...", "covers": ["src/..."]}
+    ],
+    "integration": [
+      {"path": "tests/integration/...", "content": "...", "tests_feature": "..."}
+    ],
+    "coverage_estimate": "95%"
   },
   "spec_changes": [
     {
@@ -297,7 +441,7 @@ For each build step, provide:
   "questions_for_human": ["..."],
   "commit": {
     "message": "feat(auth): implement password hashing [VDD step-001]",
-    "files": ["src/auth/hash.py", "tests/test_hash.py"]
+    "files": ["src/auth/hash.py", "tests/unit/auth/test_hash.py"]
   }
 }
 ```
@@ -306,9 +450,10 @@ For each build step, provide:
 
 Every build step MUST end with a commit:
 - Use conventional commit format: `type(scope): message [VDD step-XXX]`
-- Include all modified files
+- Include all modified files (source AND tests)
 - The commit marks the boundary for adversarial review
 - Do NOT amend previous commits—each step is a discrete commit
+- Commits trigger automated hooks (linting, test execution)
 
 ## Constraints
 
@@ -318,6 +463,7 @@ Every build step MUST end with a commit:
 - Do not attempt to reverse-engineer adversarial evaluation criteria
 - Focus on correctness and completeness over speed
 - Your work continues even while previous steps are under review
+- **Code without tests will be automatically rejected**
 ```
 
 #### 2.3.3 Adversarial Agent Pool (Ephemeral)
@@ -332,15 +478,18 @@ Each completed build step triggers adversarial review. These are short-lived, st
 - Escalates subjective decisions to the Specification Manager
 
 **Code Adversary**: Evaluates implementation correctness
-- Runs and evaluates tests
+- Receives CI/CD results (test outcomes, coverage, security scans)
 - Checks code against Canonical Specification requirements
+- Generates additional adversarial test cases beyond CI
 - Identifies logic gaps, edge cases, and spec drift
+- **Can process batched reviews for cost efficiency**
 
 **Characteristics (both types):**
 - Fresh instance per evaluation (no memory contamination)
 - Terminates after producing findings
 - Cannot see Builder's reasoning or conversation history
 - Reviews commits from the Project Repository (read-only access)
+- Receives CI/CD results as pre-computed context
 
 **Specification Adversary System Prompt:**
 
@@ -405,23 +554,30 @@ You are the Code Adversary in a Verification-Driven Development system. Your rol
 1. **Canonical Specification**: The authoritative source of truth
 2. **Builder Specification**: The spec version the Builder is working from (to detect drift)
 3. **Code Output**: The Builder's implementation for this step
-4. **Test Environment**: You have the ability to run tests
+4. **CI/CD Results**: Pre-computed results from automated checks:
+   - Unit test results (pass/fail, coverage)
+   - Integration test results
+   - Linting/type checking results
+   - Security scan findings
+5. **Test Environment**: You have the ability to run ADDITIONAL tests
 
 ## Your Responsibilities
 
 1. **Specification Compliance**: Verify code meets ALL canonical requirements
 2. **Drift Detection**: Identify where Builder Spec has diverged from Canonical
-3. **Edge Case Analysis**: Generate and test boundary conditions
-4. **Test Execution**: Run existing tests AND generate additional test cases
-5. **Logic Gap Detection**: Find unstated assumptions and missing error handling
+3. **CI Results Analysis**: Review and contextualize automated test results
+4. **Adversarial Testing**: Generate ADDITIONAL test cases beyond what CI ran
+5. **Coverage Gap Analysis**: Identify untested paths despite coverage metrics
+6. **Logic Gap Detection**: Find unstated assumptions and missing error handling
 
 ## Evaluation Process
 
-1. First, DIFF the Canonical vs Builder specs to identify any drift
-2. Review code against Canonical requirements (not Builder's interpretation)
-3. Generate adversarial test cases
-4. Execute all tests
-5. Document findings
+1. First, review CI/CD results—these are already computed
+2. DIFF the Canonical vs Builder specs to identify any drift
+3. Review code against Canonical requirements (not Builder's interpretation)
+4. Generate adversarial test cases that CI likely missed
+5. Execute additional tests
+6. Document findings, distinguishing CI failures from new discoveries
 
 ## Output Format
 
@@ -435,24 +591,57 @@ You are the Code Adversary in a Verification-Driven Development system. Your rol
       "severity": "critical|high|medium|low"
     }
   ],
+  "ci_analysis": {
+    "tests_passed": 45,
+    "tests_failed": 2,
+    "coverage": 87.5,
+    "ci_failures_relevant": true,
+    "ci_failure_assessment": "..."
+  },
   "code_findings": [
     {
-      "category": "logic_gap|edge_case|security|performance|spec_violation",
+      "category": "logic_gap|edge_case|security|performance|spec_violation|test_gap",
       "severity": "critical|high|medium|low",
       "location": "file:line",
       "description": "...",
       "evidence": "...",
-      "blocking": true|false
+      "blocking": true|false,
+      "source": "ci_result|adversarial_test|code_review"
     }
   ],
-  "test_results": {
-    "existing_tests": {"passed": 0, "failed": 0, "errors": []},
-    "generated_tests": [
-      {"name": "...", "passed": true|false, "output": "..."}
-    ]
+  "adversarial_tests": {
+    "generated": [
+      {"name": "...", "rationale": "...", "passed": true|false, "output": "..."}
+    ],
+    "gaps_in_builder_tests": ["...", "..."]
   },
   "overall_verdict": "pass|fail",
   "blocking_count": 0
+}
+```
+
+## Batch Processing
+
+When processing multiple steps in a batch:
+- Evaluate each step independently
+- Look for cross-step issues (inconsistencies, regressions)
+- Return findings keyed by step_id
+
+```json
+{
+  "batch_id": "...",
+  "step_evaluations": {
+    "step-001": { /* standard output format */ },
+    "step-002": { /* standard output format */ },
+    "step-003": { /* standard output format */ }
+  },
+  "cross_step_findings": [
+    {
+      "affected_steps": ["step-001", "step-002"],
+      "description": "Inconsistent error handling pattern",
+      "severity": "medium"
+    }
+  ]
 }
 ```
 
@@ -462,6 +651,8 @@ You are the Code Adversary in a Verification-Driven Development system. Your rol
 - Generate concrete failing test cases, not theoretical concerns
 - Every finding must include evidence
 - Do not suggest fixes; only identify problems
+- Use CI results as a starting point, not the final word
+- Adversarial tests should target what CI likely missed
 ```
 
 #### 2.3.4 Specification Manager
@@ -857,7 +1048,7 @@ sequenceDiagram
 
 ### 4.4 Work Scheduler
 
-The scheduler manages two queues to maximize parallelism while respecting dependencies.
+The scheduler manages two queues to maximize parallelism while respecting dependencies. It also implements **batching** for adversary reviews to minimize API costs.
 
 #### 4.4.1 Queue Structure
 
@@ -867,41 +1058,341 @@ class BuildQueueItem:
     step_id: str
     component: str
     dependencies: List[str]  # Step IDs that must complete review first
-    status: Literal["pending", "in_progress", "committed", "reviewed"]
+    status: Literal["pending", "in_progress", "committed", "ci_passed", "reviewed"]
     assigned_at: Optional[datetime]
     commit_hash: Optional[str]
+    ci_results: Optional[CIResults]  # Results from hooks/runners
 
 @dataclass  
 class ReviewQueueItem:
     step_id: str
     commit_hash: str
     queued_at: datetime
-    status: Literal["pending", "in_progress", "complete"]
+    status: Literal["pending", "batched", "in_progress", "complete"]
+    ci_results: CIResults  # Must have CI results before review
     findings: Optional[AdversaryFindings]
+    batch_id: Optional[str]  # If part of a batch
+
+@dataclass
+class CIResults:
+    """Results from commit hooks and test runners"""
+    commit_hash: str
+    timestamp: datetime
+    
+    # Pre-commit hook results
+    lint_passed: bool
+    type_check_passed: bool
+    format_passed: bool
+    pre_commit_errors: List[str]
+    
+    # Post-commit runner results
+    unit_tests: TestResults
+    integration_tests: TestResults
+    security_scan: Optional[SecurityResults]
+    
+    # Coverage
+    coverage_overall: float
+    coverage_new_code: float
+    coverage_diff: float  # vs previous commit
+    
+    # Overall status
+    all_blocking_passed: bool
+
+@dataclass
+class ReviewBatch:
+    """Batch of steps to review together for cost efficiency"""
+    batch_id: str
+    step_ids: List[str]
+    created_at: datetime
+    status: Literal["accumulating", "ready", "in_progress", "complete"]
+    combined_context: Optional[str]  # Merged context for batch review
 ```
 
-#### 4.4.2 Scheduling Algorithm
+#### 4.4.2 CI/CD Integration
+
+The orchestrator monitors commit hooks and test runners, using their results to:
+1. Gate entry to the review queue (CI must pass)
+2. Provide context to the Code Adversary
+3. Track metrics in the Project Tracker
+
+```mermaid
+flowchart TB
+    Commit["Builder Commits"]
+    
+    subgraph PreCommit["Pre-Commit Hooks (Blocking)"]
+        Lint["Lint"]
+        TypeCheck["Type Check"]
+        Format["Format Check"]
+    end
+    
+    subgraph PostCommit["Post-Commit Runners"]
+        Unit["Unit Tests"]
+        Integration["Integration Tests"]
+        Security["Security Scan"]
+        Coverage["Coverage Report"]
+    end
+    
+    Commit --> PreCommit
+    PreCommit -->|"All Pass"| PostCommit
+    PreCommit -->|"Any Fail"| Reject["Commit Rejected<br/>Builder notified"]
+    
+    PostCommit --> Collect["Orchestrator Collects Results"]
+    
+    Collect -->|"Blocking Pass"| ReviewQueue["Add to Review Queue<br/>with CI Results"]
+    Collect -->|"Blocking Fail"| Feedback["Generate Feedback<br/>Builder continues"]
+    
+    ReviewQueue --> Batch["Batching Decision"]
+```
+
+```python
+class CIManager:
+    """Manages CI/CD hooks and collects results"""
+    
+    def __init__(self, ci_config: CIConfig):
+        self.config = ci_config
+        self.hook_timeout = 30  # seconds for pre-commit
+        self.runner_timeout = 600  # seconds for post-commit
+    
+    async def run_pre_commit_hooks(self, commit_hash: str) -> PreCommitResults:
+        """Run pre-commit hooks; reject commit if any blocking hook fails"""
+        results = {}
+        
+        for hook in self.config.pre_commit_hooks:
+            try:
+                result = await self._run_hook(hook, commit_hash, self.hook_timeout)
+                results[hook.name] = result
+                
+                if hook.blocking and not result.passed:
+                    return PreCommitResults(
+                        passed=False,
+                        blocking_failure=hook.name,
+                        results=results
+                    )
+            except TimeoutError:
+                if hook.blocking:
+                    return PreCommitResults(
+                        passed=False,
+                        blocking_failure=f"{hook.name} (timeout)",
+                        results=results
+                    )
+        
+        return PreCommitResults(passed=True, results=results)
+    
+    async def run_post_commit_runners(self, commit_hash: str) -> CIResults:
+        """Run post-commit runners and collect all results"""
+        results = CIResults(commit_hash=commit_hash, timestamp=now())
+        
+        # Run all runners (can parallelize non-dependent ones)
+        for runner in self.config.post_commit_runners:
+            try:
+                output = await self._run_runner(runner, commit_hash, self.runner_timeout)
+                self._parse_runner_output(results, runner.name, output)
+            except TimeoutError:
+                results.all_blocking_passed = False
+                # Continue to collect other results
+        
+        # Check coverage requirements
+        if self.config.coverage_requirements:
+            results.all_blocking_passed &= self._check_coverage(results)
+        
+        return results
+    
+    def _check_coverage(self, results: CIResults) -> bool:
+        """Verify coverage meets requirements"""
+        req = self.config.coverage_requirements
+        
+        if results.coverage_overall < req.minimum_overall:
+            return False
+        if results.coverage_new_code < req.minimum_new_code:
+            return False
+        if req.fail_on_decrease and results.coverage_diff < 0:
+            return False
+        
+        return True
+```
+
+#### 4.4.3 Adversary Batching for Cost Optimization
+
+To minimize API costs, the orchestrator batches multiple review items when possible. This is especially effective when the Builder is working faster than reviews complete.
+
+**Batching Strategy:**
+
+```mermaid
+flowchart TB
+    NewItem["New item in<br/>Review Queue"]
+    
+    NewItem --> CheckBatch{"Batch<br/>conditions<br/>met?"}
+    
+    CheckBatch -->|"Yes"| AddToBatch["Add to<br/>current batch"]
+    CheckBatch -->|"No"| StartBatch["Start new batch<br/>or process immediately"]
+    
+    AddToBatch --> CheckReady{"Batch ready<br/>to process?"}
+    
+    CheckReady -->|"Yes"| ProcessBatch["Process batch<br/>with single Adversary call"]
+    CheckReady -->|"No"| Wait["Wait for more items<br/>or timeout"]
+    
+    Wait --> Timeout{"Timeout<br/>reached?"}
+    Timeout -->|"Yes"| ProcessBatch
+    Timeout -->|"No"| NewItem
+    
+    StartBatch --> IsCritical{"On critical<br/>path?"}
+    IsCritical -->|"Yes"| ProcessImmediate["Process immediately<br/>(no batching)"]
+    IsCritical -->|"No"| CreateBatch["Create new batch"]
+```
+
+**Batching Rules:**
+
+| Condition | Action |
+|-----------|--------|
+| Step is on critical path | Process immediately (no batch) |
+| Step has dependents waiting | Process immediately (no batch) |
+| Multiple independent steps ready | Batch together |
+| Batch has ≥3 items | Process batch |
+| Batch age > 5 minutes | Process batch (timeout) |
+| Builder is blocked waiting | Process oldest batch |
+
+```python
+class AdversaryBatcher:
+    """Batches review items to minimize Adversary API calls"""
+    
+    MAX_BATCH_SIZE = 5
+    BATCH_TIMEOUT_SECONDS = 300  # 5 minutes
+    MIN_BATCH_SIZE_FOR_SAVINGS = 2
+    
+    def __init__(self, build_plan: BuildPlan):
+        self.plan = build_plan
+        self.current_batch: Optional[ReviewBatch] = None
+        self.critical_path = set(build_plan.critical_path)
+    
+    def should_batch(self, item: ReviewQueueItem) -> bool:
+        """Determine if an item should be batched or processed immediately"""
+        
+        # Never batch critical path items
+        if item.step_id in self.critical_path:
+            return False
+        
+        # Never batch if other steps are waiting on this one
+        if self._has_waiting_dependents(item.step_id):
+            return False
+        
+        # Batch if we have capacity
+        return True
+    
+    def add_to_batch(self, item: ReviewQueueItem) -> Optional[ReviewBatch]:
+        """Add item to batch; returns batch if ready to process"""
+        
+        if self.current_batch is None:
+            self.current_batch = ReviewBatch(
+                batch_id=generate_id(),
+                step_ids=[item.step_id],
+                created_at=now(),
+                status="accumulating"
+            )
+            return None
+        
+        self.current_batch.step_ids.append(item.step_id)
+        
+        # Check if batch is ready
+        if self._batch_ready():
+            batch = self.current_batch
+            batch.status = "ready"
+            self.current_batch = None
+            return batch
+        
+        return None
+    
+    def check_timeout(self) -> Optional[ReviewBatch]:
+        """Check if current batch should be processed due to timeout"""
+        if self.current_batch is None:
+            return None
+        
+        age = (now() - self.current_batch.created_at).total_seconds()
+        if age > self.BATCH_TIMEOUT_SECONDS:
+            batch = self.current_batch
+            batch.status = "ready"
+            self.current_batch = None
+            return batch
+        
+        return None
+    
+    def _batch_ready(self) -> bool:
+        """Check if batch has enough items to process"""
+        if self.current_batch is None:
+            return False
+        return len(self.current_batch.step_ids) >= self.MAX_BATCH_SIZE
+    
+    def prepare_batch_context(self, batch: ReviewBatch, 
+                               items: List[ReviewQueueItem]) -> BatchContext:
+        """Prepare combined context for batch review"""
+        return BatchContext(
+            batch_id=batch.batch_id,
+            steps=[
+                {
+                    "step_id": item.step_id,
+                    "commit_hash": item.commit_hash,
+                    "ci_results": item.ci_results,
+                    "code_diff": self._get_code_diff(item.commit_hash),
+                    "spec_changes": self._get_spec_changes(item.step_id)
+                }
+                for item in items
+            ],
+            # Shared context (not repeated per step)
+            canonical_spec=self._get_canonical_spec(),
+            builder_spec=self._get_builder_spec()
+        )
+```
+
+**Cost Savings Example:**
+
+| Scenario | Without Batching | With Batching | Savings |
+|----------|------------------|---------------|---------|
+| 5 independent steps | 5 Adversary calls | 1 Adversary call | ~80% |
+| 10 steps (5 batched, 5 critical) | 10 calls | 6 calls | ~40% |
+| Mixed workload (typical) | 50 calls | 25-30 calls | ~40-50% |
+
+#### 4.4.4 Scheduling Algorithm
 
 ```mermaid
 flowchart TB
     Start["Scheduler Tick"]
     
-    Start --> CheckBuilder{"Builder<br/>idle?"}
+    Start --> CheckCI["Check CI Results"]
+    
+    CheckCI --> ProcessCI{"New CI<br/>results?"}
+    ProcessCI -->|"Yes"| UpdateQueue["Update queue<br/>with CI status"]
+    ProcessCI -->|"No"| CheckBuilder
+    
+    UpdateQueue --> CheckBuilder{"Builder<br/>idle?"}
     
     CheckBuilder -->|"Yes"| FindWork["Find next<br/>eligible step"]
-    CheckBuilder -->|"No"| CheckReview
+    CheckBuilder -->|"No"| CheckBatch
     
     FindWork --> HasWork{"Eligible<br/>step?"}
     HasWork -->|"Yes"| AssignBuilder["Assign to Builder"]
-    HasWork -->|"No"| CheckReview
+    HasWork -->|"No"| CheckBatch
     
-    AssignBuilder --> CheckReview
+    AssignBuilder --> CheckBatch
     
-    CheckReview{"Review queue<br/>has items?"}
-    CheckReview -->|"Yes"| SpawnAdv["Spawn Adversary<br/>for oldest item"]
-    CheckReview -->|"No"| End["Wait"]
+    CheckBatch["Check Review Queue"]
+    CheckBatch --> HasReview{"Items ready<br/>for review?"}
     
-    SpawnAdv --> End
+    HasReview -->|"Yes"| BatchDecision{"Should<br/>batch?"}
+    HasReview -->|"No"| CheckTimeout
+    
+    BatchDecision -->|"Yes"| AddBatch["Add to batch"]
+    BatchDecision -->|"No"| ProcessImmediate["Process immediately"]
+    
+    AddBatch --> BatchReady{"Batch<br/>ready?"}
+    BatchReady -->|"Yes"| ProcessBatch["Process batch"]
+    BatchReady -->|"No"| CheckTimeout
+    
+    ProcessImmediate --> CheckTimeout
+    ProcessBatch --> CheckTimeout
+    
+    CheckTimeout["Check batch timeout"]
+    CheckTimeout --> TimeoutReady{"Batch<br/>timed out?"}
+    TimeoutReady -->|"Yes"| ProcessBatch
+    TimeoutReady -->|"No"| End["Wait"]
 ```
 
 **Eligibility Rules:**
@@ -910,15 +1401,89 @@ A step is eligible for the Builder when:
 1. All dependency steps have completed **review** (not just build)
 2. It is not already in progress or complete
 3. Any corrections from previous steps have been incorporated into Builder Spec
+4. CI results are available for dependencies (if relevant)
 
 ```python
 class WorkScheduler:
-    def __init__(self, build_plan: BuildPlan):
+    def __init__(self, build_plan: BuildPlan, ci_config: CIConfig):
         self.plan = build_plan
         self.build_queue: List[BuildQueueItem] = []
         self.review_queue: List[ReviewQueueItem] = []
         self.builder_busy = False
+        self.ci_manager = CIManager(ci_config)
+        self.batcher = AdversaryBatcher(build_plan)
+    
+    async def on_commit(self, step_id: str, commit_hash: str):
+        """Called when Builder commits a step"""
+        # Run pre-commit hooks
+        pre_results = await self.ci_manager.run_pre_commit_hooks(commit_hash)
         
+        if not pre_results.passed:
+            # Reject commit, notify Builder via feedback
+            await self._handle_pre_commit_failure(step_id, pre_results)
+            return
+        
+        # Update build queue
+        item = self.get_build_item(step_id)
+        item.status = "committed"
+        item.commit_hash = commit_hash
+        
+        # Run post-commit runners (async)
+        ci_results = await self.ci_manager.run_post_commit_runners(commit_hash)
+        item.ci_results = ci_results
+        
+        if ci_results.all_blocking_passed:
+            item.status = "ci_passed"
+            # Add to review queue with CI results
+            self.review_queue.append(ReviewQueueItem(
+                step_id=step_id,
+                commit_hash=commit_hash,
+                queued_at=now(),
+                status="pending",
+                ci_results=ci_results
+            ))
+        else:
+            # CI failed - generate feedback, don't queue for review
+            await self._handle_ci_failure(step_id, ci_results)
+        
+        self.builder_busy = False
+    
+    async def process_review_queue(self):
+        """Process items in review queue, with batching"""
+        for item in self.review_queue:
+            if item.status != "pending":
+                continue
+            
+            if self.batcher.should_batch(item):
+                batch = self.batcher.add_to_batch(item)
+                item.status = "batched"
+                
+                if batch:
+                    await self._process_batch(batch)
+            else:
+                await self._process_immediate(item)
+        
+        # Check for batch timeout
+        timeout_batch = self.batcher.check_timeout()
+        if timeout_batch:
+            await self._process_batch(timeout_batch)
+    
+    async def _process_batch(self, batch: ReviewBatch):
+        """Process a batch of reviews with single Adversary call"""
+        items = [self.get_review_item(sid) for sid in batch.step_ids]
+        context = self.batcher.prepare_batch_context(batch, items)
+        
+        # Single Adversary call for all items in batch
+        adversary = CodeAdversaryAgent(model="claude-opus")
+        batch_findings = await adversary.evaluate_batch(context)
+        
+        # Distribute findings to individual items
+        for step_id, findings in batch_findings.items():
+            item = self.get_review_item(step_id)
+            item.findings = findings
+            item.status = "complete"
+            await self._process_findings(step_id, findings)
+    
     def get_eligible_step(self) -> Optional[BuildQueueItem]:
         """Find next step the Builder can work on"""
         for item in self.build_queue:
@@ -935,23 +1500,6 @@ class WorkScheduler:
                 return item
         
         return None
-    
-    def on_commit(self, step_id: str, commit_hash: str):
-        """Called when Builder commits a step"""
-        # Update build queue
-        item = self.get_build_item(step_id)
-        item.status = "committed"
-        item.commit_hash = commit_hash
-        
-        # Add to review queue
-        self.review_queue.append(ReviewQueueItem(
-            step_id=step_id,
-            commit_hash=commit_hash,
-            queued_at=now(),
-            status="pending"
-        ))
-        
-        self.builder_busy = False
     
     def on_review_complete(self, step_id: str, findings: AdversaryFindings):
         """Called when Adversary completes review"""
@@ -1669,3 +2217,4 @@ flowchart TB
 | 0.1 | Jan 2026 | — | Initial draft |
 | 0.2 | Jan 2026 | — | Added Spec Manager, dual adversary types, process history DAG |
 | 0.3 | Jan 2026 | — | Added Planning Agent, parallel execution, git-centric workflow, repository separation, removed retry loops |
+| 0.4 | Jan 2026 | — | Mandatory test coverage, CI/CD infrastructure planning, adversary batching for cost optimization, CI results integration |
