@@ -2,7 +2,7 @@
 
 ## Technical Design Document
 
-**Version:** 0.8 (Draft)
+**Version:** 0.9 (Draft)
 **Status:** In Progress
 **Last Updated:** January 18, 2026
 
@@ -20,6 +20,7 @@ VDD is used here as defined in https://gist.github.com/dollspace-gay/45c95ebfb5a
 |-------------------|-------------|
 | **[Feud_GUI_Design.md](./Feud_GUI_Design.md)** | GUI design, panels, and orchestrator API interface |
 | **[Feud_Benchmark_Specification.md](./Feud_Benchmark_Specification.md)** | TaskFlow benchmark project specification |
+| **[Feud_GitHub_Projects_Integration.md](./Feud_GitHub_Projects_Integration.md)** | Optional GitHub Projects integration for team collaboration |
 | **`prompts/`** | Agent system prompts (Planning, Builder, Adversaries, Spec Manager) |
 | **`schemas/`** | JSON schemas, SQL schema, KPI definitions, tracking dataclasses |
 | **`pseudocode/`** | Python implementation sketches (orchestrator, scheduler, GitHub sync, benchmark) |
@@ -943,37 +944,17 @@ The `_verify_isolation()` method must ensure the Builder Agent cannot access the
 
 **Recommended Approach:**
 
-For most deployments, **Unix Filesystem Permissions** provides sufficient isolation with minimal overhead:
+For most deployments, **Unix Filesystem Permissions** provides sufficient isolation with minimal overhead.
 
-```python
-def _verify_isolation(self):
-    """Ensure Builder cannot access orchestrator repo via Unix permissions"""
-    import os
-    import stat
-
-    # Check orchestrator repo is not readable by Builder's user
-    orch_stat = os.stat(self.orch_repo)
-
-    # Verify no world-read permissions
-    if orch_stat.st_mode & stat.S_IROTH:
-        raise IsolationError(
-            f"Orchestrator repo {self.orch_repo} has world-read permissions. "
-            "Run: chmod -R o-rwx {self.orch_repo}"
-        )
-
-    # Verify Builder user is not in orchestrator group
-    builder_groups = os.getgroups()
-    if orch_stat.st_gid in builder_groups:
-        raise IsolationError(
-            f"Builder user is in orchestrator group (gid={orch_stat.st_gid})"
-        )
-```
+**Implementation:** See [`pseudocode/context_manager.py`](./pseudocode/context_manager.py) - `_verify_isolation()` method
 
 For **higher-security environments** or **cross-platform deployments**, use separate containers with the orchestrator and builder running in isolated Docker containers communicating via a defined API.
 
 ### 4.7 History Manager
 
 The History Manager maintains a directed acyclic graph (DAG) of the entire build process.
+
+**Full Implementation:** See [`pseudocode/history_manager.py`](./pseudocode/history_manager.py)
 
 **Node Types:**
 
@@ -989,224 +970,18 @@ The History Manager maintains a directed acyclic graph (DAG) of the entire build
 | `human_decision` | Human resolves escalation | Decision, rationale |
 | `step_reviewed` | Step fully processed | Final status, findings summary |
 
-**Storage:**
-
-```python
-@dataclass
-class HistoryNode:
-    id: str
-    type: NodeType
-    timestamp: datetime
-    step_id: Optional[str]
-
-    # Payloads (type-specific)
-    payload: dict
-
-    # Document snapshots at this point
-    canonical_spec_hash: str
-    builder_spec_snapshot: str
-    commit_hash: Optional[str]
-
-    # Graph edges
-    parent_ids: List[str]
-
-class HistoryManager:
-    def __init__(self, orch_repo: Path, project_id: str):
-        self.storage_path = orch_repo / "projects" / project_id / "history"
-        self.dag_file = self.storage_path / "dag.json"
-        self.snapshots_dir = self.storage_path / "snapshots"
-
-    def record(self, node_type: NodeType, payload: dict,
-               step_id: Optional[str], parents: List[str]) -> str:
-        """Record a new node in the history DAG"""
-        node = HistoryNode(
-            id=generate_id(),
-            type=node_type,
-            timestamp=now(),
-            step_id=step_id,
-            payload=payload,
-            canonical_spec_hash=self._hash_canonical(),
-            builder_spec_snapshot=self._snapshot_builder_spec(),
-            parent_ids=parents
-        )
-
-        self._persist_node(node)
-        return node.id
-
-    def export_dag(self) -> dict:
-        """Export for visualization"""
-        nodes = self._load_all_nodes()
-        return {
-            "nodes": [asdict(n) for n in nodes],
-            "edges": [(p, n.id) for n in nodes for p in n.parent_ids]
-        }
-```
-
 ### 4.8 Core Orchestration Loop
 
-```python
-class VDDOrchestrator:
-    def __init__(self, project_id: str, config: Config):
-        self.project_id = project_id
-        self.config = config
+**Full Implementation:** See [`pseudocode/orchestrator.py`](./pseudocode/orchestrator.py)
 
-        # Paths
-        self.orch_repo = Path(config.orchestrator_repo)
-        self.proj_repo = Path(config.projects_root) / project_id
+The `VDDOrchestrator` class coordinates all agents and manages the build process:
 
-        # Managers
-        self.context_mgr = ContextManager(project_id, self.orch_repo, self.proj_repo)
-        self.history_mgr = HistoryManager(self.orch_repo, project_id)
-        self.scheduler = WorkScheduler(None)  # Initialized after planning
-        self.tracker = Tracker(self.orch_repo / "projects" / project_id / "tracker")
-
-        # Agents
-        self.planning_agent = PlanningAgent(model="claude-sonnet")
-        self.builder_agent = BuilderAgent(model="claude-opus")
-        self.spec_manager = SpecManagerAgent(model="claude-sonnet")
-
-    async def run_project(self, canonical_spec: str) -> ProjectResult:
-        # Phase 1: Planning
-        plan = await self._run_planning(canonical_spec)
-
-        # Phase 2: Build Loop
-        while not self.scheduler.all_complete():
-            await self._tick()
-
-        return ProjectResult(
-            status="complete",
-            history=self.history_mgr.export_dag(),
-            findings=self.tracker.export_all()
-        )
-
-    async def _run_planning(self, canonical_spec: str) -> BuildPlan:
-        """Run Planning Agent to create build plan"""
-        # Save canonical spec
-        self._save_canonical_spec(canonical_spec)
-
-        # Run planning
-        plan = await self.planning_agent.create_plan(canonical_spec)
-
-        # Derive and save builder spec
-        builder_spec = self.planning_agent.derive_builder_spec(canonical_spec, plan)
-        self._save_builder_spec(builder_spec)
-
-        # Initialize scheduler
-        self.scheduler = WorkScheduler(plan)
-
-        # Record in history
-        self.history_mgr.record("plan_created", {
-            "plan": asdict(plan),
-            "steps": len(plan.steps)
-        }, None, [])
-
-        return plan
-
-    async def _tick(self):
-        """Single iteration of the orchestration loop"""
-
-        # Check if Builder can take new work
-        if not self.scheduler.builder_busy:
-            next_step = self.scheduler.get_eligible_step()
-            if next_step:
-                await self._assign_to_builder(next_step)
-
-        # Check for completed commits to review
-        new_commits = await self._poll_for_commits()
-        for commit in new_commits:
-            self.scheduler.on_commit(commit.step_id, commit.hash)
-
-        # Process review queue
-        review_item = self.scheduler.get_next_review()
-        if review_item:
-            await self._run_review(review_item)
-
-    async def _assign_to_builder(self, step: BuildQueueItem):
-        """Assign a step to the Builder Agent"""
-        self.scheduler.builder_busy = True
-        step.status = "in_progress"
-        step.assigned_at = now()
-
-        self.history_mgr.record("step_assigned", {
-            "step_id": step.step_id
-        }, step.step_id, [self.history_mgr.current_head])
-
-        # Get context (Builder Spec + Feedback)
-        context = self.context_mgr.get_builder_context(step.step_id)
-
-        # Builder works asynchronously
-        await self.builder_agent.execute_step(step, context)
-
-    async def _run_review(self, review_item: ReviewQueueItem):
-        """Run adversarial review on a committed step"""
-        review_item.status = "in_progress"
-        step_id = review_item.step_id
-        commit_hash = review_item.commit_hash
-
-        # Get Builder's proposed spec changes from commit
-        spec_changes = self._extract_spec_changes(commit_hash)
-
-        # 1. Spec Adversary evaluates proposed changes
-        if spec_changes:
-            spec_adv = SpecAdversaryAgent(model="claude-opus")
-            spec_ctx = self.context_mgr.get_spec_adversary_context(
-                spec_changes, commit_hash
-            )
-            spec_eval = await spec_adv.evaluate(spec_ctx)
-
-            self.history_mgr.record("spec_eval", {
-                "evaluation": asdict(spec_eval)
-            }, step_id, [self.history_mgr.current_head])
-
-            # Handle escalations
-            if spec_eval.escalations:
-                decisions = await self._present_escalations(spec_eval.escalations)
-                spec_eval = apply_human_decisions(spec_eval, decisions)
-        else:
-            spec_eval = None
-
-        # 2. Code Adversary evaluates implementation
-        code_adv = CodeAdversaryAgent(model="claude-opus")
-        code_ctx = self.context_mgr.get_code_adversary_context(commit_hash)
-        code_eval = await code_adv.evaluate(code_ctx)
-
-        self.history_mgr.record("code_eval", {
-            "evaluation": asdict(code_eval)
-        }, step_id, [self.history_mgr.current_head])
-
-        # 3. Record findings
-        for finding in code_eval.findings:
-            self.tracker.record(finding)
-
-        # 4. Spec Manager processes everything
-        spec_mgr_result = await self.spec_manager.process(
-            spec_eval=spec_eval,
-            code_eval=code_eval,
-            step_id=step_id
-        )
-
-        # Apply approved spec changes to Builder Spec
-        if spec_mgr_result.builder_spec_updates:
-            self._apply_spec_updates(spec_mgr_result.builder_spec_updates)
-            self.history_mgr.record("spec_update", {
-                "updates": spec_mgr_result.builder_spec_updates
-            }, step_id, [self.history_mgr.current_head])
-
-        # Generate feedback document
-        self._save_feedback_doc(spec_mgr_result.feedback_document)
-        self.history_mgr.record("feedback_gen", {
-            "feedback": spec_mgr_result.feedback_document,
-            "verdict": spec_mgr_result.status.verdict
-        }, step_id, [self.history_mgr.current_head])
-
-        # Mark review complete
-        self.scheduler.on_review_complete(step_id, code_eval)
-        self.history_mgr.record("step_reviewed", {
-            "step_id": step_id,
-            "verdict": spec_mgr_result.status.verdict,
-            "proceed_to": spec_mgr_result.status.proceed_to
-        }, step_id, [self.history_mgr.current_head])
-```
+1. **Planning Phase:** Run Planning Agent to create build plan and derive Builder Spec
+2. **Build Loop:** Iterate until all steps are complete
+   - Assign eligible steps to Builder
+   - Poll for completed commits
+   - Run adversarial review on committed steps
+   - Process findings and update specifications
 
 ### 4.9 Orchestrator Testing Requirements
 
@@ -1241,47 +1016,7 @@ Maintain a regression suite that runs the benchmark project (TaskFlow) with know
 - Quality regressions (finding rate changes)
 - Behavior changes in edge cases
 
-```python
-# Example test structure
-class TestWorkScheduler:
-    def test_eligible_step_with_satisfied_dependencies(self):
-        """Step is eligible when all dependencies pass review"""
-        pass
-
-    def test_eligible_step_blocked_by_pending_dependency(self):
-        """Step not eligible if dependency still in review"""
-        pass
-
-    def test_eligible_step_blocked_by_failed_dependency(self):
-        """Step not eligible if dependency review found blocking issues"""
-        pass
-
-    def test_parallel_steps_from_independent_components(self):
-        """Independent components can have steps in parallel"""
-        pass
-
-class TestCIManager:
-    def test_pre_commit_hook_blocking_failure(self):
-        """Blocking hook failure rejects commit"""
-        pass
-
-    def test_post_commit_runner_timeout(self):
-        """Runner timeout marks CI as failed"""
-        pass
-
-    def test_coverage_requirement_enforcement(self):
-        """Coverage below threshold fails CI"""
-        pass
-
-class TestRepositoryIsolation:
-    def test_builder_cannot_read_canonical_spec(self):
-        """Builder context does not include canonical spec"""
-        pass
-
-    def test_builder_cannot_access_orchestrator_repo(self):
-        """Filesystem permissions prevent Builder access"""
-        pass
-```
+**Example Test Structure:** See [`pseudocode/test_structure.py`](./pseudocode/test_structure.py)
 
 ### 4.10 Escalation Handler
 
@@ -1289,14 +1024,16 @@ The Escalation Handler manages human decision points that arise during the VDD c
 
 #### 4.10.1 Escalation Types
 
-| Type | Trigger | Urgency | Default Timeout |
-|------|---------|---------|-----------------|
-| `spec_conflict` | Spec Adversary detects Builder proposal conflicts with Canonical | High | 4 hours |
-| `subjective_decision` | Ambiguous requirement interpretation | Medium | 24 hours |
-| `security_concern` | Code Adversary flags potential security issue | High | 2 hours |
-| `scope_change` | Builder proposes significant spec expansion | Medium | 24 hours |
-| `deadlock` | Builder and Adversary in unresolvable disagreement | High | 4 hours |
-| `resource_limit` | Token/cost budget approaching limit | Low | 48 hours |
+The system operates as a state machine and remains in its current state until a human decision is made. There are no automatic timeouts—work can proceed through steps that do not require human input while escalations remain pending.
+
+| Type | Trigger | Urgency |
+|------|---------|---------|
+| `spec_conflict` | Spec Adversary detects Builder proposal conflicts with Canonical | High |
+| `subjective_decision` | Ambiguous requirement interpretation | Medium |
+| `security_concern` | Code Adversary flags potential security issue | High |
+| `scope_change` | Builder proposes significant spec expansion | Medium |
+| `deadlock` | Builder and Adversary in unresolvable disagreement | High |
+| `resource_limit` | Token/cost budget approaching limit | Low |
 
 #### 4.10.2 File-Based Escalation (CLI/Headless)
 
@@ -1368,6 +1105,8 @@ The orchestrator can optionally notify the human of new escalations via:
 
 For GUI operation, escalations are exposed via the Orchestrator API.
 
+**Full Implementation:** See [`pseudocode/escalation_handler.py`](./pseudocode/escalation_handler.py)
+
 **Endpoints:**
 
 | Method | Endpoint | Description |
@@ -1378,72 +1117,15 @@ For GUI operation, escalations are exposed via the Orchestrator API.
 | `GET` | `/api/escalations/history` | List resolved escalations |
 | `WS` | `/ws/escalations` | WebSocket for real-time notifications |
 
-**Request/Response Schema:**
+#### 4.10.4 State Machine Behavior
 
-```python
-@dataclass
-class Escalation:
-    id: str
-    type: EscalationType
-    urgency: Literal["high", "medium", "low"]
-    created_at: datetime
-    timeout_at: datetime
-    step_id: str
-    context: str
-    options: List[EscalationOption]
-    status: Literal["pending", "resolved", "timed_out"]
+The system operates as a state machine. When an escalation is pending:
+- The system remains in its current state
+- Work continues on steps that do not depend on the escalation
+- No automatic timeouts are applied
+- The escalation remains pending until a human decision is made
 
-@dataclass
-class EscalationOption:
-    key: str  # "approve", "reject", "modify", "defer"
-    label: str
-    description: str
-    is_default: bool  # Applied on timeout
-
-@dataclass
-class EscalationResolution:
-    escalation_id: str
-    decision: str  # Option key
-    rationale: str
-    modifications: Optional[str]
-    resolved_by: str  # "human" or "timeout"
-    resolved_at: datetime
-```
-
-**WebSocket Events:**
-
-```json
-// New escalation created
-{
-    "event": "escalation.created",
-    "data": { "id": "ESC-001", "type": "spec_conflict", "urgency": "high" }
-}
-
-// Escalation approaching timeout
-{
-    "event": "escalation.timeout_warning",
-    "data": { "id": "ESC-001", "minutes_remaining": 30 }
-}
-
-// Escalation resolved
-{
-    "event": "escalation.resolved",
-    "data": { "id": "ESC-001", "decision": "approve", "resolved_by": "human" }
-}
-```
-
-#### 4.10.4 Timeout Behavior
-
-Each escalation type has a default action applied if the human doesn't respond:
-
-| Type | Default Action | Rationale |
-|------|----------------|-----------|
-| `spec_conflict` | `defer` | Don't make spec changes without human approval |
-| `subjective_decision` | `defer` | Pause work on ambiguous items |
-| `security_concern` | `reject` | Err on side of caution for security |
-| `scope_change` | `reject` | Don't expand scope without approval |
-| `deadlock` | `defer` | Requires human intervention |
-| `resource_limit` | `pause_project` | Stop before exceeding budget |
+This design ensures humans maintain control over important decisions without artificial time pressure.
 
 ### 4.11 Error Recovery & Rollback
 
@@ -1462,36 +1144,9 @@ The orchestrator must handle failures gracefully and provide mechanisms to recov
 
 #### 4.11.2 Automatic Recovery Mechanisms
 
-**Retry Policy:**
+**Retry Policy:** See [`pseudocode/error_recovery.py`](./pseudocode/error_recovery.py) - `RetryPolicy` and `with_retry()` function
 
-```python
-@dataclass
-class RetryPolicy:
-    max_attempts: int = 3
-    base_delay_seconds: float = 1.0
-    max_delay_seconds: float = 60.0
-    exponential_base: float = 2.0
-    retryable_exceptions: Tuple[Type[Exception], ...] = (
-        APITimeoutError,
-        RateLimitError,
-        ConnectionError,
-    )
-
-async def with_retry(func: Callable, policy: RetryPolicy):
-    """Execute function with retry logic"""
-    last_exception = None
-    for attempt in range(policy.max_attempts):
-        try:
-            return await func()
-        except policy.retryable_exceptions as e:
-            last_exception = e
-            delay = min(
-                policy.base_delay_seconds * (policy.exponential_base ** attempt),
-                policy.max_delay_seconds
-            )
-            await asyncio.sleep(delay)
-    raise MaxRetriesExceeded(last_exception)
-```
+The retry policy uses exponential backoff for transient failures (API timeouts, rate limits, connection errors).
 
 **Context Overflow Recovery:**
 
@@ -1505,31 +1160,7 @@ When an agent exceeds context limits:
 
 The orchestrator maintains checkpoints for state recovery.
 
-**Checkpoint Contents:**
-
-```python
-@dataclass
-class Checkpoint:
-    id: str
-    created_at: datetime
-    project_id: str
-
-    # State snapshots
-    build_queue_state: List[BuildQueueItem]
-    review_queue_state: List[ReviewQueueItem]
-    scheduler_state: SchedulerState
-
-    # Document hashes for integrity verification
-    canonical_spec_hash: str
-    builder_spec_hash: str
-
-    # Git state
-    project_repo_head: str
-    orchestrator_repo_head: str
-
-    # History DAG reference
-    history_dag_head: str
-```
+**Full Implementation:** See [`pseudocode/error_recovery.py`](./pseudocode/error_recovery.py) - `Checkpoint` dataclass
 
 **Checkpoint Triggers:**
 
@@ -1637,64 +1268,11 @@ The CLI provides commands for manual recovery:
 
 ### 4.12 Deployment Options
 
-The orchestrator can be deployed in several configurations depending on requirements for isolation, portability, and ease of setup.
+#### 4.12.1 Local Development with uv (Recommended)
 
-#### 4.12.1 Deployment Comparison
-
-| Aspect | Local (Native) | Local (uv/venv) | Docker Compose | Kubernetes |
-|--------|---------------|-----------------|----------------|------------|
-| **Setup Complexity** | Low | Low | Medium | High |
-| **Isolation** | OS-level only | Python env only | Container-level | Full namespace |
-| **Portability** | Platform-dependent | High (Python) | High (containers) | High (cloud-native) |
-| **Resource Overhead** | Minimal | Minimal | ~5-10% | ~10-20% |
-| **Multi-user Support** | Manual | Manual | Possible | Native |
-| **Recommended For** | Solo dev, testing | Solo dev, production | Team use | Enterprise |
-
-#### 4.12.2 Local Native Deployment
-
-Run directly on the host system using system Python.
-
-**Pros:**
-- Simplest setup
-- No containerization overhead
-- Direct filesystem access
-- Easy debugging
-
-**Cons:**
-- Weaker isolation (relies on Unix permissions)
-- Dependency conflicts with system Python
-- Platform-specific issues
-- Harder to reproduce environments
+Use `uv` for fast, reproducible Python environment management during development.
 
 **Setup:**
-```bash
-# Install dependencies
-pip install vdd-orchestrator
-
-# Configure
-export ANTHROPIC_API_KEY="sk-..."
-vdd init --project-dir ./my-project
-
-# Run
-vdd run
-```
-
-#### 4.12.3 Local with Environment Manager (Recommended for Development)
-
-Use `uv`, `poetry`, or `venv` for Python environment isolation.
-
-**Pros:**
-- Clean dependency isolation
-- Reproducible environments via lockfile
-- No container overhead
-- Fast iteration
-
-**Cons:**
-- Still relies on OS-level isolation for repositories
-- Manual environment activation
-- Doesn't isolate non-Python dependencies
-
-**Setup with uv (Recommended):**
 ```bash
 # Install uv if not present
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -1710,7 +1288,10 @@ uv run vdd init --project-dir ./my-project
 uv run vdd run
 ```
 
-**Setup with venv:**
+#### 4.12.2 Local Development with venv
+
+Alternative setup using standard Python venv:
+
 ```bash
 # Create virtual environment
 python -m venv .venv
@@ -1719,108 +1300,28 @@ source .venv/bin/activate
 # Install
 pip install vdd-orchestrator
 
+# Configure
+export ANTHROPIC_API_KEY="sk-..."
+vdd init --project-dir ./my-project
+
 # Run
 vdd run
 ```
 
-#### 4.12.4 Docker Compose (Recommended for Teams)
+#### 4.12.3 Docker Compose (Future)
 
-Run orchestrator and optional services in containers.
+Docker Compose configuration for team deployments will be added once local development is complete.
 
-**Pros:**
-- Strong isolation
-- Reproducible across machines
-- Easy service composition (SQLite → PostgreSQL, etc.)
-- Volume mounts for persistence
+**Configuration templates:** See [`pseudocode/docker_deployment.py`](./pseudocode/docker_deployment.py)
 
-**Cons:**
-- Container overhead
-- Docker installation required
-- Slightly more complex debugging
-- File permission mapping can be tricky
+#### 4.12.4 Resource Requirements
 
-**docker-compose.yml:**
-```yaml
-version: '3.8'
-
-services:
-  orchestrator:
-    image: vdd-orchestrator:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
-    environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - VDD_PROJECT_DIR=/projects/current
-      - VDD_ORCHESTRATOR_DIR=/orchestrator
-    volumes:
-      - ./projects:/projects
-      - ./orchestrator-data:/orchestrator
-      - /var/run/docker.sock:/var/run/docker.sock  # For running tests in containers
-    ports:
-      - "8080:8080"  # API/GUI port
-    user: "${UID}:${GID}"  # Match host user for file permissions
-
-  # Optional: Use PostgreSQL instead of SQLite for tracker
-  # postgres:
-  #   image: postgres:15
-  #   environment:
-  #     POSTGRES_DB: vdd_tracker
-  #     POSTGRES_USER: vdd
-  #     POSTGRES_PASSWORD: ${DB_PASSWORD}
-  #   volumes:
-  #     - postgres-data:/var/lib/postgresql/data
-
-volumes:
-  postgres-data:
-```
-
-**Dockerfile:**
-```dockerfile
-FROM python:3.11-slim
-
-WORKDIR /app
-
-# Install uv for fast dependency management
-RUN pip install uv
-
-# Copy dependency files
-COPY pyproject.toml uv.lock ./
-
-# Install dependencies
-RUN uv sync --frozen
-
-# Copy application
-COPY src/ ./src/
-
-# Create non-root user
-RUN useradd -m vdd && chown -R vdd:vdd /app
-USER vdd
-
-ENTRYPOINT ["uv", "run", "vdd"]
-CMD ["run"]
-```
-
-#### 4.12.5 Environment Manager Comparison
-
-| Tool | Speed | Lockfile | Isolated Python | Best For |
-|------|-------|----------|-----------------|----------|
-| **uv** | Very Fast | Yes | Yes | Modern projects, CI/CD |
-| **poetry** | Medium | Yes | No (uses system) | Projects needing packaging |
-| **venv + pip** | Slow | Via pip-tools | No | Simplicity, compatibility |
-| **conda** | Slow | Yes | Yes | Data science, non-Python deps |
-| **pyenv + venv** | Medium | Via pip-tools | Yes | Multiple Python versions |
-
-**Recommendation:** Use `uv` for new projects due to its speed and modern lockfile support. For existing projects, continue with the current tool to avoid migration overhead.
-
-#### 4.12.6 Resource Requirements
-
-| Component | Minimum | Recommended | Notes |
-|-----------|---------|-------------|-------|
-| **CPU** | 2 cores | 4+ cores | Parallel adversary reviews benefit from more cores |
-| **Memory** | 4 GB | 8+ GB | LLM context preparation is memory-intensive |
-| **Disk** | 10 GB | 50+ GB | Process history grows; allow room for checkpoints |
-| **Network** | Stable | Low latency | API calls to LLM providers are latency-sensitive |
+| Component | Minimum | Recommended |
+|-----------|---------|-------------|
+| **CPU** | 2 cores | 4+ cores |
+| **Memory** | 4 GB | 8+ GB |
+| **Disk** | 10 GB | 50+ GB |
+| **Network** | Stable | Low latency |
 
 ### 4.13 Data Retention & Cleanup
 
@@ -1854,67 +1355,7 @@ The orchestrator generates substantial data over time. Clear retention policies 
 
 The orchestrator includes a cleanup daemon that enforces retention policies.
 
-```python
-@dataclass
-class RetentionConfig:
-    # Checkpoint retention
-    max_checkpoints: int = 10
-    keep_milestone_checkpoints: bool = True
-    checkpoint_max_age_days: int = 30
-
-    # Snapshot retention
-    snapshot_max_age_days: int = 30
-    keep_final_snapshots: bool = True
-
-    # Log retention
-    audit_log_max_age_days: int = 90
-    debug_log_max_age_days: int = 7
-
-    # Metrics retention
-    raw_metrics_max_age_days: int = 90
-    aggregate_metrics_forever: bool = True
-
-class CleanupDaemon:
-    def __init__(self, config: RetentionConfig, project_id: str):
-        self.config = config
-        self.project_id = project_id
-
-    async def run_cleanup(self) -> CleanupReport:
-        """Execute cleanup according to retention policy"""
-        report = CleanupReport()
-
-        report.checkpoints = await self._cleanup_checkpoints()
-        report.snapshots = await self._cleanup_snapshots()
-        report.logs = await self._cleanup_logs()
-        report.metrics = await self._cleanup_metrics()
-
-        return report
-
-    async def _cleanup_checkpoints(self) -> int:
-        """Remove old checkpoints, keeping milestones"""
-        checkpoints = self._list_checkpoints()
-
-        # Identify milestones (step completion, escalation resolution)
-        milestones = {cp.id for cp in checkpoints if cp.is_milestone}
-
-        # Sort by age, keep newest N plus milestones
-        to_keep = set()
-        non_milestones = [cp for cp in checkpoints if cp.id not in milestones]
-        non_milestones.sort(key=lambda cp: cp.created_at, reverse=True)
-        to_keep.update(cp.id for cp in non_milestones[:self.config.max_checkpoints])
-
-        if self.config.keep_milestone_checkpoints:
-            to_keep.update(milestones)
-
-        # Delete the rest
-        deleted = 0
-        for cp in checkpoints:
-            if cp.id not in to_keep:
-                self._delete_checkpoint(cp.id)
-                deleted += 1
-
-        return deleted
-```
+**Full Implementation:** See [`pseudocode/data_retention.py`](./pseudocode/data_retention.py) - `RetentionConfig` and `CleanupDaemon` classes
 
 #### 4.13.4 Manual Cleanup Commands
 
@@ -2226,155 +1667,19 @@ flowchart LR
 - `v_findings_by_category` - Finding counts by category
 - `v_spec_change_stats` - Spec change approval rate statistics
 
-### 5.3 Option B: GitHub Projects Integration (Recommended for Teams)
+### 5.3 Option B: GitHub Projects Integration (Optional)
 
-**Architecture:**
+GitHub Projects integration is an optional extension for team collaboration. This feature has been moved to a separate document:
 
-```mermaid
-flowchart LR
-    Orch["🎛️ Orchestrator"]
+**📄 [Feud_GitHub_Projects_Integration.md](./Feud_GitHub_Projects_Integration.md)**
 
-    subgraph Local["Local Cache"]
-        Cache[("🗄️ SQLite Cache")]
-    end
+The GitHub integration document covers:
+- Architecture and sync flow diagrams
+- Bidirectional sync operations (VDD ↔ GitHub)
+- Setup requirements and configuration
+- Testing requirements
 
-    subgraph GitHub["GitHub Projects"]
-        Board["📋 Project Board"]
-        Issues["🎫 Issues"]
-    end
-
-    Orch --> Cache
-    Cache -->|"sync"| Board
-    Cache -->|"create"| Issues
-    Board -->|"updates"| Cache
-```
-
-**Advantages:**
-- Purpose-built for human review and collaboration
-- Built-in views, filtering, and search
-- Native GitHub integration (links to commits, PRs)
-- Stakeholder visibility without tooling
-- Mobile access
-
-#### 5.3.1 GitHub Integration Implementation
-
-**Full Implementation:** See [`pseudocode/github_sync.py`](./pseudocode/github_sync.py)
-
-The orchestrator uses a `GitHubProjectsSync` class to convert internal tracking objects to GitHub Issues and Project items.
-
-**Key Classes:**
-- `GitHubConfig` - Configuration for GitHub Projects integration (token, repo, field mappings)
-- `GitHubProjectsSync` - Main sync class that converts VDD objects to GitHub API calls
-- `RateLimiter` - Simple rate limiter for GitHub API calls
-
-**Key Methods:**
-- `create_finding_issue(finding)` - Convert Finding to GitHub Issue with labels and project board
-- `create_spec_change_issue(spec_change)` - Convert SpecChange to GitHub Issue
-- `post_step_summary(step_id, metrics)` - Post step metrics as issue comment
-- `sync_from_github()` - Pull status updates from GitHub back to local cache
-
-#### 5.3.2 Bidirectional Sync Operations
-
-**Full Implementation:** See [`pseudocode/github_sync.py`](./pseudocode/github_sync.py) - `GitHubSyncManager` class
-
-The GitHub sync supports both push (VDD → GitHub) and pull (GitHub → VDD) operations.
-
-**Push Operations (VDD → GitHub):**
-- `push_finding(finding)` - Create or update GitHub issue for a finding
-- `push_spec_change(spec_change)` - Create or update GitHub issue for a spec change
-- `push_step_metrics(step_id, metrics)` - Post metrics as comment on step tracking issue
-
-**Pull Operations (GitHub → VDD):**
-- `pull_status_updates()` - Poll GitHub for manual status changes
-- `apply_status_updates(updates)` - Apply GitHub status changes to local VDD state
-
-```python
-# Simplified example - see pseudocode/github_sync.py for full implementation
-class GitHubSyncManager:
-    def push_finding(self, finding: Finding) -> int: ...
-    def push_spec_change(self, spec_change: SpecChange) -> int: ...
-    def push_step_metrics(self, step_id: str, metrics: StepMetrics): ...
-    def pull_status_updates(self) -> List[StatusUpdate]: ...
-    def apply_status_updates(self, updates: List[StatusUpdate]): ...
-```
-
-#### 5.3.3 Sync Flow Diagram
-
-```mermaid
-flowchart TB
-    subgraph VDD["VDD Orchestrator"]
-        Finding["Finding Created"]
-        SpecChange["Spec Change"]
-        Metrics["Step Metrics"]
-        LocalCache[("SQLite Cache")]
-    end
-
-    subgraph GitHub["GitHub"]
-        Issues["Issues"]
-        Project["Project Board"]
-        Comments["Issue Comments"]
-    end
-
-    subgraph SyncOps["Sync Operations"]
-        Push["Push (VDD → GitHub)"]
-        Pull["Pull (GitHub → VDD)"]
-    end
-
-    Finding -->|"create_finding_issue"| Push
-    SpecChange -->|"create_spec_change_issue"| Push
-    Metrics -->|"post_step_summary"| Push
-
-    Push -->|"create/update"| Issues
-    Push -->|"add to board"| Project
-    Push -->|"add comment"| Comments
-
-    Issues -->|"poll changes"| Pull
-    Pull -->|"status updates"| LocalCache
-
-    LocalCache <-->|"cache mapping"| Push
-```
-
-#### 5.3.4 GitHub Projects Setup Requirements
-
-Before using GitHub integration, the following setup is required:
-
-1. **Create GitHub Project (V2)**
-   - Create a new Project in the repository
-   - Note the project number from the URL
-
-2. **Configure Custom Fields**
-   - Add single-select field: "Severity" (critical, high, medium, low)
-   - Add single-select field: "Category" (spec_violation, logic_gap, etc.)
-   - Add text field: "Step ID"
-   - Record the field IDs from the GraphQL API
-
-3. **Create Labels**
-   - `vdd-finding`, `vdd-spec-change`, `vdd-step`
-   - `vdd-category:*` for each category
-   - `vdd-severity:*` for each severity level
-   - `vdd-blocking`, `vdd-resolved`
-
-4. **Generate Access Token**
-   - Create a fine-grained PAT with Issues and Projects permissions
-   - Store securely in orchestrator configuration
-
-#### 5.3.5 GitHub Integration Testing
-
-**Test Classes:** See [`pseudocode/github_sync.py`](./pseudocode/github_sync.py) - `TestGitHubSync` and `TestBidirectionalSync` classes
-
-**Unit Tests (`TestGitHubSync`):**
-- Finding to issue label mapping
-- Title truncation for long descriptions
-- Issue body field completeness
-- Rate limiter burst prevention
-- GraphQL project board integration
-
-**Integration Tests (`TestBidirectionalSync`):**
-- Push new finding creates GitHub issue
-- Push updated finding updates existing issue
-- Pull detects closed issues
-- Pull applies status to local cache
-- Cache prevents duplicate issues
+**Implementation:** See [`pseudocode/github_sync.py`](./pseudocode/github_sync.py)
 
 ---
 
@@ -3069,3 +2374,4 @@ flowchart TB
 | 0.6 | Jan 17, 2026 | — | Expanded GitHub Projects integration, separate benchmark spec document (TaskFlow with GUI), batching rules moved to Section 11, orchestrator testing requirements, mermaid diagrams throughout |
 | 0.7 | Jan 18, 2026 | — | Extracted pseudocode to `pseudocode/`, system prompts to `prompts/`, JSON schemas to `schemas/`, GUI design to separate document, tracking schema/KPIs/SQLite schema to `schemas/`, GitHub sync code consolidated, work queue and CI manager to `pseudocode/`, inline prompt summaries replaced with references |
 | 0.8 | Jan 18, 2026 | — | Fixed section numbering (2.4-2.5.x, renumbered Dual Spec to Section 3), added isolation implementation options (4.6.1), escalation handler with file-based and API pathways (4.10), error recovery and rollback procedures (4.11), deployment options comparison including uv/Docker (4.12), data retention and cleanup policies (4.13), CLI interface specification (4.14), security considerations including API key management and prompt injection prevention (6.4), fixed gist URL and benchmark spec filename |
+| 0.9 | Jan 18, 2026 | — | Moved remaining inline pseudocode to `pseudocode/` directory: Unix permissions isolation to `context_manager.py`, test structure to `test_structure.py`, escalation API schemas to `escalation_handler.py`, retry/checkpoint to `error_recovery.py`, cleanup daemon to `data_retention.py`, Docker config to `docker_deployment.py`. Removed escalation timeouts—system now operates as state machine staying in current state. Simplified section 4.12 to focus on uv/venv local development with Docker Compose placeholder. Extracted GitHub Projects integration (5.3) to separate document `Feud_GitHub_Projects_Integration.md` as optional component |

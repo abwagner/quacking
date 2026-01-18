@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Optional
 
 
+class IsolationError(Exception):
+    """Raised when repository isolation cannot be verified."""
+    pass
+
+
 @dataclass
 class BuilderContext:
     """Context available to the Builder Agent"""
@@ -49,10 +54,31 @@ class ContextManager:
         self._verify_isolation()
 
     def _verify_isolation(self):
-        """Ensure Builder cannot access orchestrator repo"""
-        # Implementation depends on execution environment
-        # Options: separate containers, Unix permissions, chroot
-        pass
+        """Ensure Builder cannot access orchestrator repo via Unix permissions.
+
+        For most deployments, Unix Filesystem Permissions provides sufficient
+        isolation with minimal overhead. For higher-security environments or
+        cross-platform deployments, use separate containers instead.
+        """
+        import os
+        import stat
+
+        # Check orchestrator repo is not readable by Builder's user
+        orch_stat = os.stat(self.orch_repo)
+
+        # Verify no world-read permissions
+        if orch_stat.st_mode & stat.S_IROTH:
+            raise IsolationError(
+                f"Orchestrator repo {self.orch_repo} has world-read permissions. "
+                f"Run: chmod -R o-rwx {self.orch_repo}"
+            )
+
+        # Verify Builder user is not in orchestrator group
+        builder_groups = os.getgroups()
+        if orch_stat.st_gid in builder_groups:
+            raise IsolationError(
+                f"Builder user is in orchestrator group (gid={orch_stat.st_gid})"
+            )
 
     def get_builder_context(self, step_id: str) -> BuilderContext:
         """Builder sees: Project Repo only"""
