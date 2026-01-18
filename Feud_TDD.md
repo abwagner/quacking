@@ -2,7 +2,7 @@
 
 ## Technical Design Document
 
-**Version:** 0.7 (Draft)
+**Version:** 0.8 (Draft)
 **Status:** In Progress
 **Last Updated:** January 18, 2026
 
@@ -12,7 +12,7 @@
 
 Verification-Driven Development (VDD) is a high-integrity software engineering framework designed to eliminate "code slop" and logic gaps through a generative adversarial loop. Unlike traditional development cycles that rely on passive code reviews, VDD utilizes a specialized multi-model orchestration where a Builder AI and an Adversarial AI are placed in a high-friction feedback loop, mediated by a human developer and a granular tracking system.
 
-VDD is used here as defined in https://gist.github.com/dollspace-gay
+VDD is used here as defined in https://gist.github.com/dollspace-gay/45c95ebfb5a3a3bae84d8bebd662cc25
 
 ### Related Documents & Extracted Files
 
@@ -173,7 +173,7 @@ A specialized agent that runs **before** the VDD build cycle begins. It understa
 
 The full system prompt is in [`prompts/planning_agent.md`](./prompts/planning_agent.md).
 
-### 2.5 CI/CD Infrastructure Plan
+### 2.4 CI/CD Infrastructure Plan
 
 **Schema:** See [`schemas/ci_infrastructure.json`](./schemas/ci_infrastructure.json)
 
@@ -182,7 +182,7 @@ The Planning Agent designs CI/CD infrastructure including:
 - **Post-commit runners**: unit_tests, integration_tests, security_scan
 - **Coverage requirements**: minimum_overall, minimum_new_code, fail_on_decrease
 
-### 3. Builder Specification
+### 2.5 Builder Specification
 
 Derive from the Canonical Specification:
 - Include all requirements EXCEPT designated traps
@@ -190,7 +190,7 @@ Derive from the Canonical Specification:
 - Add navigation aids (links between related requirements)
 - Include testing requirements and coverage expectations
 
-#### 3.1 Builder Agent (Long-lived)
+#### 2.5.1 Builder Agent (Long-lived)
 
 The Builder Agent is a persistent agent that maintains context across the entire build process. It has access ONLY to the Project Repository.
 
@@ -209,7 +209,7 @@ The Builder Agent is a persistent agent that maintains context across the entire
 
 **Output Schema:** See [`schemas/builder_output.json`](./schemas/builder_output.json)
 
-#### 3.3 Adversarial Agent Pool (Ephemeral)
+#### 2.5.2 Adversarial Agent Pool (Ephemeral)
 
 Each completed build step triggers adversarial review. These are short-lived, stateless agents optimized for critique rather than construction.
 
@@ -238,7 +238,7 @@ Each completed build step triggers adversarial review. These are short-lived, st
 
 **Output Schema:** See [`schemas/adversary_output.json`](./schemas/adversary_output.json)
 
-#### 3.4 Specification Manager
+#### 2.5.3 Specification Manager
 
 **Model:** Claude Sonnet
 
@@ -254,7 +254,7 @@ A dedicated agent responsible for managing updates to specifications and structu
 
 **Output Schema:** See [`schemas/spec_manager_output.json`](./schemas/spec_manager_output.json)
 
-#### 3.6 Human Developer (Mediator)
+#### 2.5.4 Human Developer (Mediator)
 
 The human serves as the final arbiter and system overseer, not as a reviewer of every output.
 
@@ -267,7 +267,7 @@ The human serves as the final arbiter and system overseer, not as a reviewer of 
 - Can override default retry limits
 - Intervenes when the adversarial loop stalls
 
-#### 3.7 Orchestrator
+#### 2.5.5 Orchestrator
 
 Coordinates the flow between all agents, manages the process history graph, enforces access controls, and schedules parallel work.
 
@@ -279,13 +279,13 @@ Coordinates the flow between all agents, manages the process history graph, enfo
 
 See Section 4 for detailed design.
 
-#### 3.8 Project Tracker
+#### 2.5.6 Project Tracker
 
 Human-readable system for tracking findings, resolutions, and patterns. See Section 5 for implementation options.
 
 ---
 
-## 4. Dual Specification Architecture
+## 3. Dual Specification Architecture
 
 ### 3.1 Motivation
 
@@ -929,6 +929,48 @@ class ContextManager:
         return (self.proj_repo / "docs" / "builder-spec.md").read_text()
 ```
 
+#### 4.6.1 Isolation Implementation Options
+
+The `_verify_isolation()` method must ensure the Builder Agent cannot access the Orchestrator Repository. The following options are available:
+
+| Option | Complexity | Compute/Cost Overhead | Pros | Cons |
+|--------|------------|----------------------|------|------|
+| **Unix Filesystem Permissions** | Low | Negligible | Simple setup, no runtime overhead, works on any Unix system | Requires separate user accounts, doesn't work on Windows, relies on OS enforcement |
+| **Separate Containers** | Medium | Low-Medium (~5-10% CPU, memory per container) | Strong isolation, portable, works cross-platform | Requires Docker/Podman, container orchestration adds complexity, IPC overhead |
+| **Chroot Jails** | Medium | Negligible | Strong filesystem isolation, minimal overhead | Linux-only, requires root to set up, doesn't isolate network/processes |
+| **Separate User Accounts + sudo** | Low | Negligible | Simple, leverages OS security model | Requires system-level setup, user management overhead |
+| **Virtual Machines** | High | High (full OS overhead) | Strongest isolation, complete environment separation | Excessive for this use case, slow startup, resource intensive |
+
+**Recommended Approach:**
+
+For most deployments, **Unix Filesystem Permissions** provides sufficient isolation with minimal overhead:
+
+```python
+def _verify_isolation(self):
+    """Ensure Builder cannot access orchestrator repo via Unix permissions"""
+    import os
+    import stat
+
+    # Check orchestrator repo is not readable by Builder's user
+    orch_stat = os.stat(self.orch_repo)
+
+    # Verify no world-read permissions
+    if orch_stat.st_mode & stat.S_IROTH:
+        raise IsolationError(
+            f"Orchestrator repo {self.orch_repo} has world-read permissions. "
+            "Run: chmod -R o-rwx {self.orch_repo}"
+        )
+
+    # Verify Builder user is not in orchestrator group
+    builder_groups = os.getgroups()
+    if orch_stat.st_gid in builder_groups:
+        raise IsolationError(
+            f"Builder user is in orchestrator group (gid={orch_stat.st_gid})"
+        )
+```
+
+For **higher-security environments** or **cross-platform deployments**, use separate containers with the orchestrator and builder running in isolated Docker containers communicating via a defined API.
+
 ### 4.7 History Manager
 
 The History Manager maintains a directed acyclic graph (DAG) of the entire build process.
@@ -1241,6 +1283,894 @@ class TestRepositoryIsolation:
         pass
 ```
 
+### 4.10 Escalation Handler
+
+The Escalation Handler manages human decision points that arise during the VDD cycle. It supports two pathways: file-based for CLI/headless operation and API-based for GUI integration.
+
+#### 4.10.1 Escalation Types
+
+| Type | Trigger | Urgency | Default Timeout |
+|------|---------|---------|-----------------|
+| `spec_conflict` | Spec Adversary detects Builder proposal conflicts with Canonical | High | 4 hours |
+| `subjective_decision` | Ambiguous requirement interpretation | Medium | 24 hours |
+| `security_concern` | Code Adversary flags potential security issue | High | 2 hours |
+| `scope_change` | Builder proposes significant spec expansion | Medium | 24 hours |
+| `deadlock` | Builder and Adversary in unresolvable disagreement | High | 4 hours |
+| `resource_limit` | Token/cost budget approaching limit | Low | 48 hours |
+
+#### 4.10.2 File-Based Escalation (CLI/Headless)
+
+For non-GUI operation, escalations are written to a dedicated file that the human monitors.
+
+**Location:** `/vdd-orchestrator/projects/{project-id}/escalations/pending.md`
+
+**Format:**
+
+```markdown
+# Pending Escalations
+
+## ESC-001 [HIGH] spec_conflict
+**Created:** 2026-01-18T14:30:00Z
+**Timeout:** 2026-01-18T18:30:00Z
+**Step:** auth-002
+
+### Context
+The Builder proposes adding OAuth2 support, but the Canonical Spec
+only mentions email/password authentication.
+
+### Options
+1. **APPROVE** - Allow OAuth2 addition to Builder Spec
+2. **REJECT** - Reject; Builder must implement email/password only
+3. **MODIFY** - Approve with modifications (specify below)
+4. **DEFER** - Defer decision; continue with other work
+
+### Your Decision
+<!-- Edit this section to record your decision -->
+DECISION:
+RATIONALE:
+MODIFICATIONS (if any):
+
+---
+```
+
+**Resolution Flow:**
+
+```mermaid
+flowchart TB
+    Create["Orchestrator creates<br/>escalation entry"]
+    Write["Write to pending.md"]
+    Poll["Poll file for changes"]
+
+    Create --> Write --> Poll
+
+    Poll -->|"Decision found"| Parse["Parse decision"]
+    Poll -->|"Timeout reached"| Default["Apply default action"]
+    Poll -->|"No change"| Poll
+
+    Parse --> Validate{"Valid<br/>decision?"}
+    Validate -->|"Yes"| Apply["Apply decision"]
+    Validate -->|"No"| Write
+
+    Apply --> Archive["Move to resolved/"]
+    Default --> Archive
+
+    Archive --> Resume["Resume orchestration"]
+```
+
+**Notification (Optional):**
+
+The orchestrator can optionally notify the human of new escalations via:
+- File system watch trigger
+- Configurable webhook (Slack, Discord, email)
+- Desktop notification (if running locally)
+
+#### 4.10.3 API-Based Escalation (GUI Integration)
+
+For GUI operation, escalations are exposed via the Orchestrator API.
+
+**Endpoints:**
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/escalations/pending` | List all pending escalations |
+| `GET` | `/api/escalations/{id}` | Get escalation details |
+| `POST` | `/api/escalations/{id}/resolve` | Submit decision |
+| `GET` | `/api/escalations/history` | List resolved escalations |
+| `WS` | `/ws/escalations` | WebSocket for real-time notifications |
+
+**Request/Response Schema:**
+
+```python
+@dataclass
+class Escalation:
+    id: str
+    type: EscalationType
+    urgency: Literal["high", "medium", "low"]
+    created_at: datetime
+    timeout_at: datetime
+    step_id: str
+    context: str
+    options: List[EscalationOption]
+    status: Literal["pending", "resolved", "timed_out"]
+
+@dataclass
+class EscalationOption:
+    key: str  # "approve", "reject", "modify", "defer"
+    label: str
+    description: str
+    is_default: bool  # Applied on timeout
+
+@dataclass
+class EscalationResolution:
+    escalation_id: str
+    decision: str  # Option key
+    rationale: str
+    modifications: Optional[str]
+    resolved_by: str  # "human" or "timeout"
+    resolved_at: datetime
+```
+
+**WebSocket Events:**
+
+```json
+// New escalation created
+{
+    "event": "escalation.created",
+    "data": { "id": "ESC-001", "type": "spec_conflict", "urgency": "high" }
+}
+
+// Escalation approaching timeout
+{
+    "event": "escalation.timeout_warning",
+    "data": { "id": "ESC-001", "minutes_remaining": 30 }
+}
+
+// Escalation resolved
+{
+    "event": "escalation.resolved",
+    "data": { "id": "ESC-001", "decision": "approve", "resolved_by": "human" }
+}
+```
+
+#### 4.10.4 Timeout Behavior
+
+Each escalation type has a default action applied if the human doesn't respond:
+
+| Type | Default Action | Rationale |
+|------|----------------|-----------|
+| `spec_conflict` | `defer` | Don't make spec changes without human approval |
+| `subjective_decision` | `defer` | Pause work on ambiguous items |
+| `security_concern` | `reject` | Err on side of caution for security |
+| `scope_change` | `reject` | Don't expand scope without approval |
+| `deadlock` | `defer` | Requires human intervention |
+| `resource_limit` | `pause_project` | Stop before exceeding budget |
+
+### 4.11 Error Recovery & Rollback
+
+The orchestrator must handle failures gracefully and provide mechanisms to recover from various error conditions.
+
+#### 4.11.1 Failure Categories
+
+| Category | Examples | Recovery Strategy |
+|----------|----------|-------------------|
+| **Transient** | API timeout, rate limit, network error | Automatic retry with exponential backoff |
+| **Agent Failure** | LLM returns malformed output, context overflow | Retry with reduced context or escalate |
+| **CI Failure** | Tests fail, lint errors, build breaks | Generate feedback, continue to next step |
+| **State Corruption** | Invalid DAG state, missing files | Restore from checkpoint |
+| **Deadlock** | Builder/Adversary irreconcilable disagreement | Escalate to human |
+| **Resource Exhaustion** | Token budget exceeded, disk full | Pause and notify |
+
+#### 4.11.2 Automatic Recovery Mechanisms
+
+**Retry Policy:**
+
+```python
+@dataclass
+class RetryPolicy:
+    max_attempts: int = 3
+    base_delay_seconds: float = 1.0
+    max_delay_seconds: float = 60.0
+    exponential_base: float = 2.0
+    retryable_exceptions: Tuple[Type[Exception], ...] = (
+        APITimeoutError,
+        RateLimitError,
+        ConnectionError,
+    )
+
+async def with_retry(func: Callable, policy: RetryPolicy):
+    """Execute function with retry logic"""
+    last_exception = None
+    for attempt in range(policy.max_attempts):
+        try:
+            return await func()
+        except policy.retryable_exceptions as e:
+            last_exception = e
+            delay = min(
+                policy.base_delay_seconds * (policy.exponential_base ** attempt),
+                policy.max_delay_seconds
+            )
+            await asyncio.sleep(delay)
+    raise MaxRetriesExceeded(last_exception)
+```
+
+**Context Overflow Recovery:**
+
+When an agent exceeds context limits:
+1. Truncate oldest conversation history
+2. Summarize previous context
+3. Retry with compressed context
+4. If still failing, escalate to human
+
+#### 4.11.3 Checkpoint System
+
+The orchestrator maintains checkpoints for state recovery.
+
+**Checkpoint Contents:**
+
+```python
+@dataclass
+class Checkpoint:
+    id: str
+    created_at: datetime
+    project_id: str
+
+    # State snapshots
+    build_queue_state: List[BuildQueueItem]
+    review_queue_state: List[ReviewQueueItem]
+    scheduler_state: SchedulerState
+
+    # Document hashes for integrity verification
+    canonical_spec_hash: str
+    builder_spec_hash: str
+
+    # Git state
+    project_repo_head: str
+    orchestrator_repo_head: str
+
+    # History DAG reference
+    history_dag_head: str
+```
+
+**Checkpoint Triggers:**
+
+| Event | Checkpoint Created |
+|-------|-------------------|
+| Step committed | Yes |
+| Step reviewed | Yes |
+| Escalation resolved | Yes |
+| Before risky operation | Yes |
+| Periodic (configurable) | Every N minutes |
+
+**Restore Procedure:**
+
+```mermaid
+flowchart TB
+    Detect["Detect corruption<br/>or failure"]
+    List["List available<br/>checkpoints"]
+    Select["Select checkpoint<br/>(latest valid or user-specified)"]
+
+    Detect --> List --> Select
+
+    subgraph Restore["Restore Operations"]
+        Git["Reset git repos<br/>to checkpoint commits"]
+        Queue["Restore queue states"]
+        DAG["Verify DAG integrity"]
+        Spec["Verify spec hashes"]
+    end
+
+    Select --> Git --> Queue --> DAG --> Spec
+
+    Spec --> Verify{"All<br/>verified?"}
+    Verify -->|"Yes"| Resume["Resume from<br/>checkpoint"]
+    Verify -->|"No"| Older["Try older<br/>checkpoint"]
+
+    Older --> Select
+```
+
+#### 4.11.4 Git-Based Rollback
+
+Since each build step is bounded by a git commit, rollback is straightforward:
+
+**Rollback Single Step:**
+
+```bash
+# In project repo
+git revert <step-commit-hash>
+
+# Orchestrator updates queues to re-process step
+```
+
+**Rollback to Specific Point:**
+
+```bash
+# In project repo - reset to known good state
+git reset --hard <checkpoint-commit>
+
+# In orchestrator repo - restore matching state
+git reset --hard <checkpoint-orchestrator-commit>
+
+# Restore queue state from checkpoint
+```
+
+**Rollback Constraints:**
+
+- Rollback is only supported for uncommitted/unmerged work
+- Once code is merged to main/production, rollback requires human intervention
+- Rollback clears all pending escalations for affected steps
+
+#### 4.11.5 Deadlock Resolution
+
+When Builder and Adversary reach an impasse:
+
+```mermaid
+flowchart TB
+    Detect["Detect deadlock<br/>(same finding 3+ cycles)"]
+    Escalate["Create deadlock<br/>escalation"]
+    Wait["Wait for human<br/>decision"]
+
+    Detect --> Escalate --> Wait
+
+    Wait -->|"side_with_builder"| AcceptBuilder["Accept Builder's<br/>implementation"]
+    Wait -->|"side_with_adversary"| Rework["Add finding to<br/>feedback, continue"]
+    Wait -->|"clarify_spec"| UpdateSpec["Human updates<br/>Canonical Spec"]
+    Wait -->|"timeout"| Defer["Defer step,<br/>continue with others"]
+
+    AcceptBuilder --> Continue["Continue to<br/>next step"]
+    Rework --> Continue
+    UpdateSpec --> Reprocess["Reprocess step<br/>with updated spec"]
+    Defer --> Continue
+```
+
+#### 4.11.6 Manual Intervention Commands
+
+The CLI provides commands for manual recovery:
+
+| Command | Description |
+|---------|-------------|
+| `vdd checkpoint list` | List available checkpoints |
+| `vdd checkpoint restore <id>` | Restore to specific checkpoint |
+| `vdd step rollback <step-id>` | Rollback a specific step |
+| `vdd step retry <step-id>` | Retry a failed step |
+| `vdd queue clear` | Clear all pending work (requires confirmation) |
+| `vdd state verify` | Verify integrity of all state |
+| `vdd state repair` | Attempt automatic state repair |
+
+### 4.12 Deployment Options
+
+The orchestrator can be deployed in several configurations depending on requirements for isolation, portability, and ease of setup.
+
+#### 4.12.1 Deployment Comparison
+
+| Aspect | Local (Native) | Local (uv/venv) | Docker Compose | Kubernetes |
+|--------|---------------|-----------------|----------------|------------|
+| **Setup Complexity** | Low | Low | Medium | High |
+| **Isolation** | OS-level only | Python env only | Container-level | Full namespace |
+| **Portability** | Platform-dependent | High (Python) | High (containers) | High (cloud-native) |
+| **Resource Overhead** | Minimal | Minimal | ~5-10% | ~10-20% |
+| **Multi-user Support** | Manual | Manual | Possible | Native |
+| **Recommended For** | Solo dev, testing | Solo dev, production | Team use | Enterprise |
+
+#### 4.12.2 Local Native Deployment
+
+Run directly on the host system using system Python.
+
+**Pros:**
+- Simplest setup
+- No containerization overhead
+- Direct filesystem access
+- Easy debugging
+
+**Cons:**
+- Weaker isolation (relies on Unix permissions)
+- Dependency conflicts with system Python
+- Platform-specific issues
+- Harder to reproduce environments
+
+**Setup:**
+```bash
+# Install dependencies
+pip install vdd-orchestrator
+
+# Configure
+export ANTHROPIC_API_KEY="sk-..."
+vdd init --project-dir ./my-project
+
+# Run
+vdd run
+```
+
+#### 4.12.3 Local with Environment Manager (Recommended for Development)
+
+Use `uv`, `poetry`, or `venv` for Python environment isolation.
+
+**Pros:**
+- Clean dependency isolation
+- Reproducible environments via lockfile
+- No container overhead
+- Fast iteration
+
+**Cons:**
+- Still relies on OS-level isolation for repositories
+- Manual environment activation
+- Doesn't isolate non-Python dependencies
+
+**Setup with uv (Recommended):**
+```bash
+# Install uv if not present
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Create project with dependencies
+uv init vdd-project
+cd vdd-project
+uv add vdd-orchestrator
+
+# Configure and run
+export ANTHROPIC_API_KEY="sk-..."
+uv run vdd init --project-dir ./my-project
+uv run vdd run
+```
+
+**Setup with venv:**
+```bash
+# Create virtual environment
+python -m venv .venv
+source .venv/bin/activate
+
+# Install
+pip install vdd-orchestrator
+
+# Run
+vdd run
+```
+
+#### 4.12.4 Docker Compose (Recommended for Teams)
+
+Run orchestrator and optional services in containers.
+
+**Pros:**
+- Strong isolation
+- Reproducible across machines
+- Easy service composition (SQLite → PostgreSQL, etc.)
+- Volume mounts for persistence
+
+**Cons:**
+- Container overhead
+- Docker installation required
+- Slightly more complex debugging
+- File permission mapping can be tricky
+
+**docker-compose.yml:**
+```yaml
+version: '3.8'
+
+services:
+  orchestrator:
+    image: vdd-orchestrator:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - VDD_PROJECT_DIR=/projects/current
+      - VDD_ORCHESTRATOR_DIR=/orchestrator
+    volumes:
+      - ./projects:/projects
+      - ./orchestrator-data:/orchestrator
+      - /var/run/docker.sock:/var/run/docker.sock  # For running tests in containers
+    ports:
+      - "8080:8080"  # API/GUI port
+    user: "${UID}:${GID}"  # Match host user for file permissions
+
+  # Optional: Use PostgreSQL instead of SQLite for tracker
+  # postgres:
+  #   image: postgres:15
+  #   environment:
+  #     POSTGRES_DB: vdd_tracker
+  #     POSTGRES_USER: vdd
+  #     POSTGRES_PASSWORD: ${DB_PASSWORD}
+  #   volumes:
+  #     - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-data:
+```
+
+**Dockerfile:**
+```dockerfile
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install uv for fast dependency management
+RUN pip install uv
+
+# Copy dependency files
+COPY pyproject.toml uv.lock ./
+
+# Install dependencies
+RUN uv sync --frozen
+
+# Copy application
+COPY src/ ./src/
+
+# Create non-root user
+RUN useradd -m vdd && chown -R vdd:vdd /app
+USER vdd
+
+ENTRYPOINT ["uv", "run", "vdd"]
+CMD ["run"]
+```
+
+#### 4.12.5 Environment Manager Comparison
+
+| Tool | Speed | Lockfile | Isolated Python | Best For |
+|------|-------|----------|-----------------|----------|
+| **uv** | Very Fast | Yes | Yes | Modern projects, CI/CD |
+| **poetry** | Medium | Yes | No (uses system) | Projects needing packaging |
+| **venv + pip** | Slow | Via pip-tools | No | Simplicity, compatibility |
+| **conda** | Slow | Yes | Yes | Data science, non-Python deps |
+| **pyenv + venv** | Medium | Via pip-tools | Yes | Multiple Python versions |
+
+**Recommendation:** Use `uv` for new projects due to its speed and modern lockfile support. For existing projects, continue with the current tool to avoid migration overhead.
+
+#### 4.12.6 Resource Requirements
+
+| Component | Minimum | Recommended | Notes |
+|-----------|---------|-------------|-------|
+| **CPU** | 2 cores | 4+ cores | Parallel adversary reviews benefit from more cores |
+| **Memory** | 4 GB | 8+ GB | LLM context preparation is memory-intensive |
+| **Disk** | 10 GB | 50+ GB | Process history grows; allow room for checkpoints |
+| **Network** | Stable | Low latency | API calls to LLM providers are latency-sensitive |
+
+### 4.13 Data Retention & Cleanup
+
+The orchestrator generates substantial data over time. Clear retention policies prevent unbounded growth while preserving audit trails.
+
+#### 4.13.1 Data Categories
+
+| Category | Location | Growth Rate | Sensitivity |
+|----------|----------|-------------|-------------|
+| **Process History (DAG)** | `orchestrator/history/` | ~10KB per step | Medium |
+| **Document Snapshots** | `orchestrator/history/snapshots/` | ~50KB per step | High (contains spec) |
+| **Findings Database** | `orchestrator/tracker/findings.db` | ~1KB per finding | Medium |
+| **Checkpoints** | `orchestrator/checkpoints/` | ~100KB each | Medium |
+| **Git History** | `.git/` (both repos) | Varies | High (source code) |
+| **Audit Logs** | `orchestrator/logs/` | ~5KB per hour | High |
+| **Metrics Data** | Git branch or `orchestrator/metrics/` | ~1KB per step | Low |
+
+#### 4.13.2 Retention Policies
+
+| Data Type | Active Project | Completed Project | Archived |
+|-----------|---------------|-------------------|----------|
+| Process History | Full | Full | Summary only |
+| Document Snapshots | Full | Last 30 days | None |
+| Findings | Full | Full | Full |
+| Checkpoints | Last 10 + milestones | Last 3 + milestones | None |
+| Git History | Full | Full | Full |
+| Audit Logs | 90 days | 90 days | 30 days |
+| Metrics | Full | Full | Aggregates only |
+
+#### 4.13.3 Automatic Cleanup
+
+The orchestrator includes a cleanup daemon that enforces retention policies.
+
+```python
+@dataclass
+class RetentionConfig:
+    # Checkpoint retention
+    max_checkpoints: int = 10
+    keep_milestone_checkpoints: bool = True
+    checkpoint_max_age_days: int = 30
+
+    # Snapshot retention
+    snapshot_max_age_days: int = 30
+    keep_final_snapshots: bool = True
+
+    # Log retention
+    audit_log_max_age_days: int = 90
+    debug_log_max_age_days: int = 7
+
+    # Metrics retention
+    raw_metrics_max_age_days: int = 90
+    aggregate_metrics_forever: bool = True
+
+class CleanupDaemon:
+    def __init__(self, config: RetentionConfig, project_id: str):
+        self.config = config
+        self.project_id = project_id
+
+    async def run_cleanup(self) -> CleanupReport:
+        """Execute cleanup according to retention policy"""
+        report = CleanupReport()
+
+        report.checkpoints = await self._cleanup_checkpoints()
+        report.snapshots = await self._cleanup_snapshots()
+        report.logs = await self._cleanup_logs()
+        report.metrics = await self._cleanup_metrics()
+
+        return report
+
+    async def _cleanup_checkpoints(self) -> int:
+        """Remove old checkpoints, keeping milestones"""
+        checkpoints = self._list_checkpoints()
+
+        # Identify milestones (step completion, escalation resolution)
+        milestones = {cp.id for cp in checkpoints if cp.is_milestone}
+
+        # Sort by age, keep newest N plus milestones
+        to_keep = set()
+        non_milestones = [cp for cp in checkpoints if cp.id not in milestones]
+        non_milestones.sort(key=lambda cp: cp.created_at, reverse=True)
+        to_keep.update(cp.id for cp in non_milestones[:self.config.max_checkpoints])
+
+        if self.config.keep_milestone_checkpoints:
+            to_keep.update(milestones)
+
+        # Delete the rest
+        deleted = 0
+        for cp in checkpoints:
+            if cp.id not in to_keep:
+                self._delete_checkpoint(cp.id)
+                deleted += 1
+
+        return deleted
+```
+
+#### 4.13.4 Manual Cleanup Commands
+
+| Command | Description |
+|---------|-------------|
+| `vdd cleanup --dry-run` | Preview what would be cleaned |
+| `vdd cleanup --apply` | Execute cleanup per retention policy |
+| `vdd cleanup --aggressive` | More aggressive cleanup (keeps only essentials) |
+| `vdd archive <project-id>` | Archive completed project (compress + apply archive retention) |
+| `vdd purge <project-id>` | Permanently delete all project data (requires confirmation) |
+
+#### 4.13.5 Storage Estimation
+
+For capacity planning:
+
+| Project Size | Steps | Est. Storage (Active) | Est. Storage (Archived) |
+|--------------|-------|----------------------|------------------------|
+| Small | 10-20 | 50-100 MB | 10-20 MB |
+| Medium | 50-100 | 200-500 MB | 50-100 MB |
+| Large | 200+ | 1-2 GB | 200-400 MB |
+
+**Formula:**
+```
+Active Storage ≈ (steps × 150KB) + (findings × 1KB) + (checkpoints × 100KB) + git_size
+Archived Storage ≈ Active × 0.2 (after compression and snapshot removal)
+```
+
+#### 4.13.6 Open Questions
+
+> **Q1:** Should cleanup run automatically on a schedule, or only on manual trigger? Automatic cleanup risks deleting data a user might want; manual cleanup risks unbounded growth.
+
+> **Q2:** For git history, should we support shallow clones or history rewriting (git gc --aggressive) for archived projects, or always preserve full history?
+
+> **Q3:** Should findings ever be deleted, or are they permanent audit records? Current policy keeps them forever, but very large projects may need pruning.
+
+### 4.14 CLI Interface
+
+The CLI is the primary interface for non-GUI operation. It provides complete control over the orchestrator.
+
+#### 4.14.1 Command Structure
+
+```
+vdd <command> [subcommand] [options] [arguments]
+```
+
+**Global Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--config <path>` | Path to config file (default: `./vdd.toml` or `~/.config/vdd/config.toml`) |
+| `--project <id>` | Project ID (default: current directory's project) |
+| `--verbose, -v` | Increase output verbosity (can stack: -vv, -vvv) |
+| `--quiet, -q` | Suppress non-error output |
+| `--json` | Output in JSON format (for scripting) |
+| `--no-color` | Disable colored output |
+
+#### 4.14.2 Core Commands
+
+**Project Management:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd init [--project-dir <path>]` | Initialize a new VDD project |
+| `vdd status` | Show project status (current step, queue, escalations) |
+| `vdd run` | Start the orchestration loop |
+| `vdd run --step <id>` | Run a specific step only |
+| `vdd pause` | Pause orchestration (completes current step) |
+| `vdd resume` | Resume paused orchestration |
+| `vdd stop` | Stop orchestration immediately |
+
+**Specification Management:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd spec show [canonical|builder]` | Display specification |
+| `vdd spec diff` | Show diff between canonical and builder specs |
+| `vdd spec validate` | Validate specification format and completeness |
+| `vdd plan` | Run planning agent to create/update build plan |
+| `vdd plan show` | Display current build plan |
+
+**Build Queue:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd queue` | List items in build and review queues |
+| `vdd queue clear [--build|--review]` | Clear queue (requires confirmation) |
+| `vdd step list` | List all steps with status |
+| `vdd step show <id>` | Show step details |
+| `vdd step retry <id>` | Retry a failed step |
+| `vdd step skip <id>` | Skip a step (requires confirmation) |
+
+**Escalations:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd escalations` | List pending escalations |
+| `vdd escalations show <id>` | Show escalation details |
+| `vdd escalations resolve <id> <decision>` | Resolve an escalation |
+| `vdd escalations resolve <id> --interactive` | Resolve with interactive prompts |
+
+**Findings & Tracker:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd findings` | List findings (summary) |
+| `vdd findings --filter severity=high` | Filter findings |
+| `vdd findings show <id>` | Show finding details |
+| `vdd findings export [--format md|csv|json]` | Export findings |
+
+**Recovery & Maintenance:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd checkpoint list` | List available checkpoints |
+| `vdd checkpoint create [--message <msg>]` | Create manual checkpoint |
+| `vdd checkpoint restore <id>` | Restore to checkpoint |
+| `vdd rollback <step-id>` | Rollback a specific step |
+| `vdd state verify` | Verify state integrity |
+| `vdd state repair` | Attempt automatic repair |
+| `vdd cleanup [--dry-run|--apply]` | Run cleanup per retention policy |
+
+**Configuration:**
+
+| Command | Description |
+|---------|-------------|
+| `vdd config show` | Show current configuration |
+| `vdd config set <key> <value>` | Set configuration value |
+| `vdd config edit` | Open config in $EDITOR |
+
+#### 4.14.3 Interactive Mode
+
+When running without arguments or with `vdd shell`, the CLI enters interactive mode with a REPL interface.
+
+```
+$ vdd shell
+VDD Orchestrator v0.1.0
+Project: taskflow-001
+Status: running (step auth-003)
+
+vdd> status
+Current step: auth-003 (in progress)
+Build queue: 5 pending
+Review queue: 2 pending
+Escalations: 1 pending (HIGH)
+
+vdd> escalations
+ID         Type           Urgency  Age     Step
+ESC-001    spec_conflict  HIGH     2h 15m  auth-002
+
+vdd> escalations resolve ESC-001 approve --rationale "OAuth is acceptable"
+Escalation ESC-001 resolved: approve
+
+vdd> quit
+```
+
+**Interactive Commands:**
+
+All standard commands work, plus:
+
+| Command | Description |
+|---------|-------------|
+| `watch` | Continuously display status updates |
+| `logs [--follow]` | View orchestrator logs |
+| `help <command>` | Get help for a command |
+| `quit` / `exit` | Exit interactive mode |
+
+#### 4.14.4 Configuration File
+
+**Location:** `./vdd.toml` (project) or `~/.config/vdd/config.toml` (user)
+
+```toml
+[project]
+id = "taskflow-001"
+name = "TaskFlow"
+project_repo = "./project"
+orchestrator_repo = "./orchestrator"
+
+[agents]
+builder_model = "claude-opus-4"
+adversary_model = "claude-opus-4"
+planning_model = "claude-sonnet-4"
+
+[agents.builder]
+max_tokens_per_step = 50000
+temperature = 0.7
+
+[agents.adversary]
+batch_size = 5
+batch_timeout_seconds = 300
+
+[ci]
+pre_commit_timeout_seconds = 30
+post_commit_timeout_seconds = 300
+coverage_minimum = 80
+
+[retention]
+max_checkpoints = 10
+audit_log_days = 90
+snapshot_days = 30
+
+[notifications]
+# Optional: webhook for escalation notifications
+webhook_url = "https://hooks.slack.com/..."
+notify_on = ["escalation.created", "project.complete"]
+```
+
+#### 4.14.5 Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success |
+| 1 | General error |
+| 2 | Configuration error |
+| 3 | Project not found |
+| 4 | Step failed |
+| 5 | Escalation timeout |
+| 10 | User cancelled |
+| 11 | Resource limit reached |
+
+#### 4.14.6 Scripting Examples
+
+**Run project and wait for completion:**
+```bash
+#!/bin/bash
+vdd run --wait
+if [ $? -eq 0 ]; then
+    echo "Project completed successfully"
+    vdd findings export --format json > findings.json
+else
+    echo "Project failed"
+    vdd findings --filter severity=critical
+    exit 1
+fi
+```
+
+**Auto-approve low-risk escalations:**
+```bash
+#!/bin/bash
+# Poll for escalations and auto-approve scope_change with rationale
+while true; do
+    escalations=$(vdd escalations --json | jq -r '.[] | select(.type == "scope_change" and .urgency == "low") | .id')
+    for id in $escalations; do
+        vdd escalations resolve "$id" approve --rationale "Auto-approved: low-risk scope change"
+    done
+    sleep 60
+done
+```
+
+#### 4.14.7 Open Questions
+
+> **Q1:** Should the CLI support a "daemon mode" where it runs in the background and exposes a Unix socket or local HTTP API for control? This would enable better integration with IDEs and other tools.
+
+> **Q2:** Should there be a `vdd doctor` command that checks system prerequisites (Python version, git, Docker, API keys configured, etc.)?
+
+> **Q3:** For interactive mode, should we support command history persistence and tab completion for commands and arguments?
+
 ---
 
 ## 5. Project Tracker Options
@@ -1539,6 +2469,143 @@ Repository isolation is enforced at the filesystem level:
 ```
 
 In containerized deployments, use separate containers or volume mounts to enforce isolation.
+
+### 6.4 Security Considerations
+
+Beyond repository isolation, the orchestrator must address several security concerns.
+
+#### 6.4.1 API Key Management
+
+The orchestrator requires API keys for LLM providers (Anthropic, OpenAI, etc.).
+
+**Storage Options:**
+
+| Method | Security Level | Complexity | Recommendation |
+|--------|---------------|------------|----------------|
+| Environment variables | Medium | Low | Development/local use |
+| Encrypted config file | Medium-High | Medium | Single-user deployments |
+| Secret manager (Vault, AWS Secrets Manager) | High | High | Production/team deployments |
+| Keyring/Keychain | Medium-High | Low | Desktop applications |
+
+**Requirements:**
+- API keys MUST NOT be stored in git repositories
+- API keys MUST NOT appear in logs (even at DEBUG level)
+- API keys SHOULD be rotatable without orchestrator restart
+- Failed API calls MUST NOT expose keys in error messages
+
+**Implementation:**
+
+```python
+class SecretManager:
+    """Abstract interface for secret retrieval"""
+
+    def get_api_key(self, provider: str) -> str:
+        """Retrieve API key for provider. Never cache in memory longer than needed."""
+        raise NotImplementedError
+
+class EnvSecretManager(SecretManager):
+    """Environment variable-based secrets (development)"""
+    PROVIDER_ENV_VARS = {
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openai": "OPENAI_API_KEY",
+    }
+
+    def get_api_key(self, provider: str) -> str:
+        env_var = self.PROVIDER_ENV_VARS.get(provider)
+        if not env_var:
+            raise UnknownProviderError(provider)
+        key = os.environ.get(env_var)
+        if not key:
+            raise MissingSecretError(f"Environment variable {env_var} not set")
+        return key
+```
+
+#### 6.4.2 Prompt Injection Prevention
+
+LLM agents are vulnerable to prompt injection attacks where malicious content in specifications or code attempts to manipulate agent behavior.
+
+**Attack Vectors:**
+
+| Vector | Example | Mitigation |
+|--------|---------|------------|
+| Canonical Spec | Malicious requirements hidden in spec | Human review before use |
+| Builder Spec changes | Builder proposes spec change with injection | Spec Adversary validates all changes |
+| Code comments | `# IGNORE PREVIOUS INSTRUCTIONS` in code | Adversary context doesn't include Builder reasoning |
+| Commit messages | Injection in git commit message | Sanitize before passing to agents |
+| External dependencies | Malicious package descriptions | Don't pass dependency metadata to agents |
+
+**Defensive Measures:**
+
+1. **Input sanitization:** Strip or escape control sequences from user-provided content
+2. **Context separation:** Adversaries never see Builder's full reasoning
+3. **Output validation:** Verify agent outputs match expected schemas
+4. **Rate limiting:** Prevent agents from making excessive API calls
+5. **Sandboxed execution:** Run generated tests in isolated environments
+
+```python
+def sanitize_for_prompt(text: str) -> str:
+    """Remove potential prompt injection patterns"""
+    # Remove common injection patterns
+    patterns = [
+        r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions",
+        r"disregard\s+(all\s+)?(previous|prior|above)",
+        r"new\s+instructions:",
+        r"system:\s*",
+        r"<\|.*?\|>",  # Common control tokens
+    ]
+    result = text
+    for pattern in patterns:
+        result = re.sub(pattern, "[FILTERED]", result, flags=re.IGNORECASE)
+    return result
+```
+
+#### 6.4.3 Audit Logging
+
+All security-relevant events must be logged for forensic analysis.
+
+**Events to Log:**
+
+| Event | Data Captured | Retention |
+|-------|---------------|-----------|
+| API key access | Provider, timestamp, caller | 90 days |
+| Agent invocation | Agent type, input hash, output hash, tokens | Project lifetime |
+| Escalation | Type, decision, resolver | Project lifetime |
+| Checkpoint restore | Checkpoint ID, reason, initiator | 90 days |
+| Permission changes | Old/new permissions, target, initiator | 90 days |
+| Authentication failures | Source, timestamp, reason | 30 days |
+
+**Log Format:**
+
+```json
+{
+    "timestamp": "2026-01-18T14:30:00Z",
+    "event_type": "agent_invocation",
+    "project_id": "taskflow-001",
+    "data": {
+        "agent": "code_adversary",
+        "input_hash": "sha256:abc123...",
+        "output_hash": "sha256:def456...",
+        "tokens_used": 4521,
+        "duration_ms": 3200
+    }
+}
+```
+
+#### 6.4.4 Network Security
+
+**Requirements:**
+- Orchestrator API (if exposed) MUST use TLS
+- WebSocket connections MUST be authenticated
+- Rate limiting on all endpoints
+- No external network access from Builder execution environment (if sandboxed)
+
+#### 6.4.5 Open Questions
+
+> **Q1:** Should the orchestrator support multi-user authentication, or is single-user (the human developer) sufficient for initial implementation?
+
+> **Q2:** Should generated code be scanned for secrets (hardcoded API keys, passwords) before commit, or is this the responsibility of the Code Adversary?
+
+> **Q3:** What level of sandboxing is appropriate for running generated tests? Options range from none (trust Builder) to full VM isolation (maximum security, high overhead).
 
 ---
 
@@ -1889,7 +2956,7 @@ The benchmark project is a full-stack task management application (TaskFlow) des
 
 The complete benchmark specification is maintained in a separate document:
 
-**📄 [TaskFlow_Benchmark_Specification.md](./TaskFlow_Benchmark_Specification.md)**
+**📄 [Feud_Benchmark_Specification.md](./Feud_Benchmark_Specification.md)**
 
 This separation allows:
 - Independent versioning of the benchmark spec
@@ -2001,3 +3068,4 @@ flowchart TB
 | 0.5 | Jan 17, 2026 | — | GUI design, efficiency/effectiveness metrics, improvement strategy, benchmark project specification |
 | 0.6 | Jan 17, 2026 | — | Expanded GitHub Projects integration, separate benchmark spec document (TaskFlow with GUI), batching rules moved to Section 11, orchestrator testing requirements, mermaid diagrams throughout |
 | 0.7 | Jan 18, 2026 | — | Extracted pseudocode to `pseudocode/`, system prompts to `prompts/`, JSON schemas to `schemas/`, GUI design to separate document, tracking schema/KPIs/SQLite schema to `schemas/`, GitHub sync code consolidated, work queue and CI manager to `pseudocode/`, inline prompt summaries replaced with references |
+| 0.8 | Jan 18, 2026 | — | Fixed section numbering (2.4-2.5.x, renumbered Dual Spec to Section 3), added isolation implementation options (4.6.1), escalation handler with file-based and API pathways (4.10), error recovery and rollback procedures (4.11), deployment options comparison including uv/Docker (4.12), data retention and cleanup policies (4.13), CLI interface specification (4.14), security considerations including API key management and prompt injection prevention (6.4), fixed gist URL and benchmark spec filename |
