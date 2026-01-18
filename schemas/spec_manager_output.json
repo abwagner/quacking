@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VDD Spec Manager Output",
+  "description": "Output from the Specification Manager agent",
+  "type": "object",
+  "properties": {
+    "builder_spec_updates": {
+      "type": "array",
+      "description": "Updates applied to the Builder Specification",
+      "items": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "description": "Spec section modified"
+          },
+          "change": {
+            "type": "string",
+            "description": "Description of the change"
+          },
+          "applied": {
+            "type": "boolean",
+            "description": "Whether the change was applied"
+          }
+        },
+        "required": ["section", "change", "applied"]
+      }
+    },
+    "feedback_document": {
+      "type": "string",
+      "description": "Markdown-formatted feedback document for the Builder"
+    },
+    "escalations": {
+      "type": "array",
+      "description": "Items requiring human decision",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "What needs to be decided"
+          },
+          "context": {
+            "type": "string",
+            "description": "Relevant background information"
+          },
+          "recommendation": {
+            "type": "string",
+            "description": "Spec Manager's recommendation"
+          },
+          "options": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Available decision options"
+          },
+          "impact": {
+            "type": "string",
+            "description": "Impact of each decision"
+          }
+        },
+        "required": ["item", "context", "options", "impact"]
+      }
+    },
+    "status": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "description": "Step being processed"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["pass", "needs_correction"],
+          "description": "Step evaluation result"
+        },
+        "blocking_findings": {
+          "type": "integer",
+          "description": "Number of blocking findings"
+        },
+        "proceed_to": {
+          "type": "string",
+          "description": "Next step to proceed to"
+        }
+      },
+      "required": ["step_id", "verdict", "blocking_findings", "proceed_to"]
+    }
+  },
+  "required": ["builder_spec_updates", "feedback_document", "escalations", "status"],
+  "example": {
+    "builder_spec_updates": [
+      {
+        "section": "Authentication",
+        "change": "Added bcrypt specification for password hashing",
+        "applied": true
+      }
+    ],
+    "feedback_document": "# Build Step [001] Feedback\n\n## Status: PASS\n## Commit: abc123\n\n## Specification Updates Applied\n- Added bcrypt specification for password hashing\n\n## Required Corrections\nNone\n\n## Test Failures\nNone\n\n## Next Step\nProceed to step-002",
+    "escalations": [],
+    "status": {
+      "step_id": "step-001",
+      "verdict": "pass",
+      "blocking_findings": 0,
+      "proceed_to": "step-002"
+    }
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VDD CI/CD Infrastructure Plan",
+  "description": "CI/CD configuration output from the Planning Agent",
+  "type": "object",
+  "properties": {
+    "ci_infrastructure": {
+      "type": "object",
+      "properties": {
+        "pre_commit_hooks": {
+          "type": "array",
+          "description": "Hooks that run BEFORE commit is accepted (must be fast, <30s total)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Hook identifier"
+              },
+              "command": {
+                "type": "string",
+                "description": "Shell command to execute"
+              },
+              "blocking": {
+                "type": "boolean",
+                "description": "If true, hook failure prevents commit"
+              },
+              "description": {
+                "type": "string",
+                "description": "Human-readable description"
+              }
+            },
+            "required": ["name", "command", "blocking"]
+          }
+        },
+        "post_commit_runners": {
+          "type": "array",
+          "description": "Runners that execute after commit is recorded (can take longer)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Runner identifier"
+              },
+              "command": {
+                "type": "string",
+                "description": "Shell command to execute"
+              },
+              "blocking": {
+                "type": "boolean",
+                "description": "If true, failure prevents step from being marked ready for review"
+              },
+              "timeout_seconds": {
+                "type": "integer",
+                "description": "Maximum execution time"
+              },
+              "outputs": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Output files produced by this runner"
+              }
+            },
+            "required": ["name", "command", "blocking"]
+          }
+        },
+        "coverage_requirements": {
+          "type": "object",
+          "properties": {
+            "minimum_overall": {
+              "type": "number",
+              "description": "Minimum overall coverage percentage"
+            },
+            "minimum_new_code": {
+              "type": "number",
+              "description": "Minimum coverage for new code"
+            },
+            "fail_on_decrease": {
+              "type": "boolean",
+              "description": "Fail if coverage decreases from previous commit"
+            }
+          }
+        },
+        "environment": {
+          "type": "object",
+          "properties": {
+            "python_version": { "type": "string" },
+            "node_version": { "type": "string" },
+            "dependencies_file": { "type": "string" },
+            "test_dependencies_file": { "type": "string" }
+          }
+        }
+      },
+      "required": ["pre_commit_hooks", "post_commit_runners"]
+    }
+  },
+  "required": ["ci_infrastructure"],
+  "example": {
+    "ci_infrastructure": {
+      "pre_commit_hooks": [
+        {
+          "name": "lint",
+          "command": "ruff check .",
+          "blocking": true,
+          "description": "Code style and static analysis"
+        },
+        {
+          "name": "type_check",
+          "command": "mypy src/",
+          "blocking": true,
+          "description": "Static type checking"
+        },
+        {
+          "name": "format_check",
+          "command": "black --check .",
+          "blocking": true,
+          "description": "Code formatting verification"
+        }
+      ],
+      "post_commit_runners": [
+        {
+          "name": "unit_tests",
+          "command": "pytest tests/unit/ -v --cov=src --cov-report=json",
+          "blocking": true,
+          "timeout_seconds": 300,
+          "outputs": ["coverage.json", "test_results.xml"]
+        },
+        {
+          "name": "integration_tests",
+          "command": "pytest tests/integration/ -v",
+          "blocking": true,
+          "timeout_seconds": 600,
+          "outputs": ["integration_results.xml"]
+        },
+        {
+          "name": "security_scan",
+          "command": "bandit -r src/",
+          "blocking": false,
+          "outputs": ["security_report.json"]
+        }
+      ],
+      "coverage_requirements": {
+        "minimum_overall": 80,
+        "minimum_new_code": 90,
+        "fail_on_decrease": true
+      },
+      "environment": {
+        "python_version": "3.11",
+        "dependencies_file": "requirements.txt",
+        "test_dependencies_file": "requirements-test.txt"
+      }
+    }
+  }
+}

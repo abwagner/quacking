@@ -1,0 +1,185 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VDD Builder Output",
+  "description": "Structured output from the Builder Agent for each build step",
+  "type": "object",
+  "properties": {
+    "step_id": {
+      "type": "string",
+      "description": "Step identifier being completed"
+    },
+    "code": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "File path relative to project root"
+              },
+              "content": {
+                "type": "string",
+                "description": "File content"
+              },
+              "action": {
+                "type": "string",
+                "enum": ["create", "modify", "delete"],
+                "description": "Action to perform on this file"
+              }
+            },
+            "required": ["path", "content", "action"]
+          }
+        }
+      },
+      "required": ["files"]
+    },
+    "tests": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Test file path"
+              },
+              "content": {
+                "type": "string",
+                "description": "Test file content"
+              },
+              "covers": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Source files this test covers"
+              }
+            },
+            "required": ["path", "content", "covers"]
+          }
+        },
+        "integration": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Test file path"
+              },
+              "content": {
+                "type": "string",
+                "description": "Test file content"
+              },
+              "tests_feature": {
+                "type": "string",
+                "description": "Feature being tested"
+              }
+            },
+            "required": ["path", "content", "tests_feature"]
+          }
+        },
+        "coverage_estimate": {
+          "type": "string",
+          "description": "Estimated coverage percentage"
+        }
+      },
+      "required": ["unit", "integration"]
+    },
+    "spec_changes": {
+      "type": "array",
+      "description": "Proposed changes to the Builder Specification",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["addition", "clarification", "correction"],
+            "description": "Type of spec change"
+          },
+          "section": {
+            "type": "string",
+            "description": "Spec section being modified"
+          },
+          "proposed_text": {
+            "type": "string",
+            "description": "Proposed new/modified text"
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why this change is needed"
+          }
+        },
+        "required": ["type", "section", "proposed_text", "rationale"]
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Assumptions made during implementation"
+    },
+    "questions_for_human": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Questions requiring human clarification"
+    },
+    "commit": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "description": "Commit message in conventional format"
+        },
+        "files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Files to include in commit"
+        }
+      },
+      "required": ["message", "files"]
+    }
+  },
+  "required": ["step_id", "code", "tests", "commit"],
+  "example": {
+    "step_id": "step-001",
+    "code": {
+      "files": [
+        {
+          "path": "src/auth/hash.py",
+          "content": "# Password hashing implementation...",
+          "action": "create"
+        }
+      ]
+    },
+    "tests": {
+      "unit": [
+        {
+          "path": "tests/unit/auth/test_hash.py",
+          "content": "# Unit tests for password hashing...",
+          "covers": ["src/auth/hash.py"]
+        }
+      ],
+      "integration": [],
+      "coverage_estimate": "95%"
+    },
+    "spec_changes": [
+      {
+        "type": "addition",
+        "section": "Authentication",
+        "proposed_text": "Password hashing uses bcrypt with cost factor 12",
+        "rationale": "Spec did not specify hashing algorithm; bcrypt is industry standard"
+      }
+    ],
+    "assumptions": [
+      "Using bcrypt for password hashing (industry standard)"
+    ],
+    "questions_for_human": [],
+    "commit": {
+      "message": "feat(auth): implement password hashing [VDD step-001]",
+      "files": ["src/auth/hash.py", "tests/unit/auth/test_hash.py"]
+    }
+  }
+}

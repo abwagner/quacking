@@ -1,0 +1,173 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VDD Build Plan",
+  "description": "Build plan output from the Planning Agent",
+  "type": "object",
+  "properties": {
+    "project_id": {
+      "type": "string",
+      "description": "Unique identifier for the project"
+    },
+    "total_steps": {
+      "type": "integer",
+      "description": "Total number of build steps"
+    },
+    "estimated_duration": {
+      "type": "string",
+      "description": "Human-readable duration estimate"
+    },
+    "components": {
+      "type": "array",
+      "description": "Logical groupings of steps",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Component identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable component name"
+          },
+          "steps": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Step IDs belonging to this component"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Component IDs this component depends on"
+          }
+        },
+        "required": ["id", "name", "steps", "dependencies"]
+      }
+    },
+    "steps": {
+      "type": "array",
+      "description": "Individual build steps",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Step identifier (e.g., step-001)"
+          },
+          "component": {
+            "type": "string",
+            "description": "Component this step belongs to"
+          },
+          "title": {
+            "type": "string",
+            "description": "Brief step title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Detailed step description"
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Requirement IDs this step addresses"
+          },
+          "estimated_tokens": {
+            "type": "integer",
+            "description": "Estimated token usage for this step"
+          },
+          "can_parallel_with": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Step IDs that can run in parallel with this step"
+          },
+          "blocks": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Step IDs that must wait for this step"
+          },
+          "required_tests": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Required unit test descriptions"
+              },
+              "integration": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Required integration test descriptions"
+              }
+            }
+          }
+        },
+        "required": ["id", "component", "title", "description", "acceptance_criteria"]
+      }
+    },
+    "critical_path": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Step IDs on the critical path"
+    },
+    "parallelization_opportunities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "parallel_group": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Step IDs that can run in parallel"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why these steps can be parallelized"
+          }
+        }
+      }
+    }
+  },
+  "required": ["project_id", "total_steps", "components", "steps"],
+  "example": {
+    "project_id": "taskflow-001",
+    "total_steps": 12,
+    "estimated_duration": "3-4 days",
+    "components": [
+      {
+        "id": "auth",
+        "name": "Authentication Module",
+        "steps": ["step-001", "step-002", "step-003"],
+        "dependencies": []
+      },
+      {
+        "id": "api",
+        "name": "API Layer",
+        "steps": ["step-004", "step-005"],
+        "dependencies": ["auth"]
+      }
+    ],
+    "steps": [
+      {
+        "id": "step-001",
+        "component": "auth",
+        "title": "User model and password hashing",
+        "description": "Implement User model with secure password hashing",
+        "acceptance_criteria": ["AC-001", "AC-002"],
+        "estimated_tokens": 2000,
+        "can_parallel_with": ["step-004"],
+        "blocks": ["step-002"],
+        "required_tests": {
+          "unit": ["password hashing", "user model validation"],
+          "integration": []
+        }
+      }
+    ],
+    "critical_path": ["step-001", "step-002", "step-005", "step-008"],
+    "parallelization_opportunities": [
+      {
+        "parallel_group": ["step-001", "step-004"],
+        "reason": "Independent components"
+      }
+    ]
+  }
+}

@@ -1,0 +1,261 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VDD Adversary Outputs",
+  "description": "Output schemas for Specification and Code Adversary agents",
+  "definitions": {
+    "spec_adversary_output": {
+      "type": "object",
+      "description": "Output from Specification Adversary evaluation",
+      "properties": {
+        "evaluations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "change_id": {
+                "type": "string",
+                "description": "Identifier of the proposed change"
+              },
+              "decision": {
+                "type": "string",
+                "enum": ["approve", "reject", "escalate"],
+                "description": "Evaluation decision"
+              },
+              "canonical_citations": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Canonical spec requirements referenced"
+              },
+              "reasoning": {
+                "type": "string",
+                "description": "Explanation of decision"
+              },
+              "escalation_reason": {
+                "type": "string",
+                "description": "Why escalation is needed (if escalate)"
+              }
+            },
+            "required": ["change_id", "decision", "canonical_citations", "reasoning"]
+          }
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "approved": { "type": "integer" },
+            "rejected": { "type": "integer" },
+            "escalated": { "type": "integer" }
+          },
+          "required": ["approved", "rejected", "escalated"]
+        }
+      },
+      "required": ["evaluations", "summary"]
+    },
+    "code_adversary_output": {
+      "type": "object",
+      "description": "Output from Code Adversary evaluation",
+      "properties": {
+        "spec_drift": {
+          "type": "array",
+          "description": "Detected drift between Canonical and Builder specs",
+          "items": {
+            "type": "object",
+            "properties": {
+              "canonical_requirement": {
+                "type": "string",
+                "description": "Canonical requirement ID"
+              },
+              "builder_interpretation": {
+                "type": "string",
+                "description": "How Builder interpreted it"
+              },
+              "actual_requirement": {
+                "type": "string",
+                "description": "What the canonical spec actually says"
+              },
+              "severity": {
+                "type": "string",
+                "enum": ["critical", "high", "medium", "low"]
+              }
+            },
+            "required": ["canonical_requirement", "builder_interpretation", "actual_requirement", "severity"]
+          }
+        },
+        "ci_analysis": {
+          "type": "object",
+          "description": "Analysis of CI/CD results",
+          "properties": {
+            "tests_passed": { "type": "integer" },
+            "tests_failed": { "type": "integer" },
+            "coverage": { "type": "number" },
+            "ci_failures_relevant": { "type": "boolean" },
+            "ci_failure_assessment": { "type": "string" }
+          },
+          "required": ["tests_passed", "tests_failed", "coverage", "ci_failures_relevant"]
+        },
+        "code_findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": ["logic_gap", "edge_case", "security", "performance", "spec_violation", "test_gap"],
+                "description": "Finding category"
+              },
+              "severity": {
+                "type": "string",
+                "enum": ["critical", "high", "medium", "low"]
+              },
+              "location": {
+                "type": "string",
+                "description": "File and line number (e.g., src/auth.py:42)"
+              },
+              "description": {
+                "type": "string",
+                "description": "What the issue is"
+              },
+              "evidence": {
+                "type": "string",
+                "description": "Proof of the issue"
+              },
+              "blocking": {
+                "type": "boolean",
+                "description": "Whether this blocks progress"
+              },
+              "source": {
+                "type": "string",
+                "enum": ["ci_result", "adversarial_test", "code_review"],
+                "description": "How this finding was discovered"
+              }
+            },
+            "required": ["category", "severity", "location", "description", "blocking", "source"]
+          }
+        },
+        "adversarial_tests": {
+          "type": "object",
+          "properties": {
+            "generated": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "rationale": { "type": "string" },
+                  "passed": { "type": "boolean" },
+                  "output": { "type": "string" }
+                },
+                "required": ["name", "rationale", "passed"]
+              }
+            },
+            "gaps_in_builder_tests": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Test cases Builder should have written"
+            }
+          }
+        },
+        "overall_verdict": {
+          "type": "string",
+          "enum": ["pass", "fail"],
+          "description": "Overall step evaluation"
+        },
+        "blocking_count": {
+          "type": "integer",
+          "description": "Number of blocking findings"
+        }
+      },
+      "required": ["spec_drift", "ci_analysis", "code_findings", "adversarial_tests", "overall_verdict", "blocking_count"]
+    },
+    "batch_output": {
+      "type": "object",
+      "description": "Output when processing multiple steps in a batch",
+      "properties": {
+        "batch_id": {
+          "type": "string",
+          "description": "Batch identifier"
+        },
+        "step_evaluations": {
+          "type": "object",
+          "description": "Map of step_id to code_adversary_output",
+          "additionalProperties": {
+            "$ref": "#/definitions/code_adversary_output"
+          }
+        },
+        "cross_step_findings": {
+          "type": "array",
+          "description": "Issues spanning multiple steps",
+          "items": {
+            "type": "object",
+            "properties": {
+              "affected_steps": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "description": { "type": "string" },
+              "severity": {
+                "type": "string",
+                "enum": ["critical", "high", "medium", "low"]
+              }
+            },
+            "required": ["affected_steps", "description", "severity"]
+          }
+        }
+      },
+      "required": ["batch_id", "step_evaluations"]
+    }
+  },
+  "examples": {
+    "spec_adversary": {
+      "evaluations": [
+        {
+          "change_id": "sc-001",
+          "decision": "approve",
+          "canonical_citations": ["REQ-001", "REQ-002"],
+          "reasoning": "Proposed addition is consistent with canonical requirements and fills a genuine implementation gap."
+        }
+      ],
+      "summary": {
+        "approved": 1,
+        "rejected": 0,
+        "escalated": 0
+      }
+    },
+    "code_adversary": {
+      "spec_drift": [],
+      "ci_analysis": {
+        "tests_passed": 45,
+        "tests_failed": 2,
+        "coverage": 87.5,
+        "ci_failures_relevant": true,
+        "ci_failure_assessment": "Two edge case tests failing due to missing null check"
+      },
+      "code_findings": [
+        {
+          "category": "edge_case",
+          "severity": "medium",
+          "location": "src/auth/hash.py:42",
+          "description": "Empty password string not handled",
+          "evidence": "Function accepts empty string without validation",
+          "blocking": true,
+          "source": "adversarial_test"
+        }
+      ],
+      "adversarial_tests": {
+        "generated": [
+          {
+            "name": "test_empty_password_rejected",
+            "rationale": "Empty passwords should be rejected before hashing",
+            "passed": false,
+            "output": "AssertionError: Expected ValueError, got hash output"
+          }
+        ],
+        "gaps_in_builder_tests": [
+          "Empty password handling",
+          "Unicode password normalization"
+        ]
+      },
+      "overall_verdict": "fail",
+      "blocking_count": 1
+    }
+  }
+}
