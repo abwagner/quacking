@@ -24,7 +24,7 @@ from feud.core.models import (
     RunnerConfig,
     SecurityScanResults,
     TestResult,
-    TestSuiteResults,
+    SuiteResults,
 )
 
 
@@ -312,7 +312,7 @@ class CIManager:
         elif any(x in name for x in ["bandit", "safety", "security"]):
             results.security_scan = self._parse_security_output(name, output)
 
-    def _parse_pytest_output(self, output: str) -> TestSuiteResults:
+    def _parse_pytest_output(self, output: str) -> SuiteResults:
         """Parse pytest output to extract test results."""
         # Look for summary line like "10 passed, 2 failed, 1 skipped"
         passed = failed = skipped = 0
@@ -340,7 +340,7 @@ class CIManager:
                 error_message="Test failed (see output for details)",
             ))
 
-        return TestSuiteResults(
+        return SuiteResults(
             total=total,
             passed=passed,
             failed=failed,

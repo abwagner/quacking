@@ -20,8 +20,10 @@ class TestFeudConfig:
         )
 
         assert config.project_id == "test-project"
-        assert config.models.planning == "claude-opus-4"
-        assert config.models.builder == "claude-sonnet-4"
+        # Default models per config.py ModelConfig
+        assert config.models.planning == "claude-sonnet-4"
+        assert config.models.builder == "claude-opus-4"
+        assert config.models.adversary == "claude-opus-4"
 
     def test_custom_models(self):
         models = ModelConfig(
@@ -45,9 +47,9 @@ class TestFeudConfig:
 
     def test_batching_config(self):
         batching = BatchingConfig(
-            enabled=True,
             max_batch_size=10,
-            timeout_seconds=600,
+            batch_timeout_seconds=600,
+            min_batch_for_savings=3,
         )
 
         config = FeudConfig(
@@ -59,8 +61,22 @@ class TestFeudConfig:
             batching=batching,
         )
 
-        assert config.batching.enabled is True
         assert config.batching.max_batch_size == 10
+        assert config.batching.batch_timeout_seconds == 600
+
+    def test_batching_defaults(self):
+        config = FeudConfig(
+            project_id="test-project",
+            project_name="Test Project",
+            orchestrator_repo=Path("/tmp/orch"),
+            project_repo=Path("/tmp/proj"),
+            anthropic_api_key="test-key",
+        )
+
+        # Check default batching values
+        assert config.batching.max_batch_size == 3
+        assert config.batching.batch_timeout_seconds == 300
+        assert config.batching.critical_path_bypass is True
 
 
 class TestLoadConfig:

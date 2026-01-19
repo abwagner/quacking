@@ -210,7 +210,7 @@ class TestResult:
 
 
 @dataclass
-class TestSuiteResults:
+class SuiteResults:
     """Results from a test suite."""
     total: int
     passed: int
@@ -254,8 +254,8 @@ class CIResults:
     pre_commit_errors: list[str] = field(default_factory=list)
 
     # Post-commit results
-    unit_tests: Optional[TestSuiteResults] = None
-    integration_tests: Optional[TestSuiteResults] = None
+    unit_tests: Optional[SuiteResults] = None
+    integration_tests: Optional[SuiteResults] = None
     security_scan: Optional[SecurityScanResults] = None
 
     # Coverage

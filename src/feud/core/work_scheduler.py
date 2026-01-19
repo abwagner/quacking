@@ -111,9 +111,13 @@ class WorkScheduler:
         Find the next step the Builder can work on.
 
         A step is eligible if:
+        - Builder is not busy
         - Status is PENDING
         - All dependencies have been reviewed (status REVIEWED)
         """
+        if self.builder_busy:
+            return None
+
         for item in self.build_queue:
             if item.status != StepStatus.PENDING:
                 continue

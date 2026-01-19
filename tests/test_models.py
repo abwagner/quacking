@@ -6,12 +6,13 @@ from datetime import datetime
 from feud.core.models import (
     BuildPlan,
     BuildStep,
+    ComponentPlan,
     Finding,
     FindingCategory,
     FindingSeverity,
     StepStatus,
     CIResults,
-    TestSuiteResults,
+    SuiteResults,
 )
 
 
@@ -21,17 +22,21 @@ class TestBuildStep:
     def test_create_step(self):
         step = BuildStep(
             step_id="step-001",
+            component="auth",
             description="Implement authentication",
             requirements=["REQ-001", "REQ-002"],
+            dependencies=[],
         )
 
         assert step.step_id == "step-001"
-        assert step.status == StepStatus.PENDING
+        assert step.component == "auth"
         assert len(step.requirements) == 2
+        assert step.dependencies == []
 
     def test_step_with_dependencies(self):
         step = BuildStep(
             step_id="step-002",
+            component="auth",
             description="Implement login flow",
             requirements=["REQ-003"],
             dependencies=["step-001"],
@@ -39,34 +44,90 @@ class TestBuildStep:
 
         assert step.dependencies == ["step-001"]
 
+    def test_step_defaults(self):
+        step = BuildStep(
+            step_id="step-003",
+            component="api",
+            description="Create API endpoint",
+            requirements=["REQ-004"],
+            dependencies=[],
+        )
+
+        assert step.estimated_loc == 0
+        assert step.estimated_hours == 0.0
+        assert step.parallelizable is True
+        assert step.testing_requirements == []
+
 
 class TestBuildPlan:
     """Tests for BuildPlan model."""
 
     def test_create_plan(self):
         steps = [
-            BuildStep(step_id="step-001", description="Setup", requirements=["REQ-001"]),
-            BuildStep(step_id="step-002", description="Implement", requirements=["REQ-002"]),
+            BuildStep(
+                step_id="step-001",
+                component="setup",
+                description="Setup",
+                requirements=["REQ-001"],
+                dependencies=[],
+            ),
+            BuildStep(
+                step_id="step-002",
+                component="core",
+                description="Implement",
+                requirements=["REQ-002"],
+                dependencies=["step-001"],
+            ),
+        ]
+
+        components = [
+            ComponentPlan(
+                name="setup",
+                description="Project setup",
+                steps=["step-001"],
+                dependencies=[],
+            ),
+            ComponentPlan(
+                name="core",
+                description="Core functionality",
+                steps=["step-002"],
+                dependencies=["setup"],
+            ),
         ]
 
         plan = BuildPlan(
-            plan_id="plan-001",
             project_id="test-project",
+            created_at=datetime.now(),
+            components=components,
             steps=steps,
         )
 
-        assert plan.plan_id == "plan-001"
+        assert plan.project_id == "test-project"
         assert len(plan.steps) == 2
+        assert len(plan.components) == 2
 
     def test_get_step(self):
         steps = [
-            BuildStep(step_id="step-001", description="Setup", requirements=["REQ-001"]),
-            BuildStep(step_id="step-002", description="Implement", requirements=["REQ-002"]),
+            BuildStep(
+                step_id="step-001",
+                component="setup",
+                description="Setup",
+                requirements=["REQ-001"],
+                dependencies=[],
+            ),
+            BuildStep(
+                step_id="step-002",
+                component="core",
+                description="Implement",
+                requirements=["REQ-002"],
+                dependencies=[],
+            ),
         ]
 
         plan = BuildPlan(
-            plan_id="plan-001",
             project_id="test-project",
+            created_at=datetime.now(),
+            components=[],
             steps=steps,
         )
 
@@ -76,6 +137,43 @@ class TestBuildPlan:
 
         missing = plan.get_step("step-999")
         assert missing is None
+
+    def test_get_dependent_steps(self):
+        steps = [
+            BuildStep(
+                step_id="step-001",
+                component="setup",
+                description="Setup",
+                requirements=["REQ-001"],
+                dependencies=[],
+            ),
+            BuildStep(
+                step_id="step-002",
+                component="core",
+                description="Feature A",
+                requirements=["REQ-002"],
+                dependencies=["step-001"],
+            ),
+            BuildStep(
+                step_id="step-003",
+                component="core",
+                description="Feature B",
+                requirements=["REQ-003"],
+                dependencies=["step-001"],
+            ),
+        ]
+
+        plan = BuildPlan(
+            project_id="test-project",
+            created_at=datetime.now(),
+            components=[],
+            steps=steps,
+        )
+
+        dependents = plan.get_dependent_steps("step-001")
+        assert len(dependents) == 2
+        assert "step-002" in dependents
+        assert "step-003" in dependents
 
 
 class TestFinding:
@@ -127,7 +225,7 @@ class TestCIResults:
         assert results.coverage_overall == 85.5
 
     def test_ci_results_with_tests(self):
-        test_results = TestSuiteResults(
+        test_results = SuiteResults(
             total=10,
             passed=9,
             failed=1,
