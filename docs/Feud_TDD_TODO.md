@@ -1,6 +1,6 @@
 # Feud TDD - Remaining Work Items
 
-**Last Updated:** January 18, 2026
+**Last Updated:** January 19, 2026
 
 ---
 
@@ -16,13 +16,12 @@ These will be determined after running the benchmark project:
 
 - [ ] **Multi-Project Orchestration** - Focus on single-project for now
 
-## Implementation (Post-TDD)
+## Implementation
 
-- [ ] **Orchestrator Test Suite** - Implement tests per Section 4.9
+- [ ] **Specification Writing Skill** - Implement the interactive workflow for creating canonical specifications
 - [ ] **GitHub Projects Setup Automation** - Create setup scripts per GitHub Projects Integration document
+- [ ] **Run Integration and Regression Tests** - Verify all tests pass
 
-## Documentation (Post-Implementation)
+## Documentation
 
-- [ ] **Getting Started Guide** - Quickstart documentation
 - [ ] **Troubleshooting Guide** - Common issues and solutions
-- [ ] **Configuration Reference** - Complete config documentation

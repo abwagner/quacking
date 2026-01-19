@@ -1,0 +1,530 @@
+"""
+VDD Orchestrator - Core orchestration loop for Feud VDD Framework.
+
+The orchestrator coordinates all agents and manages the build process:
+1. Planning Phase: Create build plan and derive builder spec
+2. Build Loop: Iterate through steps with Builder and Adversary reviews
+3. Feedback Loop: Process findings and update specifications
+"""
+
+import asyncio
+from dataclasses import dataclass, asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from feud.agents.builder import BuilderAgent, BuilderStepResult
+from feud.agents.code_adversary import CodeAdversaryAgent, CodeReviewResult
+from feud.agents.planning import PlanningAgent, PlanningResult
+from feud.agents.spec_adversary import SpecAdversaryAgent, SpecEvaluationResult
+from feud.agents.spec_manager import SpecManagerAgent, FeedbackGenerationResult
+from feud.core.ci_manager import CIManager
+from feud.core.config import FeudConfig
+from feud.core.context_manager import ContextManager, ContextStatus
+from feud.core.escalation_handler import EscalationHandler
+from feud.core.git_manager import GitManager
+from feud.core.history_manager import HistoryManager
+from feud.core.models import (
+    BuildPlan,
+    BuildStep,
+    CIResults,
+    Finding,
+    HistoryNodeType,
+    ProjectMetrics,
+    SpecChangeProposal,
+    StepMetrics,
+    StepStatus,
+)
+from feud.core.work_scheduler import WorkScheduler
+
+
+class OrchestratorError(Exception):
+    """Raised when orchestration fails."""
+    pass
+
+
+@dataclass
+class OrchestratorState:
+    """Current state of the orchestrator."""
+    phase: str  # "idle", "planning", "building", "reviewing", "paused", "complete"
+    current_step: Optional[str]
+    steps_completed: int
+    steps_total: int
+    pending_escalations: int
+    builder_busy: bool
+
+
+@dataclass
+class ProjectResult:
+    """Result of a complete project run."""
+    status: str  # "complete", "failed", "paused"
+    metrics: ProjectMetrics
+    history: dict
+    findings: list[Finding]
+
+
+class VDDOrchestrator:
+    """
+    Main orchestrator for Verification-Driven Development.
+
+    Coordinates:
+    - Planning Agent: Creates build plan and derives builder spec
+    - Builder Agent: Implements features step by step
+    - Spec Adversary: Evaluates proposed spec changes
+    - Code Adversary: Reviews implementations
+    - Spec Manager: Generates feedback documents
+
+    Manages:
+    - Work queues and scheduling
+    - CI/CD integration
+    - Context isolation
+    - Process history
+    - Escalations
+    """
+
+    def __init__(
+        self,
+        config: FeudConfig,
+        on_escalation: Optional[Callable] = None,
+        on_step_complete: Optional[Callable] = None,
+    ):
+        """
+        Initialize the orchestrator.
+
+        Args:
+            config: Feud configuration
+            on_escalation: Callback when escalation is created
+            on_step_complete: Callback when a step completes
+        """
+        self.config = config
+        self.project_id = config.project_id
+
+        # Paths
+        self.orch_repo = config.orchestrator_repo
+        self.proj_repo = config.project_repo
+
+        # Ensure directories exist
+        self.orch_repo.mkdir(parents=True, exist_ok=True)
+        self.proj_repo.mkdir(parents=True, exist_ok=True)
+
+        # Core managers
+        self.context_mgr = ContextManager(
+            self.project_id, self.orch_repo, self.proj_repo
+        )
+        self.history_mgr = HistoryManager(self.orch_repo, self.project_id)
+        self.git_mgr = GitManager(self.proj_repo)
+        self.ci_mgr = CIManager(self.proj_repo)
+        self.escalation_handler = EscalationHandler(
+            self.orch_repo / "projects" / self.project_id / "escalations"
+        )
+
+        # Scheduler (initialized after planning)
+        self.scheduler: Optional[WorkScheduler] = None
+
+        # Build plan (set after planning)
+        self.build_plan: Optional[BuildPlan] = None
+
+        # Agents (initialized on demand)
+        self._planning_agent: Optional[PlanningAgent] = None
+        self._builder_agent: Optional[BuilderAgent] = None
+        self._spec_adversary: Optional[SpecAdversaryAgent] = None
+        self._code_adversary: Optional[CodeAdversaryAgent] = None
+        self._spec_manager: Optional[SpecManagerAgent] = None
+
+        # Callbacks
+        self.on_escalation = on_escalation
+        self.on_step_complete = on_step_complete
+
+        # State
+        self._phase = "idle"
+        self._paused = False
+
+        # Metrics
+        self.metrics = ProjectMetrics(
+            project_id=self.project_id,
+            started_at=datetime.now(),
+        )
+
+    # =========================================================================
+    # AGENT PROPERTIES (lazy initialization)
+    # =========================================================================
+
+    @property
+    def planning_agent(self) -> PlanningAgent:
+        if self._planning_agent is None:
+            self._planning_agent = PlanningAgent(
+                model=self.config.models.planning,
+                api_key=self.config.anthropic_api_key,
+            )
+        return self._planning_agent
+
+    @property
+    def builder_agent(self) -> BuilderAgent:
+        if self._builder_agent is None:
+            self._builder_agent = BuilderAgent(
+                model=self.config.models.builder,
+                api_key=self.config.anthropic_api_key,
+                max_tokens=self.config.builder.max_tokens_per_step,
+                temperature=self.config.builder.temperature,
+            )
+        return self._builder_agent
+
+    @property
+    def spec_adversary(self) -> SpecAdversaryAgent:
+        # Always create fresh instance (ephemeral)
+        return SpecAdversaryAgent(
+            model=self.config.models.adversary,
+            api_key=self.config.anthropic_api_key,
+            temperature=self.config.adversary.temperature,
+        )
+
+    @property
+    def code_adversary(self) -> CodeAdversaryAgent:
+        # Always create fresh instance (ephemeral)
+        return CodeAdversaryAgent(
+            model=self.config.models.adversary,
+            api_key=self.config.anthropic_api_key,
+            temperature=self.config.adversary.temperature,
+        )
+
+    @property
+    def spec_manager(self) -> SpecManagerAgent:
+        if self._spec_manager is None:
+            self._spec_manager = SpecManagerAgent(
+                model=self.config.models.spec_manager,
+                api_key=self.config.anthropic_api_key,
+            )
+        return self._spec_manager
+
+    # =========================================================================
+    # MAIN ORCHESTRATION
+    # =========================================================================
+
+    async def run_project(self, canonical_spec: str) -> ProjectResult:
+        """
+        Run the complete VDD process for a project.
+
+        Args:
+            canonical_spec: The canonical specification content
+
+        Returns:
+            ProjectResult with status, metrics, and findings
+        """
+        self._phase = "planning"
+        self.metrics.started_at = datetime.now()
+
+        try:
+            # Phase 1: Planning
+            plan_result = await self._run_planning(canonical_spec)
+            self.build_plan = plan_result.build_plan
+            self.metrics.total_steps = len(self.build_plan.steps)
+
+            # Phase 2: Build Loop
+            self._phase = "building"
+            while not self.scheduler.all_complete():
+                if self._paused:
+                    self._phase = "paused"
+                    await asyncio.sleep(1)
+                    continue
+
+                await self._tick()
+
+            # Complete
+            self._phase = "complete"
+            self.metrics.completed_at = datetime.now()
+
+            return ProjectResult(
+                status="complete",
+                metrics=self.metrics,
+                history=self.history_mgr.export_dag(),
+                findings=self._collect_all_findings(),
+            )
+
+        except Exception as e:
+            self._phase = "failed"
+            raise OrchestratorError(f"Orchestration failed: {e}")
+
+    async def _run_planning(self, canonical_spec: str) -> PlanningResult:
+        """Run the Planning Agent to create the build plan."""
+        # Save canonical spec
+        self.context_mgr.save_canonical_spec(canonical_spec)
+
+        # Run planning
+        plan_result = await self.planning_agent.create_plan(
+            canonical_spec,
+            project_context={"project_id": self.project_id},
+        )
+
+        # Save builder spec
+        self.context_mgr.save_builder_spec(plan_result.builder_spec)
+
+        # Initialize scheduler
+        self.scheduler = WorkScheduler(
+            plan_result.build_plan,
+            self.config.batching,
+        )
+
+        # Record in history
+        self.history_mgr.record_plan_created(
+            {"steps": len(plan_result.build_plan.steps)},
+            self.context_mgr.get_canonical_spec_hash(),
+        )
+
+        # Update metrics
+        self.metrics.total_tokens += (
+            plan_result.metrics.input_tokens + plan_result.metrics.output_tokens
+        )
+
+        return plan_result
+
+    async def _tick(self) -> None:
+        """Single iteration of the orchestration loop."""
+        # Check for pending escalations
+        if self.escalation_handler.has_blocking_escalations():
+            self._phase = "paused"
+            # Poll for resolution
+            self.escalation_handler.poll_for_responses()
+            await asyncio.sleep(1)
+            return
+
+        self._phase = "building"
+
+        # Check if Builder can take new work
+        if not self.scheduler.builder_busy:
+            next_step = self.scheduler.get_eligible_step()
+            if next_step:
+                await self._assign_to_builder(next_step)
+
+        # Process review queue
+        review_item = self.scheduler.get_next_review()
+        if review_item:
+            self._phase = "reviewing"
+            await self._run_review(review_item.step_id, review_item.commit_hash)
+
+        # Check for batch timeout
+        batch = self.scheduler.check_batch_timeout()
+        if batch:
+            await self._process_batch(batch)
+
+        # Small delay to prevent tight loop
+        await asyncio.sleep(0.1)
+
+    async def _assign_to_builder(self, item) -> None:
+        """Assign a step to the Builder Agent."""
+        step_id = item.step_id
+        step = self.build_plan.get_step(step_id)
+
+        if step is None:
+            raise OrchestratorError(f"Step not found: {step_id}")
+
+        # Mark as assigned
+        self.scheduler.assign_to_builder(step_id)
+
+        # Record in history
+        self.history_mgr.record_step_assigned(
+            step_id,
+            self.context_mgr.get_builder_spec_snapshot(),
+        )
+
+        # Get context
+        context = self.context_mgr.get_builder_context(step)
+
+        # Execute step
+        result = await self.builder_agent.execute_step(context)
+
+        if result.success:
+            # Apply file changes
+            modified_files = self.builder_agent.apply_file_changes(
+                result.file_changes, self.proj_repo
+            )
+
+            # Create commit
+            commit_hash = self.git_mgr.create_commit(
+                result.commit_message,
+                modified_files,
+            )
+
+            # Update scheduler
+            self.scheduler.on_step_committed(step_id, commit_hash)
+
+            # Run CI
+            ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+            ci_passed = self.scheduler.on_ci_complete(step_id, ci_results)
+
+            # Record in history
+            self.history_mgr.record_step_committed(
+                step_id,
+                commit_hash,
+                modified_files,
+                len(result.output.spec_changes),
+            )
+
+            # Handle spec change proposals
+            if result.output.spec_changes:
+                await self._process_spec_changes(step_id, result.output.spec_changes)
+
+        else:
+            # Builder failed
+            self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
+
+    async def _process_spec_changes(
+        self,
+        step_id: str,
+        changes: list[SpecChangeProposal],
+    ) -> None:
+        """Process proposed specification changes."""
+        context = self.context_mgr.get_spec_adversary_context(changes, step_id)
+
+        # Evaluate with Spec Adversary
+        result = await self.spec_adversary.evaluate(context)
+
+        # Record in history
+        self.history_mgr.record_spec_evaluation(
+            step_id,
+            result.output.decisions,
+            len(result.output.escalations),
+        )
+
+        # Handle escalations
+        for escalation in result.output.escalations:
+            self.escalation_handler._escalations[escalation.id] = escalation
+            self.escalation_handler._persist_escalation(escalation)
+            if self.on_escalation:
+                self.on_escalation(escalation)
+
+    async def _run_review(self, step_id: str, commit_hash: str) -> None:
+        """Run adversarial review on a committed step."""
+        # Get CI results
+        build_item = self.scheduler.get_build_item(step_id)
+        ci_results = build_item.ci_results or CIResults(
+            commit_hash=commit_hash, timestamp=datetime.now()
+        )
+
+        # Get context
+        context = self.context_mgr.get_code_adversary_context(
+            commit_hash, ci_results, step_id
+        )
+
+        # Run Code Adversary
+        review_result = await self.code_adversary.evaluate(context)
+
+        # Record in history
+        self.history_mgr.record_code_evaluation(
+            step_id,
+            len(review_result.output.findings),
+            sum(1 for f in review_result.output.findings if f.blocking),
+            review_result.output.verdict,
+        )
+
+        # Get spec evaluation (if there was one)
+        spec_eval = None  # Would be retrieved from earlier processing
+
+        # Run Spec Manager
+        spec_mgr_context = self.context_mgr.get_spec_manager_context(
+            spec_eval, review_result.output, step_id
+        )
+        feedback_result = await self.spec_manager.process(spec_mgr_context)
+
+        # Save feedback document
+        self.context_mgr.save_feedback_doc(feedback_result.feedback_document)
+
+        # Record in history
+        self.history_mgr.record_feedback_generated(
+            step_id,
+            feedback_result.output.verdict,
+            feedback_result.output.proceed_to,
+        )
+
+        # Update scheduler
+        self.scheduler.on_review_complete(
+            step_id,
+            review_result.output.findings,
+            feedback_result.output.verdict,
+        )
+
+        # Update metrics
+        self.metrics.completed_steps += 1
+        self.metrics.total_findings += len(review_result.output.findings)
+
+        # Callback
+        if self.on_step_complete:
+            self.on_step_complete(step_id, feedback_result.output.verdict)
+
+    async def _process_batch(self, batch) -> None:
+        """Process a batch of reviews."""
+        contexts = []
+        for step_id in batch.step_ids:
+            build_item = self.scheduler.get_build_item(step_id)
+            commit_hash = build_item.commit_hash
+            ci_results = build_item.ci_results or CIResults(
+                commit_hash=commit_hash, timestamp=datetime.now()
+            )
+            context = self.context_mgr.get_code_adversary_context(
+                commit_hash, ci_results, step_id
+            )
+            contexts.append(context)
+
+        # Batch review
+        results = await self.code_adversary.evaluate_batch(contexts)
+
+        # Process each result
+        findings_by_step = {}
+        for step_id, result in results.items():
+            findings_by_step[step_id] = result.output.findings
+
+            # Record in history
+            self.history_mgr.record_code_evaluation(
+                step_id,
+                len(result.output.findings),
+                sum(1 for f in result.output.findings if f.blocking),
+                result.output.verdict,
+                batch_id=batch.batch_id,
+            )
+
+        # Update scheduler
+        self.scheduler.on_batch_complete(batch.batch_id, findings_by_step)
+
+    # =========================================================================
+    # CONTROL
+    # =========================================================================
+
+    def pause(self) -> None:
+        """Pause the orchestration."""
+        self._paused = True
+
+    def resume(self) -> None:
+        """Resume the orchestration."""
+        self._paused = False
+
+    def get_state(self) -> OrchestratorState:
+        """Get the current orchestrator state."""
+        return OrchestratorState(
+            phase=self._phase,
+            current_step=self.scheduler.current_step_id if self.scheduler else None,
+            steps_completed=self.metrics.completed_steps,
+            steps_total=self.metrics.total_steps,
+            pending_escalations=len(self.escalation_handler.get_pending_escalations()),
+            builder_busy=self.scheduler.builder_busy if self.scheduler else False,
+        )
+
+    def get_progress(self) -> dict:
+        """Get progress summary."""
+        if self.scheduler is None:
+            return {"phase": self._phase}
+
+        progress = self.scheduler.get_progress()
+        progress["phase"] = self._phase
+        return progress
+
+    # =========================================================================
+    # HELPERS
+    # =========================================================================
+
+    def _collect_all_findings(self) -> list[Finding]:
+        """Collect all findings from the review queue."""
+        findings = []
+        if self.scheduler:
+            for item in self.scheduler.review_queue:
+                if item.findings:
+                    findings.extend(item.findings)
+        return findings

@@ -1,0 +1,1004 @@
+"""
+Feud CLI - Command line interface for VDD Framework.
+
+Provides commands for initializing projects, running orchestration,
+managing escalations, and monitoring the build process.
+"""
+
+import asyncio
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+import click
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.table import Table
+from rich.tree import Tree
+
+from feud.core.config import FeudConfig, load_config
+from feud.core.escalation_handler import EscalationHandler
+from feud.core.orchestrator import VDDOrchestrator, OrchestratorError
+
+
+console = Console()
+
+
+# ============================================================================
+# Main CLI Group
+# ============================================================================
+
+@click.group()
+@click.version_option(version="0.1.0", prog_name="feud")
+@click.option("--config", "-c", type=click.Path(), help="Path to config file")
+@click.pass_context
+def main(ctx: click.Context, config: Optional[str]) -> None:
+    """
+    Feud - Verification-Driven Development Framework.
+
+    A multi-agent adversarial code review system that ensures code
+    implementations match their specifications.
+    """
+    ctx.ensure_object(dict)
+
+    if config:
+        ctx.obj["config_path"] = Path(config)
+    else:
+        ctx.obj["config_path"] = Path.cwd() / ".feud" / "config.toml"
+
+
+# ============================================================================
+# init command
+# ============================================================================
+
+@main.command()
+@click.argument("project_name", required=False)
+@click.option("--spec", "-s", type=click.Path(exists=True), help="Path to canonical specification")
+@click.pass_context
+def init(ctx: click.Context, project_name: Optional[str], spec: Optional[str]) -> None:
+    """
+    Initialize a new Feud project.
+
+    Creates the necessary directory structure and configuration files
+    for a VDD project.
+    """
+    project_dir = Path.cwd()
+
+    if project_name:
+        project_dir = project_dir / project_name
+        project_dir.mkdir(exist_ok=True)
+
+    feud_dir = project_dir / ".feud"
+
+    if feud_dir.exists():
+        console.print("[yellow]Warning:[/yellow] .feud directory already exists")
+        if not click.confirm("Reinitialize?"):
+            return
+
+    # Create directory structure
+    directories = [
+        feud_dir,
+        feud_dir / "projects",
+        feud_dir / "specs",
+        feud_dir / "history",
+        feud_dir / "escalations",
+    ]
+
+    for d in directories:
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Create default config
+    config_path = feud_dir / "config.toml"
+
+    if not config_path.exists():
+        default_config = """# Feud Configuration
+# See documentation for all options
+
+[project]
+id = "{project_id}"
+name = "{project_name}"
+
+[paths]
+orchestrator_repo = ".feud"
+project_repo = "."
+
+[models]
+planning = "claude-opus-4"
+builder = "claude-sonnet-4"
+adversary = "claude-opus-4"
+spec_manager = "claude-sonnet-4"
+
+[builder]
+max_tokens_per_step = 4000
+temperature = 0.3
+
+[adversary]
+temperature = 0.2
+
+[batching]
+enabled = true
+max_batch_size = 5
+timeout_seconds = 300
+"""
+        proj_id = project_name or project_dir.name
+        config_path.write_text(
+            default_config.format(
+                project_id=proj_id.lower().replace(" ", "-"),
+                project_name=proj_id,
+            )
+        )
+
+    # Copy spec if provided
+    if spec:
+        spec_path = Path(spec)
+        dest_path = feud_dir / "specs" / "canonical.md"
+        dest_path.write_text(spec_path.read_text())
+        console.print(f"[green]✓[/green] Copied specification to {dest_path}")
+
+    console.print(f"[green]✓[/green] Initialized Feud project in {project_dir}")
+    console.print("\nNext steps:")
+    console.print("  1. Authenticate with 'feud login' (or set ANTHROPIC_API_KEY)")
+    if not spec:
+        console.print("  2. Add your canonical specification to .feud/specs/canonical.md")
+        console.print("  3. Run 'feud run' to start the build process")
+    else:
+        console.print("  2. Run 'feud run' to start the build process")
+
+
+# ============================================================================
+# run command
+# ============================================================================
+
+@main.command()
+@click.option("--spec", "-s", type=click.Path(exists=True), help="Path to canonical specification")
+@click.option("--resume", "-r", is_flag=True, help="Resume from last checkpoint")
+@click.option("--dry-run", is_flag=True, help="Plan only, don't execute")
+@click.pass_context
+def run(ctx: click.Context, spec: Optional[str], resume: bool, dry_run: bool) -> None:
+    """
+    Run the VDD orchestration process.
+
+    Starts or resumes the build process, coordinating all agents
+    to implement the specification.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    # Load configuration
+    try:
+        config = load_config(config_path)
+    except Exception as e:
+        console.print(f"[red]Error loading config:[/red] {e}")
+        console.print("Run 'feud init' to create a new project")
+        sys.exit(1)
+
+    # Check for API key
+    if not config.anthropic_api_key:
+        console.print("[red]Error:[/red] ANTHROPIC_API_KEY not set")
+        console.print("Set the environment variable or add it to your config")
+        sys.exit(1)
+
+    # Load canonical spec
+    if spec:
+        canonical_spec = Path(spec).read_text()
+    else:
+        default_spec_path = config.orchestrator_repo / "specs" / "canonical.md"
+        if not default_spec_path.exists():
+            console.print("[red]Error:[/red] No specification found")
+            console.print("Provide a spec with --spec or add one to .feud/specs/canonical.md")
+            sys.exit(1)
+        canonical_spec = default_spec_path.read_text()
+
+    if dry_run:
+        console.print("[yellow]Dry run mode:[/yellow] Planning only")
+
+    # Create orchestrator
+    orchestrator = VDDOrchestrator(
+        config=config,
+        on_escalation=_handle_escalation,
+        on_step_complete=_handle_step_complete,
+    )
+
+    console.print(Panel(
+        f"[bold]Feud VDD Orchestrator[/bold]\n"
+        f"Project: {config.project_id}\n"
+        f"Models: Planning={config.models.planning}, Builder={config.models.builder}",
+        title="Starting",
+    ))
+
+    # Run orchestration
+    try:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress:
+            task = progress.add_task("Running orchestration...", total=None)
+
+            result = asyncio.run(orchestrator.run_project(canonical_spec))
+
+            progress.update(task, description="Complete!")
+
+        # Show results
+        _display_results(result)
+
+    except OrchestratorError as e:
+        console.print(f"[red]Orchestration failed:[/red] {e}")
+        sys.exit(1)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Interrupted.[/yellow] Progress has been saved.")
+        sys.exit(130)
+
+
+def _handle_escalation(escalation) -> None:
+    """Handle escalation callback."""
+    console.print(f"\n[yellow]⚠ Escalation:[/yellow] {escalation.question}")
+    console.print(f"  Type: {escalation.type.value}, Urgency: {escalation.urgency.value}")
+    console.print("  Run 'feud escalations' to resolve")
+
+
+def _handle_step_complete(step_id: str, verdict: str) -> None:
+    """Handle step completion callback."""
+    icon = "✓" if verdict == "pass" else "✗"
+    color = "green" if verdict == "pass" else "red"
+    console.print(f"[{color}]{icon}[/{color}] Step {step_id}: {verdict}")
+
+
+def _display_results(result) -> None:
+    """Display orchestration results."""
+    console.print("\n")
+
+    # Status panel
+    status_color = "green" if result.status == "complete" else "red"
+    console.print(Panel(
+        f"[bold {status_color}]{result.status.upper()}[/bold {status_color}]",
+        title="Build Status",
+    ))
+
+    # Metrics table
+    metrics = result.metrics
+    table = Table(title="Metrics")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", justify="right")
+
+    table.add_row("Total Steps", str(metrics.total_steps))
+    table.add_row("Completed Steps", str(metrics.completed_steps))
+    table.add_row("Total Findings", str(metrics.total_findings))
+    table.add_row("Total Tokens", f"{metrics.total_tokens:,}")
+
+    if metrics.started_at and metrics.completed_at:
+        duration = (metrics.completed_at - metrics.started_at).total_seconds()
+        table.add_row("Duration", f"{duration:.1f}s")
+
+    console.print(table)
+
+    # Findings summary
+    if result.findings:
+        findings_table = Table(title=f"Findings ({len(result.findings)})")
+        findings_table.add_column("ID")
+        findings_table.add_column("Category")
+        findings_table.add_column("Severity")
+        findings_table.add_column("Description")
+
+        for f in result.findings[:10]:
+            findings_table.add_row(
+                f.id,
+                f.category.value,
+                f.severity.value,
+                f.description[:50] + "..." if len(f.description) > 50 else f.description,
+            )
+
+        if len(result.findings) > 10:
+            findings_table.add_row("...", "...", "...", f"({len(result.findings) - 10} more)")
+
+        console.print(findings_table)
+
+
+# ============================================================================
+# status command
+# ============================================================================
+
+@main.command()
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+@click.pass_context
+def status(ctx: click.Context, as_json: bool) -> None:
+    """
+    Show current orchestration status.
+
+    Displays the current phase, progress, and any pending escalations.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red] Run 'feud init' first.")
+        sys.exit(1)
+
+    # Load state from disk
+    state_file = config.orchestrator_repo / "projects" / config.project_id / "state.json"
+
+    if not state_file.exists():
+        if as_json:
+            print(json.dumps({"status": "not_started"}))
+        else:
+            console.print("[yellow]No active orchestration.[/yellow]")
+            console.print("Run 'feud run' to start the build process.")
+        return
+
+    state = json.loads(state_file.read_text())
+
+    if as_json:
+        print(json.dumps(state, indent=2, default=str))
+        return
+
+    # Display status
+    phase = state.get("phase", "unknown")
+    phase_colors = {
+        "idle": "dim",
+        "planning": "blue",
+        "building": "cyan",
+        "reviewing": "yellow",
+        "paused": "orange3",
+        "complete": "green",
+        "failed": "red",
+    }
+
+    console.print(Panel(
+        f"[bold {phase_colors.get(phase, 'white')}]{phase.upper()}[/bold {phase_colors.get(phase, 'white')}]",
+        title="Current Phase",
+    ))
+
+    # Progress
+    completed = state.get("steps_completed", 0)
+    total = state.get("steps_total", 0)
+
+    if total > 0:
+        pct = (completed / total) * 100
+        console.print(f"Progress: {completed}/{total} steps ({pct:.0f}%)")
+
+    # Current step
+    if current := state.get("current_step"):
+        console.print(f"Current step: {current}")
+
+    # Escalations
+    if pending := state.get("pending_escalations", 0):
+        console.print(f"[yellow]Pending escalations: {pending}[/yellow]")
+        console.print("Run 'feud escalations' to view and resolve")
+
+
+# ============================================================================
+# pause/resume commands
+# ============================================================================
+
+@main.command()
+@click.pass_context
+def pause(ctx: click.Context) -> None:
+    """
+    Pause the orchestration process.
+
+    Pauses after the current step completes. Use 'feud resume' to continue.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    # Write pause signal
+    signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+    signal_file.parent.mkdir(parents=True, exist_ok=True)
+    signal_file.write_text(datetime.now().isoformat())
+
+    console.print("[yellow]Pause requested.[/yellow] Orchestrator will pause after current step.")
+
+
+@main.command()
+@click.pass_context
+def resume(ctx: click.Context) -> None:
+    """
+    Resume a paused orchestration.
+
+    Continues the build process from where it was paused.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    # Remove pause signal
+    signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+
+    if signal_file.exists():
+        signal_file.unlink()
+        console.print("[green]Resume signal sent.[/green] Orchestrator will continue.")
+    else:
+        console.print("[yellow]Orchestration is not paused.[/yellow]")
+
+
+# ============================================================================
+# escalations command
+# ============================================================================
+
+@main.command()
+@click.option("--resolve", "-r", type=str, help="Resolve escalation by ID")
+@click.option("--decision", "-d", type=int, help="Decision option index (0-based)")
+@click.option("--rationale", type=str, help="Rationale for decision")
+@click.pass_context
+def escalations(
+    ctx: click.Context,
+    resolve: Optional[str],
+    decision: Optional[int],
+    rationale: Optional[str],
+) -> None:
+    """
+    View and resolve escalations.
+
+    Escalations are decisions that require human input before
+    the build can continue.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    handler = EscalationHandler(
+        config.orchestrator_repo / "projects" / config.project_id / "escalations"
+    )
+
+    # Resolve mode
+    if resolve:
+        if decision is None:
+            console.print("[red]Error:[/red] --decision is required with --resolve")
+            sys.exit(1)
+
+        esc = handler.get_escalation(resolve)
+        if not esc:
+            console.print(f"[red]Escalation not found:[/red] {resolve}")
+            sys.exit(1)
+
+        if decision < 0 or decision >= len(esc.options):
+            console.print(f"[red]Invalid decision.[/red] Options: 0-{len(esc.options)-1}")
+            sys.exit(1)
+
+        selected = esc.options[decision]
+        handler.resolve(resolve, selected.id, rationale)
+        console.print(f"[green]✓[/green] Resolved {resolve} with: {selected.label}")
+        return
+
+    # List mode
+    pending = handler.get_pending_escalations()
+
+    if not pending:
+        console.print("[green]No pending escalations.[/green]")
+        return
+
+    for esc in pending:
+        urgency_colors = {
+            "high": "red",
+            "medium": "yellow",
+            "low": "dim",
+        }
+        urgency_color = urgency_colors.get(esc.urgency.value, "white")
+
+        console.print(Panel(
+            f"[bold]{esc.question}[/bold]\n\n"
+            f"Type: {esc.type.value}\n"
+            f"Step: {esc.step_id}\n"
+            f"Context: {esc.context[:200]}..." if len(esc.context) > 200 else esc.context,
+            title=f"[{urgency_color}]{esc.id}[/{urgency_color}] ({esc.urgency.value} urgency)",
+        ))
+
+        console.print("Options:")
+        for i, opt in enumerate(esc.options):
+            console.print(f"  [{i}] {opt.label}: {opt.description}")
+
+        console.print(f"\nResolve with: feud escalations --resolve {esc.id} --decision <N>")
+        console.print()
+
+
+# ============================================================================
+# login/logout commands
+# ============================================================================
+
+@main.command()
+@click.option("--mode", type=click.Choice(["claude", "console"]), default="claude",
+              help="Auth mode: 'claude' for Pro/Max subscription, 'console' for API key creation")
+def login(mode: str) -> None:
+    """
+    Log in to Anthropic via browser-based OAuth.
+
+    Opens your browser to authenticate with your Anthropic account.
+    Credentials are stored securely in ~/.feud/credentials.json.
+
+    Use 'claude' mode if you have a Claude Pro/Max subscription.
+    Use 'console' mode to create an API key via the Anthropic Console.
+    """
+    from feud.core.auth import AnthropicAuth
+
+    auth = AnthropicAuth()
+
+    if auth.is_authenticated():
+        console.print("[yellow]Already logged in.[/yellow]")
+        if not click.confirm("Log in again?"):
+            return
+
+    console.print(f"[bold]Logging in via Anthropic OAuth ({mode} mode)...[/bold]")
+    console.print("A browser window will open for authentication.")
+
+    success = auth.login(mode=mode)
+
+    if success:
+        console.print("[green]✓ Successfully logged in![/green]")
+        console.print("Credentials saved to ~/.feud/credentials.json")
+    else:
+        console.print("[red]✗ Login failed.[/red]")
+        console.print("You can still use ANTHROPIC_API_KEY environment variable as fallback.")
+        sys.exit(1)
+
+
+@main.command()
+def logout() -> None:
+    """
+    Log out and clear stored credentials.
+
+    Removes the OAuth credentials from ~/.feud/credentials.json.
+    """
+    from feud.core.auth import AnthropicAuth
+
+    auth = AnthropicAuth()
+
+    if not auth.credentials:
+        console.print("[yellow]Not logged in.[/yellow]")
+        return
+
+    auth.logout()
+    console.print("[green]✓ Logged out successfully.[/green]")
+
+
+# ============================================================================
+# doctor command
+# ============================================================================
+
+@main.command()
+@click.pass_context
+def doctor(ctx: click.Context) -> None:
+    """
+    Check system prerequisites and configuration.
+
+    Verifies that all required tools and configurations are in place.
+    """
+    checks = []
+
+    # Check Python version
+    py_version = sys.version_info
+    py_ok = py_version >= (3, 11)
+    checks.append(("Python >= 3.11", py_ok, f"{py_version.major}.{py_version.minor}.{py_version.micro}"))
+
+    # Check for git
+    import shutil
+    git_path = shutil.which("git")
+    checks.append(("Git installed", git_path is not None, git_path or "not found"))
+
+    # Check for authentication (OAuth or API key)
+    from feud.core.auth import AnthropicAuth, get_api_credentials
+
+    auth = AnthropicAuth()
+    creds, auth_type = get_api_credentials()
+
+    if auth_type == "oauth":
+        checks.append(("Anthropic auth", True, "OAuth (logged in)"))
+    elif auth_type == "api_key":
+        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        checks.append(("Anthropic auth", True, f"API key (****{api_key[-4:] if api_key else ''})"))
+    else:
+        checks.append(("Anthropic auth", False, "Not authenticated. Run 'feud login' or set ANTHROPIC_API_KEY"))
+
+    # Check for config file
+    config_path = ctx.obj.get("config_path")
+    config_exists = config_path.exists() if config_path else False
+    checks.append(("Config file exists", config_exists, str(config_path) if config_exists else "not found"))
+
+    # Check .feud directory
+    feud_dir = Path.cwd() / ".feud"
+    feud_exists = feud_dir.is_dir()
+    checks.append((".feud directory", feud_exists, str(feud_dir) if feud_exists else "not found"))
+
+    # Check for pytest
+    pytest_path = shutil.which("pytest")
+    checks.append(("pytest installed", pytest_path is not None, pytest_path or "not found"))
+
+    # Check for ruff (optional)
+    ruff_path = shutil.which("ruff")
+    checks.append(("ruff installed (optional)", ruff_path is not None, ruff_path or "not found"))
+
+    # Display results
+    table = Table(title="System Check")
+    table.add_column("Check", style="cyan")
+    table.add_column("Status")
+    table.add_column("Details", style="dim")
+
+    all_ok = True
+    for name, ok, details in checks:
+        status = "[green]✓[/green]" if ok else "[red]✗[/red]"
+        if not ok and "optional" not in name.lower():
+            all_ok = False
+        table.add_row(name, status, details)
+
+    console.print(table)
+
+    if all_ok:
+        console.print("\n[green]All checks passed![/green] Ready to run Feud.")
+    else:
+        console.print("\n[yellow]Some checks failed.[/yellow] Fix the issues above before running.")
+        sys.exit(1)
+
+
+# ============================================================================
+# daemon command
+# ============================================================================
+
+@main.command()
+@click.option("--port", "-p", type=int, default=8765, help="WebSocket port")
+@click.option("--host", type=str, default="localhost", help="Host to bind to")
+@click.pass_context
+def daemon(ctx: click.Context, port: int, host: str) -> None:
+    """
+    Run Feud in daemon mode with WebSocket API.
+
+    Provides a WebSocket interface for IDE integrations and
+    real-time status monitoring.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red] Run 'feud init' first.")
+        sys.exit(1)
+
+    console.print(f"[bold]Starting Feud daemon on ws://{host}:{port}[/bold]")
+    console.print("Press Ctrl+C to stop")
+
+    try:
+        asyncio.run(_run_daemon(config, host, port))
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Daemon stopped.[/yellow]")
+
+
+async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
+    """Run the WebSocket daemon."""
+    try:
+        import websockets
+    except ImportError:
+        console.print("[red]Error:[/red] websockets package not installed")
+        console.print("Install with: pip install websockets")
+        sys.exit(1)
+
+    clients = set()
+    orchestrator = None
+
+    async def handler(websocket):
+        clients.add(websocket)
+        try:
+            async for message in websocket:
+                data = json.loads(message)
+                response = await _handle_daemon_message(data, config, orchestrator)
+                await websocket.send(json.dumps(response))
+        finally:
+            clients.discard(websocket)
+
+    async def broadcast(event: dict):
+        if clients:
+            message = json.dumps(event)
+            await asyncio.gather(*[c.send(message) for c in clients])
+
+    async with websockets.serve(handler, host, port):
+        console.print(f"[green]Daemon running on ws://{host}:{port}[/green]")
+        await asyncio.Future()  # Run forever
+
+
+async def _handle_daemon_message(data: dict, config: FeudConfig, orchestrator) -> dict:
+    """Handle a daemon WebSocket message."""
+    action = data.get("action")
+
+    if action == "status":
+        state_file = config.orchestrator_repo / "projects" / config.project_id / "state.json"
+        if state_file.exists():
+            return {"type": "status", "data": json.loads(state_file.read_text())}
+        return {"type": "status", "data": {"phase": "not_started"}}
+
+    elif action == "start":
+        return {"type": "error", "message": "Start via CLI not yet implemented in daemon mode"}
+
+    elif action == "pause":
+        signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+        signal_file.parent.mkdir(parents=True, exist_ok=True)
+        signal_file.write_text(datetime.now().isoformat())
+        return {"type": "ack", "action": "pause"}
+
+    elif action == "resume":
+        signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+        if signal_file.exists():
+            signal_file.unlink()
+        return {"type": "ack", "action": "resume"}
+
+    elif action == "escalations":
+        handler = EscalationHandler(
+            config.orchestrator_repo / "projects" / config.project_id / "escalations"
+        )
+        pending = handler.get_pending_escalations()
+        return {
+            "type": "escalations",
+            "data": [
+                {
+                    "id": e.id,
+                    "type": e.type.value,
+                    "urgency": e.urgency.value,
+                    "question": e.question,
+                    "options": [{"id": o.id, "label": o.label} for o in e.options],
+                }
+                for e in pending
+            ],
+        }
+
+    elif action == "resolve":
+        handler = EscalationHandler(
+            config.orchestrator_repo / "projects" / config.project_id / "escalations"
+        )
+        esc_id = data.get("escalation_id")
+        decision = data.get("decision")
+        rationale = data.get("rationale")
+
+        try:
+            handler.resolve(esc_id, decision, rationale)
+            return {"type": "ack", "action": "resolve", "escalation_id": esc_id}
+        except Exception as e:
+            return {"type": "error", "message": str(e)}
+
+    return {"type": "error", "message": f"Unknown action: {action}"}
+
+
+# ============================================================================
+# ci command group
+# ============================================================================
+
+@main.group()
+def ci():
+    """
+    CI/CD integration commands.
+
+    Commands for running hooks and integrating with CI pipelines.
+    """
+    pass
+
+
+@ci.command(name="pre-commit")
+@click.option("--commit", "-c", type=str, help="Commit hash to check")
+@click.pass_context
+def ci_pre_commit(ctx: click.Context, commit: Optional[str]) -> None:
+    """
+    Run pre-commit hooks.
+
+    Executes linting, type checking, and quick tests before commit.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    from feud.core.ci_manager import CIManager
+
+    ci_mgr = CIManager(config.project_repo)
+
+    console.print("[bold]Running pre-commit hooks...[/bold]")
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Running hooks...", total=None)
+        results = asyncio.run(ci_mgr.run_pre_commit_hooks(commit))
+        progress.update(task, description="Complete!")
+
+    # Display results
+    table = Table(title="Pre-commit Results")
+    table.add_column("Check", style="cyan")
+    table.add_column("Status")
+    table.add_column("Details", style="dim")
+
+    for hook_name, passed, errors in [
+        ("Lint", results.lint_passed, results.lint_errors),
+        ("Type Check", results.type_check_passed, results.type_errors),
+        ("Quick Tests", results.quick_tests_passed, results.test_errors),
+    ]:
+        status = "[green]✓[/green]" if passed else "[red]✗[/red]"
+        details = ", ".join(errors[:3]) if errors else "OK"
+        table.add_row(hook_name, status, details)
+
+    console.print(table)
+
+    if results.all_passed:
+        console.print("\n[green]All pre-commit checks passed![/green]")
+    else:
+        console.print("\n[red]Some checks failed.[/red] Fix the issues above before committing.")
+        sys.exit(1)
+
+
+@ci.command(name="post-commit")
+@click.argument("commit_hash")
+@click.pass_context
+def ci_post_commit(ctx: click.Context, commit_hash: str) -> None:
+    """
+    Run post-commit CI runners.
+
+    Executes full test suite, coverage analysis, and security scans.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    from feud.core.ci_manager import CIManager
+
+    ci_mgr = CIManager(config.project_repo)
+
+    console.print(f"[bold]Running post-commit CI for {commit_hash[:8]}...[/bold]")
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Running CI...", total=None)
+        results = asyncio.run(ci_mgr.run_post_commit_runners(commit_hash))
+        progress.update(task, description="Complete!")
+
+    # Display results
+    table = Table(title="CI Results")
+    table.add_column("Check", style="cyan")
+    table.add_column("Status")
+    table.add_column("Details", style="dim")
+
+    table.add_row(
+        "Lint",
+        "[green]✓[/green]" if results.lint_passed else "[red]✗[/red]",
+        "Passed" if results.lint_passed else "Failed",
+    )
+    table.add_row(
+        "Type Check",
+        "[green]✓[/green]" if results.type_check_passed else "[red]✗[/red]",
+        "Passed" if results.type_check_passed else "Failed",
+    )
+    table.add_row(
+        "Coverage",
+        "[green]✓[/green]" if results.coverage_overall >= 80 else "[yellow]![/yellow]",
+        f"{results.coverage_overall:.1f}%",
+    )
+
+    if results.unit_tests:
+        ut = results.unit_tests
+        table.add_row(
+            "Unit Tests",
+            "[green]✓[/green]" if ut.passed == ut.total else "[red]✗[/red]",
+            f"{ut.passed}/{ut.total} passed",
+        )
+
+    console.print(table)
+
+    # Show coverage by file if available
+    if results.coverage_by_file:
+        cov_table = Table(title="Coverage by File")
+        cov_table.add_column("File")
+        cov_table.add_column("Coverage", justify="right")
+
+        sorted_files = sorted(results.coverage_by_file.items(), key=lambda x: x[1])
+        for path, cov in sorted_files[:10]:
+            color = "green" if cov >= 80 else "yellow" if cov >= 60 else "red"
+            cov_table.add_row(path, f"[{color}]{cov:.1f}%[/{color}]")
+
+        console.print(cov_table)
+
+
+# ============================================================================
+# history command
+# ============================================================================
+
+@main.command()
+@click.option("--format", "fmt", type=click.Choice(["tree", "json", "table"]), default="tree")
+@click.option("--limit", "-n", type=int, default=20, help="Number of events to show")
+@click.pass_context
+def history(ctx: click.Context, fmt: str, limit: int) -> None:
+    """
+    View build history.
+
+    Shows the history of build steps, reviews, and decisions.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    from feud.core.history_manager import HistoryManager
+
+    history_mgr = HistoryManager(config.orchestrator_repo, config.project_id)
+    dag = history_mgr.export_dag()
+
+    if fmt == "json":
+        print(json.dumps(dag, indent=2, default=str))
+        return
+
+    nodes = dag.get("nodes", [])
+
+    if not nodes:
+        console.print("[yellow]No history recorded yet.[/yellow]")
+        return
+
+    # Sort by timestamp
+    nodes = sorted(nodes, key=lambda n: n.get("timestamp", ""), reverse=True)[:limit]
+
+    if fmt == "table":
+        table = Table(title="Build History")
+        table.add_column("ID", style="dim")
+        table.add_column("Type")
+        table.add_column("Step")
+        table.add_column("Timestamp")
+
+        for node in nodes:
+            table.add_row(
+                node.get("id", "")[:8],
+                node.get("type", ""),
+                node.get("step_id", "-"),
+                node.get("timestamp", "")[:19],
+            )
+
+        console.print(table)
+
+    else:  # tree
+        tree = Tree("[bold]Build History[/bold]")
+
+        # Group by step
+        steps = {}
+        for node in nodes:
+            step_id = node.get("step_id", "orchestrator")
+            if step_id not in steps:
+                steps[step_id] = []
+            steps[step_id].append(node)
+
+        for step_id, step_nodes in steps.items():
+            step_branch = tree.add(f"[cyan]{step_id}[/cyan]")
+            for node in step_nodes[:5]:
+                node_type = node.get("type", "unknown")
+                timestamp = node.get("timestamp", "")[:19]
+                step_branch.add(f"{node_type} ({timestamp})")
+
+        console.print(tree)
+
+
+# ============================================================================
+# Entry point
+# ============================================================================
+
+if __name__ == "__main__":
+    main()

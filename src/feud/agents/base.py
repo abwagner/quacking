@@ -1,0 +1,381 @@
+"""
+Base Agent class for Feud VDD Framework.
+
+Provides common functionality for all agents including:
+- API communication with Claude
+- Token tracking
+- Error handling
+- Message formatting
+"""
+
+import json
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+
+import anthropic
+
+
+class AgentError(Exception):
+    """Raised when an agent operation fails."""
+    pass
+
+
+@dataclass
+class AgentMetrics:
+    """Metrics from a single agent invocation."""
+    agent_type: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    duration_seconds: float = 0.0
+    cost: float = 0.0
+    success: bool = True
+    error: Optional[str] = None
+
+
+@dataclass
+class Message:
+    """A message in the conversation."""
+    role: str  # "user" or "assistant"
+    content: str
+
+
+class Agent(ABC):
+    """
+    Base class for all Feud agents.
+
+    Provides:
+    - Anthropic API client management
+    - System prompt loading
+    - Message formatting
+    - Token tracking
+    - Error handling with retries
+    """
+
+    # Model pricing (per 1M tokens)
+    PRICING = {
+        "claude-opus-4": {"input": 15.0, "output": 75.0},
+        "claude-sonnet-4": {"input": 3.0, "output": 15.0},
+        "claude-haiku": {"input": 0.25, "output": 1.25},
+    }
+
+    def __init__(
+        self,
+        model: str,
+        api_key: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+    ):
+        """
+        Initialize the agent.
+
+        Args:
+            model: Model to use (e.g., "claude-opus-4")
+            api_key: Anthropic API key (or from environment)
+            system_prompt: System prompt to use
+            max_tokens: Maximum tokens to generate
+            temperature: Sampling temperature
+        """
+        self.model = model
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self.system_prompt = system_prompt or self._default_system_prompt()
+
+        # Initialize client
+        self.client = anthropic.Anthropic(api_key=api_key)
+
+        # Conversation history (for persistent agents)
+        self.messages: list[Message] = []
+
+        # Metrics tracking
+        self.total_input_tokens = 0
+        self.total_output_tokens = 0
+        self.invocation_count = 0
+
+    @abstractmethod
+    def _default_system_prompt(self) -> str:
+        """Return the default system prompt for this agent type."""
+        pass
+
+    @property
+    @abstractmethod
+    def agent_type(self) -> str:
+        """Return the agent type identifier."""
+        pass
+
+    def _format_messages(self) -> list[dict]:
+        """Format messages for the API call."""
+        return [
+            {"role": m.role, "content": m.content}
+            for m in self.messages
+        ]
+
+    def _calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
+        """Calculate the cost of an API call."""
+        pricing = self.PRICING.get(self.model, {"input": 0, "output": 0})
+        input_cost = (input_tokens / 1_000_000) * pricing["input"]
+        output_cost = (output_tokens / 1_000_000) * pricing["output"]
+        return input_cost + output_cost
+
+    async def _call_api(
+        self,
+        messages: list[dict],
+        max_retries: int = 3,
+    ) -> tuple[str, int, int]:
+        """
+        Make an API call with retries.
+
+        Args:
+            messages: Messages to send
+            max_retries: Number of retries on transient failures
+
+        Returns:
+            Tuple of (response_text, input_tokens, output_tokens)
+        """
+        import asyncio
+
+        last_error = None
+
+        for attempt in range(max_retries):
+            try:
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    temperature=self.temperature,
+                    system=self.system_prompt,
+                    messages=messages,
+                )
+
+                # Extract text content
+                text_content = ""
+                for block in response.content:
+                    if hasattr(block, "text"):
+                        text_content += block.text
+
+                input_tokens = response.usage.input_tokens
+                output_tokens = response.usage.output_tokens
+
+                # Update totals
+                self.total_input_tokens += input_tokens
+                self.total_output_tokens += output_tokens
+                self.invocation_count += 1
+
+                return text_content, input_tokens, output_tokens
+
+            except anthropic.RateLimitError as e:
+                last_error = e
+                # Exponential backoff
+                wait_time = (2 ** attempt) * 1
+                await asyncio.sleep(wait_time)
+
+            except anthropic.APIConnectionError as e:
+                last_error = e
+                wait_time = (2 ** attempt) * 1
+                await asyncio.sleep(wait_time)
+
+            except Exception as e:
+                raise AgentError(f"API call failed: {e}")
+
+        raise AgentError(f"API call failed after {max_retries} retries: {last_error}")
+
+    async def invoke(self, user_message: str) -> tuple[str, AgentMetrics]:
+        """
+        Invoke the agent with a user message.
+
+        For persistent agents (Builder), this maintains conversation history.
+        For ephemeral agents (Adversaries), this is a single turn.
+
+        Args:
+            user_message: The user's message
+
+        Returns:
+            Tuple of (response_text, metrics)
+        """
+        start_time = datetime.now()
+
+        # Add user message to history
+        self.messages.append(Message(role="user", content=user_message))
+
+        # Make API call
+        try:
+            response, input_tokens, output_tokens = await self._call_api(
+                self._format_messages()
+            )
+
+            # Add assistant response to history
+            self.messages.append(Message(role="assistant", content=response))
+
+            duration = (datetime.now() - start_time).total_seconds()
+
+            metrics = AgentMetrics(
+                agent_type=self.agent_type,
+                model=self.model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                duration_seconds=duration,
+                cost=self._calculate_cost(input_tokens, output_tokens),
+                success=True,
+            )
+
+            return response, metrics
+
+        except Exception as e:
+            duration = (datetime.now() - start_time).total_seconds()
+
+            metrics = AgentMetrics(
+                agent_type=self.agent_type,
+                model=self.model,
+                duration_seconds=duration,
+                success=False,
+                error=str(e),
+            )
+
+            raise AgentError(str(e))
+
+    def reset_conversation(self) -> None:
+        """Reset the conversation history (for persistent agents)."""
+        self.messages = []
+
+    def get_conversation_summary(self) -> str:
+        """Get a summary of the conversation history."""
+        lines = []
+        for msg in self.messages:
+            prefix = "User: " if msg.role == "user" else "Assistant: "
+            # Truncate long messages
+            content = msg.content[:200] + "..." if len(msg.content) > 200 else msg.content
+            lines.append(f"{prefix}{content}")
+        return "\n".join(lines)
+
+    def get_total_cost(self) -> float:
+        """Get the total cost of all invocations."""
+        return self._calculate_cost(self.total_input_tokens, self.total_output_tokens)
+
+    def get_metrics_summary(self) -> dict:
+        """Get a summary of agent metrics."""
+        return {
+            "agent_type": self.agent_type,
+            "model": self.model,
+            "invocations": self.invocation_count,
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
+            "total_cost": self.get_total_cost(),
+            "messages": len(self.messages),
+        }
+
+    @classmethod
+    def load_prompt_from_file(cls, prompt_path: Path) -> str:
+        """Load a system prompt from a file."""
+        if not prompt_path.exists():
+            raise AgentError(f"Prompt file not found: {prompt_path}")
+        return prompt_path.read_text()
+
+    def _parse_json_response(self, response: str) -> dict:
+        """
+        Parse a JSON response from the agent.
+
+        Handles cases where the JSON is wrapped in markdown code blocks.
+        """
+        text = response.strip()
+
+        # Remove markdown code blocks if present
+        if text.startswith("```json"):
+            text = text[7:]
+        elif text.startswith("```"):
+            text = text[3:]
+
+        if text.endswith("```"):
+            text = text[:-3]
+
+        text = text.strip()
+
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as e:
+            raise AgentError(f"Failed to parse JSON response: {e}\nResponse: {text[:500]}")
+
+    def _extract_code_blocks(self, response: str) -> list[tuple[str, str]]:
+        """
+        Extract code blocks from a response.
+
+        Returns:
+            List of (language, code) tuples
+        """
+        import re
+
+        blocks = []
+        pattern = r"```(\w*)\n(.*?)```"
+
+        for match in re.finditer(pattern, response, re.DOTALL):
+            language = match.group(1) or "text"
+            code = match.group(2).strip()
+            blocks.append((language, code))
+
+        return blocks
+
+
+class EphemeralAgent(Agent):
+    """
+    Base class for ephemeral agents (fresh instance per evaluation).
+
+    Used by: Spec Adversary, Code Adversary
+    """
+
+    async def evaluate(self, context: Any) -> Any:
+        """
+        Perform a single evaluation.
+
+        This method should be overridden by subclasses.
+        """
+        raise NotImplementedError("Subclasses must implement evaluate()")
+
+    async def invoke(self, user_message: str) -> tuple[str, AgentMetrics]:
+        """Override to ensure fresh state for each invocation."""
+        # Clear history for ephemeral agents
+        self.messages = []
+        return await super().invoke(user_message)
+
+
+class PersistentAgent(Agent):
+    """
+    Base class for persistent agents (maintain state across steps).
+
+    Used by: Builder Agent, Spec Manager
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.step_count = 0
+
+    async def execute_step(self, context: Any) -> Any:
+        """
+        Execute a build step.
+
+        This method should be overridden by subclasses.
+        """
+        raise NotImplementedError("Subclasses must implement execute_step()")
+
+    def checkpoint_state(self) -> dict:
+        """Create a checkpoint of the agent's state."""
+        return {
+            "messages": [
+                {"role": m.role, "content": m.content}
+                for m in self.messages
+            ],
+            "step_count": self.step_count,
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
+        }
+
+    def restore_state(self, checkpoint: dict) -> None:
+        """Restore the agent's state from a checkpoint."""
+        self.messages = [
+            Message(role=m["role"], content=m["content"])
+            for m in checkpoint.get("messages", [])
+        ]
+        self.step_count = checkpoint.get("step_count", 0)
+        self.total_input_tokens = checkpoint.get("total_input_tokens", 0)
+        self.total_output_tokens = checkpoint.get("total_output_tokens", 0)

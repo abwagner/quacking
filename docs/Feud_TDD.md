@@ -18,12 +18,12 @@ VDD is used here as defined in https://gist.github.com/dollspace-gay/45c95ebfb5a
 
 | Document/Directory | Description |
 |-------------------|-------------|
-| **[Feud_GUI_Design.md](./Feud_GUI_Design.md)** | GUI design, panels, and orchestrator API interface |
-| **[Feud_Benchmark_Specification.md](./Feud_Benchmark_Specification.md)** | TaskFlow benchmark project specification |
-| **[Feud_GitHub_Projects_Integration.md](./Feud_GitHub_Projects_Integration.md)** | Optional GitHub Projects integration for team collaboration |
-| **`prompts/`** | Agent system prompts (Planning, Builder, Adversaries, Spec Manager) |
-| **`schemas/`** | JSON schemas, SQL schema, KPI definitions, tracking dataclasses |
-| **`pseudocode/`** | Python implementation sketches (orchestrator, scheduler, GitHub sync, benchmark) |
+| **[Feud_GUI_Design.md](../Feud_GUI_Design.md)** | GUI design, panels, and orchestrator API interface |
+| **[Feud_Benchmark_Specification.md](../Feud_Benchmark_Specification.md)** | TaskFlow benchmark project specification |
+| **[Feud_GitHub_Projects_Integration.md](../Feud_GitHub_Projects_Integration.md)** | Optional GitHub Projects integration for team collaboration |
+| **`../prompts/`** | Agent system prompts (Planning, Builder, Adversaries, Spec Manager) |
+| **`../schemas/`** | JSON schemas, SQL schema, KPI definitions, tracking dataclasses |
+| **`./pseudocode/`** | Python implementation sketches (orchestrator, scheduler, GitHub sync, benchmark) |
 
 ---
 

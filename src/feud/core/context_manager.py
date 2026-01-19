@@ -1,0 +1,523 @@
+"""
+Context Manager for Feud VDD Framework.
+
+Enforces strict isolation rules between agents and manages
+what each agent can access. The Builder cannot access the
+Canonical Specification or Orchestrator Repository.
+"""
+
+import os
+import stat
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Optional
+
+from feud.core.git_manager import GitManager, hash_spec_content
+from feud.core.models import (
+    BuilderContext,
+    BuildStep,
+    CodeAdversaryContext,
+    CIResults,
+    SpecAdversaryContext,
+    SpecChangeProposal,
+    SpecManagerContext,
+    SpecAdversaryOutput,
+    CodeAdversaryOutput,
+)
+
+
+class IsolationError(Exception):
+    """Raised when repository isolation cannot be verified."""
+    pass
+
+
+class ContextStatus(Enum):
+    """Status of context window usage."""
+    HEALTHY = "healthy"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+@dataclass
+class ContextHealth:
+    """Health information about context usage."""
+    status: ContextStatus
+    total_tokens: int
+    limit: int
+    usage_percent: float
+    message: str
+
+
+class ContextManager:
+    """
+    Manages context isolation and assembly for VDD agents.
+
+    Enforces strict separation between:
+    - Project Repository (Builder can access)
+    - Orchestrator Repository (Builder CANNOT access)
+    """
+
+    # Token estimation (rough approximation: 4 chars per token)
+    CHARS_PER_TOKEN = 4
+
+    # Context limits by model
+    MODEL_CONTEXT_LIMITS = {
+        "claude-opus-4": 200000,
+        "claude-sonnet-4": 200000,
+        "claude-haiku": 200000,
+    }
+
+    def __init__(
+        self,
+        project_id: str,
+        orchestrator_repo: Path,
+        project_repo: Path,
+        verify_isolation: bool = True,
+    ):
+        """
+        Initialize the context manager.
+
+        Args:
+            project_id: Project identifier
+            orchestrator_repo: Path to orchestrator repository (Builder CANNOT access)
+            project_repo: Path to project repository (Builder CAN access)
+            verify_isolation: Whether to verify filesystem isolation
+        """
+        self.project_id = project_id
+        self.orch_repo = orchestrator_repo
+        self.proj_repo = project_repo
+
+        # Git managers
+        self.proj_git = GitManager(project_repo)
+
+        # Verify isolation if requested
+        if verify_isolation:
+            self._verify_isolation()
+
+    def _verify_isolation(self) -> None:
+        """
+        Ensure Builder cannot access orchestrator repo via Unix permissions.
+
+        This provides sufficient isolation for most deployments.
+        For higher-security environments, use container isolation instead.
+        """
+        if not self.orch_repo.exists():
+            # Orchestrator repo doesn't exist yet, will be created with proper permissions
+            return
+
+        orch_stat = os.stat(self.orch_repo)
+
+        # Verify no world-read permissions
+        if orch_stat.st_mode & stat.S_IROTH:
+            raise IsolationError(
+                f"Orchestrator repo {self.orch_repo} has world-read permissions. "
+                f"Run: chmod -R o-rwx {self.orch_repo}"
+            )
+
+        # Note: In a real deployment, we would also verify the Builder user
+        # is not in the orchestrator group. This is simplified for the implementation.
+
+    # =========================================================================
+    # PATH HELPERS
+    # =========================================================================
+
+    def _canonical_spec_path(self) -> Path:
+        """Path to the canonical specification."""
+        return self.orch_repo / "projects" / self.project_id / "canonical-spec.md"
+
+    def _builder_spec_path(self) -> Path:
+        """Path to the builder specification."""
+        return self.proj_repo / "docs" / "builder-spec.md"
+
+    def _feedback_doc_path(self) -> Path:
+        """Path to the feedback document."""
+        return self.proj_repo / ".feud" / "feedback.md"
+
+    def _build_plan_path(self) -> Path:
+        """Path to the build plan."""
+        return self.orch_repo / "projects" / self.project_id / "build-plan.json"
+
+    # =========================================================================
+    # FILE I/O
+    # =========================================================================
+
+    def read_canonical_spec(self) -> str:
+        """Read the canonical specification."""
+        path = self._canonical_spec_path()
+        if not path.exists():
+            raise FileNotFoundError(f"Canonical spec not found: {path}")
+        return path.read_text()
+
+    def read_builder_spec(self) -> str:
+        """Read the builder specification."""
+        path = self._builder_spec_path()
+        if not path.exists():
+            return ""
+        return path.read_text()
+
+    def read_feedback_doc(self) -> str:
+        """Read the current feedback document."""
+        path = self._feedback_doc_path()
+        if not path.exists():
+            return ""
+        return path.read_text()
+
+    def save_canonical_spec(self, content: str) -> None:
+        """Save the canonical specification."""
+        path = self._canonical_spec_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+        # Set restrictive permissions
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+
+    def save_builder_spec(self, content: str) -> None:
+        """Save the builder specification."""
+        path = self._builder_spec_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def save_feedback_doc(self, content: str) -> None:
+        """Save the feedback document."""
+        path = self._feedback_doc_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def get_canonical_spec_hash(self) -> str:
+        """Get hash of the canonical specification."""
+        content = self.read_canonical_spec()
+        return hash_spec_content(content)
+
+    def get_builder_spec_snapshot(self) -> str:
+        """Get a snapshot of the builder specification."""
+        return self.read_builder_spec()
+
+    # =========================================================================
+    # CODE ACCESS
+    # =========================================================================
+
+    def get_code_diff(self, from_commit: str, to_commit: str = "HEAD") -> str:
+        """Get code diff between two commits."""
+        return self.proj_git.get_diff(from_commit, to_commit)
+
+    def get_code_at_commit(self, commit_hash: str) -> dict[str, str]:
+        """
+        Get all source files at a specific commit.
+
+        Returns a dict of {file_path: content}.
+        """
+        # Get list of files
+        files_output = self.proj_git._run_git(
+            "ls-tree", "-r", "--name-only", commit_hash, "src/"
+        )
+        files = [f for f in files_output.split("\n") if f]
+
+        # Read each file
+        code_files = {}
+        for file_path in files:
+            try:
+                content = self.proj_git.get_file_at_commit(commit_hash, file_path)
+                code_files[file_path] = content
+            except Exception:
+                # Skip files that can't be read
+                pass
+
+        return code_files
+
+    def get_file_at_commit(self, commit_hash: str, file_path: str) -> str:
+        """Get a specific file at a commit."""
+        return self.proj_git.get_file_at_commit(commit_hash, file_path)
+
+    # =========================================================================
+    # CONTEXT ASSEMBLY
+    # =========================================================================
+
+    def get_builder_context(
+        self,
+        current_step: BuildStep,
+        previous_steps_summary: Optional[str] = None,
+    ) -> BuilderContext:
+        """
+        Assemble context for the Builder Agent.
+
+        Builder sees:
+        - Builder Specification (read/write - can propose changes)
+        - Feedback Document (read)
+        - Project source code (read/write)
+        - Own conversation history
+
+        Builder CANNOT see:
+        - Canonical Specification
+        - Orchestrator Repository
+        - Raw adversary findings
+        """
+        return BuilderContext(
+            specification=self.read_builder_spec(),
+            feedback=self.read_feedback_doc(),
+            codebase_path=self.proj_repo / "src",
+            current_step=current_step,
+            previous_steps_summary=previous_steps_summary,
+        )
+
+    def get_spec_adversary_context(
+        self,
+        proposed_changes: list[SpecChangeProposal],
+        step_id: str,
+    ) -> SpecAdversaryContext:
+        """
+        Assemble context for the Specification Adversary.
+
+        Spec Adversary sees:
+        - Canonical Specification (read-only)
+        - Builder Specification (read-only, for drift detection)
+        - Proposed spec changes
+
+        Spec Adversary CANNOT see:
+        - Builder's reasoning or conversation history
+        """
+        return SpecAdversaryContext(
+            canonical_spec=self.read_canonical_spec(),
+            builder_spec=self.read_builder_spec(),
+            proposed_changes=proposed_changes,
+            step_id=step_id,
+        )
+
+    def get_code_adversary_context(
+        self,
+        commit_hash: str,
+        ci_results: CIResults,
+        step_id: str,
+        base_commit: Optional[str] = None,
+    ) -> CodeAdversaryContext:
+        """
+        Assemble context for the Code Adversary.
+
+        Code Adversary sees:
+        - Canonical Specification (read-only)
+        - Builder Specification (read-only, for drift detection)
+        - Code diff at commit
+        - CI/CD results
+
+        Code Adversary CANNOT see:
+        - Builder's reasoning or conversation history
+        """
+        # Determine base commit for diff
+        if base_commit is None:
+            # Use parent commit
+            base_commit = self.proj_git._run_git("rev-parse", f"{commit_hash}^")
+
+        code_diff = self.get_code_diff(base_commit, commit_hash)
+
+        return CodeAdversaryContext(
+            canonical_spec=self.read_canonical_spec(),
+            builder_spec=self.read_builder_spec(),
+            code_diff=code_diff,
+            ci_results=ci_results,
+            step_id=step_id,
+            commit_hash=commit_hash,
+        )
+
+    def get_spec_manager_context(
+        self,
+        spec_eval: Optional[SpecAdversaryOutput],
+        code_eval: CodeAdversaryOutput,
+        step_id: str,
+    ) -> SpecManagerContext:
+        """
+        Assemble context for the Specification Manager.
+
+        Spec Manager sees:
+        - Canonical Specification (read-only)
+        - Builder Specification (read/write)
+        - Adversary evaluations
+        """
+        return SpecManagerContext(
+            canonical_spec=self.read_canonical_spec(),
+            builder_spec=self.read_builder_spec(),
+            spec_eval=spec_eval,
+            code_eval=code_eval,
+            step_id=step_id,
+        )
+
+    def get_batch_context(
+        self,
+        contexts: list[CodeAdversaryContext],
+    ) -> CodeAdversaryContext:
+        """
+        Combine multiple contexts for batch adversary review.
+
+        The batch context shares the canonical spec and includes
+        per-step sections for code diff and CI results.
+        """
+        if not contexts:
+            raise ValueError("No contexts to batch")
+
+        # Use first context as base (canonical spec is shared)
+        base = contexts[0]
+
+        # Combine code diffs
+        combined_diff_parts = []
+        for ctx in contexts:
+            combined_diff_parts.append(f"\n{'=' * 60}")
+            combined_diff_parts.append(f"STEP: {ctx.step_id}")
+            combined_diff_parts.append(f"COMMIT: {ctx.commit_hash}")
+            combined_diff_parts.append(f"{'=' * 60}\n")
+            combined_diff_parts.append(ctx.code_diff)
+
+        return CodeAdversaryContext(
+            canonical_spec=base.canonical_spec,
+            builder_spec=base.builder_spec,
+            code_diff="\n".join(combined_diff_parts),
+            ci_results=base.ci_results,  # Will be replaced per-step
+            step_id="batch",
+            commit_hash="batch",
+            batch_contexts=contexts,
+        )
+
+    # =========================================================================
+    # CONTEXT HEALTH
+    # =========================================================================
+
+    def estimate_tokens(self, text: str) -> int:
+        """Estimate token count for text."""
+        return len(text) // self.CHARS_PER_TOKEN
+
+    def check_context_health(
+        self,
+        messages: list[dict],
+        model: str = "claude-opus-4",
+        warning_threshold: float = 0.8,
+        critical_threshold: float = 0.9,
+    ) -> ContextHealth:
+        """
+        Check the health of context usage.
+
+        Args:
+            messages: List of message dicts with 'content' key
+            model: Model name to get context limit
+            warning_threshold: Percentage to trigger warning
+            critical_threshold: Percentage to trigger critical
+
+        Returns:
+            ContextHealth with status and details
+        """
+        limit = self.MODEL_CONTEXT_LIMITS.get(model, 200000)
+
+        # Estimate total tokens
+        total_tokens = sum(
+            self.estimate_tokens(msg.get("content", ""))
+            for msg in messages
+        )
+
+        usage_percent = total_tokens / limit
+
+        if usage_percent >= critical_threshold:
+            status = ContextStatus.CRITICAL
+            message = f"Context usage critical: {usage_percent:.1%} of limit"
+        elif usage_percent >= warning_threshold:
+            status = ContextStatus.WARNING
+            message = f"Context usage high: {usage_percent:.1%} of limit"
+        else:
+            status = ContextStatus.HEALTHY
+            message = f"Context usage healthy: {usage_percent:.1%} of limit"
+
+        return ContextHealth(
+            status=status,
+            total_tokens=total_tokens,
+            limit=limit,
+            usage_percent=usage_percent,
+            message=message,
+        )
+
+    def summarize_steps(
+        self,
+        step_histories: list[dict],
+        keep_recent: int = 3,
+    ) -> tuple[str, list[dict]]:
+        """
+        Summarize older step histories to reduce context size.
+
+        Args:
+            step_histories: List of step history dicts
+            keep_recent: Number of recent steps to keep in full
+
+        Returns:
+            Tuple of (summary_text, recent_steps)
+        """
+        if len(step_histories) <= keep_recent:
+            return "", step_histories
+
+        # Split into old (to summarize) and recent (to keep)
+        old_steps = step_histories[:-keep_recent]
+        recent_steps = step_histories[-keep_recent:]
+
+        # Generate summary
+        summary_parts = [
+            "## Previous Steps Summary",
+            "",
+        ]
+
+        for step in old_steps:
+            step_id = step.get("step_id", "unknown")
+            status = step.get("status", "unknown")
+            findings = step.get("findings_count", 0)
+            summary_parts.append(f"- **{step_id}**: {status}, {findings} findings")
+
+            # Include key decisions if present
+            if decisions := step.get("key_decisions"):
+                for decision in decisions[:3]:  # Limit to 3 decisions
+                    summary_parts.append(f"  - {decision}")
+
+        return "\n".join(summary_parts), recent_steps
+
+    def create_context_handoff(
+        self,
+        completed_steps: list[str],
+        active_decisions: dict[str, str],
+        pending_feedback: list[str],
+        current_files: list[str],
+    ) -> str:
+        """
+        Create a context handoff document for Builder continuity.
+
+        Used when context needs to be reset to avoid overflow.
+        """
+        parts = [
+            "# Context Handoff",
+            "",
+            "## Completed Steps",
+            "",
+        ]
+
+        for step in completed_steps:
+            parts.append(f"- {step}")
+
+        parts.extend([
+            "",
+            "## Active Decisions",
+            "",
+        ])
+
+        for decision, rationale in active_decisions.items():
+            parts.append(f"- **{decision}**: {rationale}")
+
+        parts.extend([
+            "",
+            "## Pending Feedback to Address",
+            "",
+        ])
+
+        for feedback in pending_feedback:
+            parts.append(f"- {feedback}")
+
+        parts.extend([
+            "",
+            "## Current Working Files",
+            "",
+        ])
+
+        for file_path in current_files:
+            parts.append(f"- `{file_path}`")
+
+        return "\n".join(parts)
