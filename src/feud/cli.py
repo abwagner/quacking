@@ -997,6 +997,65 @@ def history(ctx: click.Context, fmt: str, limit: int) -> None:
 
 
 # ============================================================================
+# gui command
+# ============================================================================
+
+@main.command()
+@click.option("--port", "-p", type=int, default=8501, help="Port for Streamlit server")
+@click.option("--daemon-url", type=str, default="ws://localhost:8765", help="Feud daemon WebSocket URL")
+@click.option("--browser/--no-browser", default=True, help="Open browser automatically")
+def gui(port: int, daemon_url: str, browser: bool) -> None:
+    """
+    Launch the Feud GUI dashboard.
+
+    Opens a web-based dashboard for monitoring and controlling
+    the VDD orchestration process. Requires the GUI extras:
+
+        uv sync --extra gui
+
+    The GUI connects to a running Feud daemon (feud daemon).
+    """
+    try:
+        import streamlit.web.cli as stcli
+    except ImportError:
+        console.print("[red]Error:[/red] Streamlit not installed")
+        console.print("Install with: uv sync --extra gui")
+        sys.exit(1)
+
+    import subprocess
+
+    # Get the path to the app module
+    gui_app_path = Path(__file__).parent / "gui" / "app.py"
+
+    if not gui_app_path.exists():
+        console.print(f"[red]Error:[/red] GUI app not found at {gui_app_path}")
+        sys.exit(1)
+
+    console.print(f"[bold]Starting Feud GUI on http://localhost:{port}[/bold]")
+    console.print(f"Connecting to daemon at {daemon_url}")
+    console.print("Press Ctrl+C to stop")
+
+    # Build streamlit command
+    args = [
+        "streamlit", "run",
+        str(gui_app_path),
+        f"--server.port={port}",
+        "--server.headless=true" if not browser else "",
+        "--",
+        f"--daemon-url={daemon_url}",
+    ]
+    args = [a for a in args if a]  # Remove empty strings
+
+    try:
+        subprocess.run(args, check=True)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]GUI stopped.[/yellow]")
+    except subprocess.CalledProcessError as e:
+        console.print(f"[red]GUI failed:[/red] {e}")
+        sys.exit(1)
+
+
+# ============================================================================
 # Entry point
 # ============================================================================
 

@@ -1,0 +1,378 @@
+"""
+WebSocket client for connecting to the Feud daemon.
+"""
+
+import asyncio
+import json
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
+from queue import Queue
+from typing import Any, Callable, Optional
+
+import websockets
+from websockets.sync.client import connect as ws_connect
+
+
+@dataclass
+class DaemonStatus:
+    """Status response from the daemon."""
+    phase: str = "unknown"
+    current_step: Optional[str] = None
+    steps_completed: int = 0
+    steps_total: int = 0
+    pending_escalations: int = 0
+    builder_busy: bool = False
+    connected: bool = False
+    error: Optional[str] = None
+
+
+@dataclass
+class Escalation:
+    """An escalation requiring human decision."""
+    id: str
+    type: str
+    urgency: str
+    step_id: str
+    question: str
+    context: str = ""
+    options: list[dict] = field(default_factory=list)
+    created_at: Optional[str] = None
+
+
+@dataclass
+class StepProgress:
+    """Progress information for a build step."""
+    step_id: str
+    description: str
+    status: str
+    commit_hash: Optional[str] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+
+
+@dataclass
+class Metrics:
+    """Metrics summary from the daemon."""
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    total_cost: float = 0.0
+    by_agent: dict = field(default_factory=dict)
+
+
+class FeudDaemonClient:
+    """
+    Synchronous client for the Feud daemon WebSocket API.
+
+    Provides methods for querying status, controlling orchestration,
+    and handling escalations.
+    """
+
+    def __init__(self, url: str = "ws://localhost:8765"):
+        """
+        Initialize the daemon client.
+
+        Args:
+            url: WebSocket URL of the daemon
+        """
+        self.url = url
+        self._ws = None
+        self._request_id = 0
+        self._event_queue: Queue = Queue()
+        self._event_callbacks: list[Callable] = []
+        self._listener_thread: Optional[threading.Thread] = None
+        self._running = False
+
+    def connect(self) -> bool:
+        """
+        Connect to the daemon.
+
+        Returns:
+            True if connected successfully
+        """
+        try:
+            self._ws = ws_connect(self.url, open_timeout=2, close_timeout=2)
+            return True
+        except Exception:
+            self._ws = None
+            return False
+
+    def disconnect(self) -> None:
+        """Disconnect from the daemon."""
+        self._running = False
+        if self._ws:
+            try:
+                self._ws.close()
+            except Exception:
+                pass
+            self._ws = None
+
+    def is_connected(self) -> bool:
+        """Check if connected to daemon."""
+        return self._ws is not None
+
+    def _send_request(self, action: str, **params) -> dict:
+        """
+        Send a request to the daemon and wait for response.
+
+        Args:
+            action: The action to perform
+            **params: Additional parameters
+
+        Returns:
+            Response data from daemon
+        """
+        if not self._ws:
+            raise ConnectionError("Not connected to daemon")
+
+        self._request_id += 1
+        request_id = f"req-{self._request_id}"
+
+        request = {
+            "action": action,
+            "request_id": request_id,
+            **params
+        }
+
+        self._ws.send(json.dumps(request))
+
+        # Wait for response with matching request_id
+        while True:
+            response_text = self._ws.recv()
+            response = json.loads(response_text)
+
+            # Check if this is our response
+            if response.get("request_id") == request_id:
+                if response.get("type") == "error":
+                    raise Exception(response.get("message", "Unknown error"))
+                return response
+
+            # Queue events for later processing
+            if response.get("type") == "event":
+                self._event_queue.put(response)
+
+    def get_status(self) -> DaemonStatus:
+        """
+        Get current orchestration status.
+
+        Returns:
+            DaemonStatus with current state
+        """
+        try:
+            if not self.is_connected():
+                connected = self.connect()
+                if not connected:
+                    return DaemonStatus(
+                        connected=False,
+                        error="Cannot connect to daemon. Is 'feud daemon' running?"
+                    )
+
+            response = self._send_request("status")
+            data = response.get("data", {})
+
+            return DaemonStatus(
+                phase=data.get("phase", "unknown"),
+                current_step=data.get("current_step"),
+                steps_completed=data.get("steps_completed", 0),
+                steps_total=data.get("steps_total", 0),
+                pending_escalations=data.get("pending_escalations", 0),
+                builder_busy=data.get("builder_busy", False),
+                connected=True,
+            )
+        except Exception as e:
+            # Disconnect on error so next call tries fresh connection
+            self.disconnect()
+            return DaemonStatus(connected=False, error=str(e))
+
+    def get_progress(self) -> list[StepProgress]:
+        """
+        Get detailed progress for all steps.
+
+        Returns:
+            List of StepProgress objects
+        """
+        try:
+            response = self._send_request("progress")
+            data = response.get("data", {})
+            steps = data.get("steps", [])
+
+            return [
+                StepProgress(
+                    step_id=s.get("step_id", ""),
+                    description=s.get("description", ""),
+                    status=s.get("status", "unknown"),
+                    commit_hash=s.get("commit_hash"),
+                    started_at=s.get("started_at"),
+                    completed_at=s.get("completed_at"),
+                )
+                for s in steps
+            ]
+        except Exception:
+            return []
+
+    def get_escalations(self) -> list[Escalation]:
+        """
+        Get pending escalations.
+
+        Returns:
+            List of Escalation objects
+        """
+        try:
+            response = self._send_request("escalations")
+            data = response.get("data", [])
+
+            return [
+                Escalation(
+                    id=e.get("id", ""),
+                    type=e.get("type", ""),
+                    urgency=e.get("urgency", "medium"),
+                    step_id=e.get("step_id", ""),
+                    question=e.get("question", ""),
+                    context=e.get("context", ""),
+                    options=e.get("options", []),
+                    created_at=e.get("created_at"),
+                )
+                for e in data
+            ]
+        except Exception:
+            return []
+
+    def resolve_escalation(
+        self,
+        escalation_id: str,
+        decision: str,
+        rationale: Optional[str] = None,
+    ) -> bool:
+        """
+        Resolve an escalation.
+
+        Args:
+            escalation_id: ID of the escalation
+            decision: Option ID selected
+            rationale: Optional explanation
+
+        Returns:
+            True if resolved successfully
+        """
+        try:
+            params = {
+                "escalation_id": escalation_id,
+                "decision": decision,
+            }
+            if rationale:
+                params["rationale"] = rationale
+
+            self._send_request("resolve", **params)
+            return True
+        except Exception:
+            return False
+
+    def get_metrics(self) -> Metrics:
+        """
+        Get metrics summary.
+
+        Returns:
+            Metrics object with token and cost data
+        """
+        try:
+            response = self._send_request("metrics")
+            data = response.get("data", {})
+
+            return Metrics(
+                total_input_tokens=data.get("total_input_tokens", 0),
+                total_output_tokens=data.get("total_output_tokens", 0),
+                total_cost=data.get("total_cost", 0.0),
+                by_agent=data.get("by_agent", {}),
+            )
+        except Exception:
+            return Metrics()
+
+    def get_history(self, limit: int = 50) -> dict:
+        """
+        Get build history DAG.
+
+        Args:
+            limit: Maximum events to return
+
+        Returns:
+            History data with nodes and edges
+        """
+        try:
+            response = self._send_request("history", limit=limit)
+            return response.get("data", {"nodes": [], "edges": []})
+        except Exception:
+            return {"nodes": [], "edges": []}
+
+    def pause(self) -> bool:
+        """
+        Pause the orchestration.
+
+        Returns:
+            True if pause signal sent
+        """
+        try:
+            self._send_request("pause")
+            return True
+        except Exception:
+            return False
+
+    def resume(self) -> bool:
+        """
+        Resume paused orchestration.
+
+        Returns:
+            True if resume signal sent
+        """
+        try:
+            self._send_request("resume")
+            return True
+        except Exception:
+            return False
+
+    def start(self, spec_path: Optional[str] = None, spec_content: Optional[str] = None) -> bool:
+        """
+        Start orchestration.
+
+        Args:
+            spec_path: Path to spec file
+            spec_content: Inline spec content
+
+        Returns:
+            True if started successfully
+        """
+        try:
+            params = {}
+            if spec_path:
+                params["spec_path"] = spec_path
+            if spec_content:
+                params["spec_content"] = spec_content
+
+            self._send_request("start", **params)
+            return True
+        except Exception:
+            return False
+
+    def get_config(self) -> dict:
+        """
+        Get current configuration.
+
+        Returns:
+            Configuration dictionary
+        """
+        try:
+            response = self._send_request("config")
+            return response.get("data", {})
+        except Exception:
+            return {}
+
+    def pop_events(self) -> list[dict]:
+        """
+        Get queued events.
+
+        Returns:
+            List of event dictionaries
+        """
+        events = []
+        while not self._event_queue.empty():
+            events.append(self._event_queue.get_nowait())
+        return events

@@ -156,7 +156,53 @@ flowchart TB
     Building --> BuildingMode
 ```
 
-### 3.2 Planning Mode Detail
+### 3.2 Conversational Spec Creation
+
+The GUI supports creating specifications through natural language conversation:
+
+```mermaid
+flowchart TB
+    subgraph ConversationPanel["💬 Conversation Panel"]
+        UserInput["User describes project"]
+        AssistantResponse["AI asks clarifying questions"]
+        Iteration["Iterative refinement"]
+    end
+
+    subgraph SpecPreview["📄 Spec Preview Panel"]
+        Rendered["Rendered Markdown"]
+        MermaidDiagrams["Mermaid Diagrams"]
+        RawMarkdown["Raw Markdown Tab"]
+    end
+
+    subgraph Actions["Actions"]
+        Generate["📋 Generate Spec"]
+        Save["💾 Save Spec"]
+        Approve["🚀 Approve & Start"]
+    end
+
+    UserInput --> AssistantResponse --> Iteration
+    Iteration --> Generate --> SpecPreview
+    SpecPreview --> Save
+    SpecPreview --> Approve
+```
+
+**Conversation Flow:**
+
+1. User enters project name to start session
+2. User describes project requirements in natural language
+3. AI processes input and asks clarifying questions
+4. User provides additional details (features, constraints, edge cases)
+5. User clicks "Generate Spec" to create structured specification
+6. Preview panel shows rendered markdown with mermaid diagrams
+7. User can iterate or approve to start VDD build
+
+**Quick Prompts:**
+- Pre-defined prompts help users add common requirements
+- Examples: rate limiting, authentication, database components, error handling
+
+### 3.3 Planning Mode Detail (Legacy)
+
+For users with existing specifications:
 
 ```mermaid
 flowchart LR
@@ -274,6 +320,29 @@ stateDiagram-v2
 
 ## 5. Technology Stack
 
+### 5.1 Initial Implementation (Streamlit)
+
+The first implementation uses Streamlit for rapid development:
+
+| Component | Technology | Rationale |
+|-----------|-----------|-----------|
+| Framework | Streamlit | Python-native, rapid development, built-in widgets |
+| Real-time Updates | WebSocket (polling) | Connects to existing daemon |
+| State | Streamlit session_state | Built-in state management |
+| Styling | Streamlit + Custom CSS | Quick theming |
+
+**Advantages:**
+- Single language (Python) - matches rest of codebase
+- No build step required
+- Easy deployment
+- Built-in widgets for common UI patterns
+
+**Launch:** `feud gui` or `streamlit run src/feud/gui/app.py`
+
+### 5.2 Future Implementation (React)
+
+For a more sophisticated UI, consider React:
+
 | Component | Recommended Technology | Rationale |
 |-----------|----------------------|-----------|
 | Framework | React + TypeScript | Rich component ecosystem, type safety |
@@ -322,3 +391,158 @@ See `pseudocode/metrics.py` for:
 See `pseudocode/history_manager.py` for:
 - `HistoryNode` - Process history DAG nodes
 - `NodeType` - Event types in the history
+
+---
+
+## 7. Implementation Status
+
+### 7.1 Current Implementation (Streamlit)
+
+The initial GUI is implemented using Streamlit and provides:
+
+**Features Implemented:**
+- Dashboard with phase indicator and progress
+- **Conversational spec creation** with natural language input
+- **Markdown/Mermaid rendering** for spec preview
+- Work tree view with step details
+- Escalation management (view, resolve)
+- Metrics display (tokens, cost, per-agent)
+- History timeline
+- Settings/configuration view
+- Control buttons (start, pause, resume)
+- Auto-refresh with configurable interval
+- Connection status indicator
+- Spec download and save functionality
+
+**File Structure:**
+```
+src/feud/gui/
+├── __init__.py      # Package exports
+├── app.py           # Main Streamlit application
+├── client.py        # WebSocket client for daemon
+└── README.md        # GUI documentation
+```
+
+**Spec Writing Integration:**
+```
+src/feud/skills/
+└── spec_writing.py   # SpecWriterSkill for conversational spec generation
+```
+
+**Launch Commands:**
+```bash
+# Start daemon first
+feud daemon
+
+# Then start GUI
+feud gui
+
+# Or run directly with Streamlit
+streamlit run src/feud/gui/app.py
+```
+
+### 7.2 API Implementation Notes
+
+The current implementation uses **WebSocket-only** communication (no REST):
+
+- All daemon communication goes through `ws://localhost:8765`
+- Request/response pattern with `action` field
+- See `docs/websocket_protocol.md` for full protocol specification
+
+### 7.3 Future Enhancements
+
+Planned improvements for subsequent versions:
+
+1. **Real-time Push Updates**: Replace polling with WebSocket event subscriptions
+2. **Interactive Work Tree**: D3.js-based DAG visualization
+3. **Code Diff Viewer**: Show changes for each step
+4. **Spec Editor**: Inline canonical/builder spec editing
+5. **Export Reports**: PDF/HTML build reports
+6. **Multi-project Support**: Dashboard for multiple concurrent projects
+7. **Authentication**: Token-based auth for network deployments
+
+### 7.4 Building a Standalone Application
+
+The GUI can be packaged as a standalone desktop application using PyInstaller or similar tools:
+
+**Option 1: PyInstaller (Desktop App)**
+
+```bash
+# Install PyInstaller
+pip install pyinstaller
+
+# Create spec file for Streamlit app
+# Note: Streamlit apps require special handling
+pyinstaller --onefile --add-data "src/feud/gui:feud/gui" \
+    --hidden-import streamlit \
+    --name "FeudGUI" \
+    src/feud/gui/app.py
+```
+
+**Option 2: Docker (Containerized)**
+
+```dockerfile
+# Dockerfile.gui
+FROM python:3.11-slim
+
+WORKDIR /app
+COPY . .
+
+RUN pip install -e ".[gui]"
+
+EXPOSE 8501 8765
+
+CMD ["sh", "-c", "feud daemon & feud gui --no-browser"]
+```
+
+```bash
+docker build -f Dockerfile.gui -t feud-gui .
+docker run -p 8501:8501 -p 8765:8765 feud-gui
+```
+
+**Option 3: Electron Wrapper (Native Desktop)**
+
+For a native desktop experience, wrap the Streamlit server with Electron:
+
+```javascript
+// main.js (Electron)
+const { app, BrowserWindow } = require('electron');
+const { spawn } = require('child_process');
+
+let streamlit;
+
+app.on('ready', () => {
+  // Start Streamlit server
+  streamlit = spawn('feud', ['gui', '--no-browser']);
+
+  // Wait for server to start
+  setTimeout(() => {
+    const win = new BrowserWindow({ width: 1200, height: 800 });
+    win.loadURL('http://localhost:8501');
+  }, 3000);
+});
+
+app.on('quit', () => {
+  if (streamlit) streamlit.kill();
+});
+```
+
+**Option 4: Stlite (WebAssembly)**
+
+For browser-only deployment without a backend:
+
+```bash
+pip install stlite
+stlite hello src/feud/gui/app.py
+```
+
+Note: Stlite requires modifications to work without WebSocket (offline mode).
+
+### 7.5 Deployment Options
+
+| Method | Use Case | Pros | Cons |
+|--------|----------|------|------|
+| `feud gui` | Local development | Simple, integrated | Requires terminal |
+| Docker | Server deployment | Isolated, reproducible | Container overhead |
+| Electron | Desktop app | Native feel, offline | Larger bundle |
+| Streamlit Cloud | Public sharing | Free hosting | Limited customization |

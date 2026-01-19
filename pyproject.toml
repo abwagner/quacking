@@ -27,6 +27,7 @@ dependencies = [
     "aiofiles>=23.0.0",
     "watchfiles>=0.21.0",
     "toml>=0.10.0",
+    "websockets>=12.0",
 ]
 
 [project.optional-dependencies]
@@ -41,8 +42,7 @@ github = [
     "PyGithub>=2.0.0",
 ]
 gui = [
-    "fastapi>=0.110.0",
-    "uvicorn>=0.29.0",
+    "streamlit>=1.30.0",
     "websockets>=12.0",
 ]
 
