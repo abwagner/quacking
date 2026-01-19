@@ -1,8 +1,8 @@
-# Verification-Driven Development (VDD)
+# Feud Verification-Driven Development (VDD) Framework
 
 ## Technical Design Document
 
-**Version:** 1.0 (Draft)
+**Version:** 0.10 (Draft)
 **Status:** In Progress
 **Last Updated:** January 18, 2026
 
