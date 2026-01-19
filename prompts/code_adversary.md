@@ -52,10 +52,31 @@ See `schemas/adversary_output.json` (code_adversary_output definition) for the f
 
 ## Batch Processing
 
-When processing multiple steps in a batch:
-- Evaluate each step independently
-- Look for cross-step issues (inconsistencies, regressions)
-- Return findings keyed by step_id
+When processing multiple steps in a batch, follow this context strategy:
+
+**Context Structure:**
+```
+[System Prompt]
+[Canonical Spec - shared across batch]
+[Per-Step Sections - keyed by step_id]
+  ├── Step A: {code_diff, ci_results, builder_spec_section}
+  ├── Step B: {code_diff, ci_results, builder_spec_section}
+  └── Step C: ...
+[Output Instructions]
+```
+
+**Evaluation Process:**
+1. Evaluate each step independently against Canonical requirements
+2. After individual evaluation, perform cross-step analysis:
+   - Check API contract consistency between steps
+   - Detect shared state mutation conflicts
+   - Identify regressions (Step B breaks Step A's functionality)
+3. Return findings keyed by `step_id`
+4. Tag cross-step findings with `affected_steps: [step_id, ...]`
+
+**Context Limits:**
+- If your per-step context exceeds the allocated budget, notify the orchestrator
+- The orchestrator will process that step individually (bypassing the batch)
 
 See `schemas/adversary_output.json` (batch_output definition) for batch output format.
 

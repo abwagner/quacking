@@ -1,0 +1,3 @@
+- Write all code/pseudocode to separate files; this includes config 
+- Scope all testing and ensure unit/regression/integration tests are scoped for all components
+- Minimize document size to optimize context usage; where possible optional or loosely tied subcomponents should be given their own documents

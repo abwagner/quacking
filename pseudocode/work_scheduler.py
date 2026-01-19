@@ -335,32 +335,132 @@ class WorkScheduler:
         pass
 
 
+@dataclass
+class BatchingConfig:
+    """Configuration for adversary review batching"""
+    # Core parameters
+    max_batch_size: int = 3          # Conservative: start small
+    batch_timeout_seconds: int = 300  # 5 minutes before forcing batch
+    min_batch_for_savings: int = 2    # Need at least 2 items to batch
+
+    # Bypass conditions
+    critical_path_bypass: bool = True   # Don't batch if blocking dependencies
+    high_complexity_bypass: bool = True # Don't batch steps with >500 LOC
+    different_component_bypass: bool = False  # Can batch across components
+
+    # Context limits
+    max_batch_context_tokens: int = 150000  # Leave headroom in 200K context
+
+
 class AdversaryBatcher:
     """Manages batching of adversary reviews for cost efficiency"""
 
-    def __init__(self, build_plan: "BuildPlan"):
+    def __init__(self, build_plan: "BuildPlan", config: Optional[BatchingConfig] = None):
         self.build_plan = build_plan
+        self.config = config or BatchingConfig()
         self.current_batch: Optional[ReviewBatch] = None
+        self.build_queue: List[BuildQueueItem] = []  # Reference to build queue
 
     def should_batch(self, item: ReviewQueueItem) -> bool:
-        """Determine if item should be batched"""
-        # Implementation placeholder
+        """Determine if item should be batched based on configured rules"""
+        # Bypass: Don't batch if blocking other steps
+        if self.config.critical_path_bypass:
+            if self._has_waiting_dependents(item.step_id):
+                return False  # Process immediately to unblock Builder
+
+        # Bypass: Don't batch complex steps
+        if self.config.high_complexity_bypass:
+            if self._estimate_complexity(item) > 500:  # LOC threshold
+                return False  # Complex steps get individual attention
+
+        # Check if batching would exceed context limits
+        if self.current_batch:
+            projected_tokens = self._estimate_batch_tokens(
+                self.current_batch.step_ids + [item.step_id]
+            )
+            if projected_tokens > self.config.max_batch_context_tokens:
+                return False  # Would overflow, process current batch first
+
+        # Check if batch is full
+        if self.current_batch:
+            if len(self.current_batch.step_ids) >= self.config.max_batch_size:
+                return False  # Batch full
+
+        return True  # Add to batch
+
+    def _has_waiting_dependents(self, step_id: str) -> bool:
+        """Check if other steps are blocked waiting for this review"""
+        for item in self.build_queue:
+            if item.status == "pending" and step_id in item.dependencies:
+                return True
         return False
 
+    def _estimate_complexity(self, item: ReviewQueueItem) -> int:
+        """Estimate lines of code changed in this step"""
+        # Would parse diff from ci_results
+        return 100  # Placeholder
+
+    def _estimate_batch_tokens(self, step_ids: List[str]) -> int:
+        """Estimate total tokens for batched review"""
+        # Base: system prompt + canonical spec
+        base_tokens = 20000
+        # Per-step: code diff + ci results + builder spec section
+        per_step_tokens = 5000
+        return base_tokens + (len(step_ids) * per_step_tokens)
+
     def add_to_batch(self, item: ReviewQueueItem) -> Optional[ReviewBatch]:
-        """Add item to batch, return batch if ready"""
-        # Implementation placeholder
+        """Add item to batch, return batch if ready to process"""
+        if self.current_batch is None:
+            self.current_batch = ReviewBatch(
+                batch_id=f"batch-{datetime.now().isoformat()}",
+                step_ids=[item.step_id],
+                created_at=datetime.now(),
+                status="accumulating",
+                combined_context=None
+            )
+        else:
+            self.current_batch.step_ids.append(item.step_id)
+
+        # Check if batch is ready
+        if len(self.current_batch.step_ids) >= self.config.max_batch_size:
+            batch = self.current_batch
+            batch.status = "ready"
+            self.current_batch = None
+            return batch
+
         return None
 
     def check_timeout(self) -> Optional[ReviewBatch]:
         """Check if current batch has timed out"""
-        # Implementation placeholder
+        if self.current_batch is None:
+            return None
+
+        elapsed = (datetime.now() - self.current_batch.created_at).total_seconds()
+        if elapsed >= self.config.batch_timeout_seconds:
+            if len(self.current_batch.step_ids) >= self.config.min_batch_for_savings:
+                batch = self.current_batch
+                batch.status = "ready"
+                self.current_batch = None
+                return batch
+
         return None
 
     def prepare_batch_context(self, batch: ReviewBatch, items: List[ReviewQueueItem]) -> str:
         """Prepare combined context for batch review"""
-        # Implementation placeholder
-        return ""
+        context_parts = []
+
+        # Shared canonical spec (included once)
+        context_parts.append("# Canonical Specification\n[CANONICAL_SPEC]")
+
+        # Per-step sections
+        for item in items:
+            context_parts.append(f"\n## Step: {item.step_id}\n")
+            context_parts.append(f"### Code Diff\n[DIFF_{item.step_id}]")
+            context_parts.append(f"### CI Results\n[CI_{item.step_id}]")
+            context_parts.append(f"### Builder Spec Section\n[BUILDER_SPEC_{item.step_id}]")
+
+        batch.combined_context = "\n".join(context_parts)
+        return batch.combined_context
 
 
 # Placeholder classes for type hints

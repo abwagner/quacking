@@ -35,6 +35,39 @@ Transform adversary findings into structured feedback for the Builder:
 - Do NOT reveal canonical spec details not in Builder spec
 - Focus on actionable, specific guidance
 
+**Transformation Rules by Finding Type:**
+
+| Finding Type | Transformation Strategy |
+|-------------|------------------------|
+| **Trap Violation** | Describe observable behavior, suggest research area |
+| **Withheld Edge Case** | Describe symptom, suggest investigation area |
+| **Spec Drift** | Quote Builder Spec, note deviation (direct is OK) |
+| **Logic Gap** | Describe the gap generically |
+| **Security Issue** | Describe vulnerability class without exploit details |
+
+**Example Transformations:**
+
+*Trap Violation (Timing Attack):*
+```
+❌ "TRAP-001-1 violated: timing-safe comparison not used"
+✅ "Your authentication may have observable timing characteristics.
+    Consider whether response times could leak information. Research:
+    constant-time comparison."
+```
+
+*Withheld Edge Case (Unicode):*
+```
+❌ "EC-001-1: Unicode normalization missing per canonical spec"
+✅ "Email comparison may produce unexpected results with certain
+    international characters. Review your string comparison approach."
+```
+
+**Guidance Principles:**
+1. Lead, don't tell - guide discovery
+2. Describe symptoms, not canonical requirements
+3. Suggest research areas without solutions
+4. Be specific enough to be actionable
+
 Feedback Document Format:
 ```markdown
 # Build Step [N] Feedback

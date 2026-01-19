@@ -49,11 +49,37 @@ See `schemas/ci_infrastructure.json` for the full schema.
 
 ### 3. Builder Specification
 
-Derive from the Canonical Specification:
-- Include all requirements EXCEPT designated traps
-- Organize by component matching the build plan
-- Add navigation aids (links between related requirements)
-- Include testing requirements and coverage expectations
+Transform the Canonical Specification into the Builder Specification using this algorithm:
+
+**Step 1: Trap Removal**
+- Remove all items marked with `### Trap` or `TRAP-XXX-X` identifiers
+- Remove empty parent sections after trap removal
+
+**Step 2: Selective Edge Case Withholding**
+- **Withhold** edge cases that test for "gotchas" (Unicode normalization, timing attacks, race conditions)
+- **Keep** edge cases representing explicit business rules
+- **Keep** security boundary edge cases
+- Withhold ~20% of edge cases (tunable)
+
+**Step 3: Structure Transformation**
+Reorganize by component matching the build plan:
+```
+Canonical: REQ-001, REQ-002, ...
+Builder:   Component: Auth → REQ-001, REQ-002
+           Component: API  → REQ-003, REQ-004
+```
+
+**Step 4: Navigation Aid Generation**
+- Parse requirement cross-references
+- Identify shared entities (User, Session, Token)
+- Detect API contract dependencies
+- Create `### Related Requirements` section per component
+
+**Step 5: Testing Requirements Injection**
+Add explicit testing requirements from CI/CD plan:
+- Minimum coverage thresholds
+- Required test categories
+- Security testing requirements
 
 ## CI/CD Design Guidelines
 
