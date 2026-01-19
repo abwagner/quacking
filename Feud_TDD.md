@@ -2,7 +2,7 @@
 
 ## Technical Design Document
 
-**Version:** 0.9 (Draft)
+**Version:** 1.0 (Draft)
 **Status:** In Progress
 **Last Updated:** January 18, 2026
 
@@ -128,7 +128,7 @@ The Builder Agent has read/write access to this repository only.
 A separate repository storing all orchestrator state, canonical specifications, and process history. Can manage multiple projects.
 
 ```
-/vdd-orchestrator/
+/feud-orchestrator/
 ├── projects/
 │   └── {project-id}/
 │       ├── canonical-spec.md       # Source of truth (Human + Adversary only)
@@ -301,7 +301,7 @@ VDD maintains **two versions** of the specification in **separate repositories**
 
 #### 3.2.1 Canonical Specification (Source of Truth)
 
-**Location:** `/vdd-orchestrator/projects/{project-id}/canonical-spec.md`
+**Location:** `/feud-orchestrator/projects/{project-id}/canonical-spec.md`
 
 **Access:** Human Developer (read/write), Adversarial Agents (read-only), Specification Manager (read-only)
 
@@ -641,7 +641,7 @@ flowchart TB
     IsCritical -->|"No"| CreateBatch["Create new batch"]
 ```
 
-> **Note:** Specific batching rules (batch size, timeout thresholds, bypass conditions) are determined through empirical testing. See **Section 11.4 (Batching Optimization)** for the tuning process and recommended configurations.
+> **Note:** Specific batching rules (batch size, timeout thresholds, bypass conditions) are determined through empirical testing. See **Section 10.4 (Batching Optimization)** for the tuning process and recommended configurations.
 
 #### 4.4.4 Scheduling Algorithm
 
@@ -696,118 +696,7 @@ A step is eligible for the Builder when:
 3. Any corrections from previous steps have been incorporated into Builder Spec
 4. CI results are available for dependencies (if relevant)
 
-```python
-class WorkScheduler:
-    def __init__(self, build_plan: BuildPlan, ci_config: CIConfig):
-        self.plan = build_plan
-        self.build_queue: List[BuildQueueItem] = []
-        self.review_queue: List[ReviewQueueItem] = []
-        self.builder_busy = False
-        self.ci_manager = CIManager(ci_config)
-        self.batcher = AdversaryBatcher(build_plan)
-
-    async def on_commit(self, step_id: str, commit_hash: str):
-        """Called when Builder commits a step"""
-        # Run pre-commit hooks
-        pre_results = await self.ci_manager.run_pre_commit_hooks(commit_hash)
-
-        if not pre_results.passed:
-            # Reject commit, notify Builder via feedback
-            await self._handle_pre_commit_failure(step_id, pre_results)
-            return
-
-        # Update build queue
-        item = self.get_build_item(step_id)
-        item.status = "committed"
-        item.commit_hash = commit_hash
-
-        # Run post-commit runners (async)
-        ci_results = await self.ci_manager.run_post_commit_runners(commit_hash)
-        item.ci_results = ci_results
-
-        if ci_results.all_blocking_passed:
-            item.status = "ci_passed"
-            # Add to review queue with CI results
-            self.review_queue.append(ReviewQueueItem(
-                step_id=step_id,
-                commit_hash=commit_hash,
-                queued_at=now(),
-                status="pending",
-                ci_results=ci_results
-            ))
-        else:
-            # CI failed - generate feedback, don't queue for review
-            await self._handle_ci_failure(step_id, ci_results)
-
-        self.builder_busy = False
-
-    async def process_review_queue(self):
-        """Process items in review queue, with batching"""
-        for item in self.review_queue:
-            if item.status != "pending":
-                continue
-
-            if self.batcher.should_batch(item):
-                batch = self.batcher.add_to_batch(item)
-                item.status = "batched"
-
-                if batch:
-                    await self._process_batch(batch)
-            else:
-                await self._process_immediate(item)
-
-        # Check for batch timeout
-        timeout_batch = self.batcher.check_timeout()
-        if timeout_batch:
-            await self._process_batch(timeout_batch)
-
-    async def _process_batch(self, batch: ReviewBatch):
-        """Process a batch of reviews with single Adversary call"""
-        items = [self.get_review_item(sid) for sid in batch.step_ids]
-        context = self.batcher.prepare_batch_context(batch, items)
-
-        # Single Adversary call for all items in batch
-        adversary = CodeAdversaryAgent(model="claude-opus")
-        batch_findings = await adversary.evaluate_batch(context)
-
-        # Distribute findings to individual items
-        for step_id, findings in batch_findings.items():
-            item = self.get_review_item(step_id)
-            item.findings = findings
-            item.status = "complete"
-            await self._process_findings(step_id, findings)
-
-    def get_eligible_step(self) -> Optional[BuildQueueItem]:
-        """Find next step the Builder can work on"""
-        for item in self.build_queue:
-            if item.status != "pending":
-                continue
-
-            # Check all dependencies are reviewed
-            deps_satisfied = all(
-                self.get_step_status(dep) == "reviewed"
-                for dep in item.dependencies
-            )
-
-            if deps_satisfied:
-                return item
-
-        return None
-
-    def on_review_complete(self, step_id: str, findings: AdversaryFindings):
-        """Called when Adversary completes review"""
-        # Update review queue
-        review_item = self.get_review_item(step_id)
-        review_item.status = "complete"
-        review_item.findings = findings
-
-        # Update build queue
-        build_item = self.get_build_item(step_id)
-        build_item.status = "reviewed"
-
-        # Findings become feedback for subsequent steps
-        # (handled by Spec Manager)
-```
+**Full Implementation:** See [`pseudocode/work_scheduler.py`](./pseudocode/work_scheduler.py) - `WorkScheduler` class
 
 #### 4.4.3 Parallelization Example
 
@@ -878,77 +767,13 @@ stateDiagram-v2
 
 The Context Manager enforces strict isolation rules and manages what each agent can access.
 
-```python
-class ContextManager:
-    def __init__(self, project_id: str, orchestrator_repo: Path, project_repo: Path):
-        self.project_id = project_id
-        self.orch_repo = orchestrator_repo  # Builder CANNOT access
-        self.proj_repo = project_repo       # Builder CAN access
+**Full Implementation:** See [`pseudocode/context_manager.py`](./pseudocode/context_manager.py)
 
-        # Verify filesystem permissions
-        self._verify_isolation()
+#### 4.6.1 Isolation via Unix Filesystem Permissions
 
-    def _verify_isolation(self):
-        """Ensure Builder cannot access orchestrator repo"""
-        # Implementation depends on execution environment
-        # Options: separate containers, Unix permissions, chroot
-        pass
-
-    def get_builder_context(self, step_id: str) -> BuilderContext:
-        """Builder sees: Project Repo only"""
-        return BuilderContext(
-            specification=self._read_builder_spec(),
-            feedback=self._read_feedback_doc(),
-            codebase=self.proj_repo / "src",
-            # NO canonical spec
-            # NO orchestrator repo access
-        )
-
-    def get_spec_adversary_context(self, proposed_changes, commit_hash: str) -> SpecAdvContext:
-        """Spec Adversary sees: Both specs + proposed changes"""
-        return SpecAdvContext(
-            canonical_spec=self._read_canonical_spec(),
-            builder_spec=self._read_builder_spec(),
-            proposed_changes=proposed_changes,
-            # NO builder reasoning
-        )
-
-    def get_code_adversary_context(self, commit_hash: str) -> CodeAdvContext:
-        """Code Adversary sees: Canonical + code at commit"""
-        return CodeAdvContext(
-            canonical_spec=self._read_canonical_spec(),
-            builder_spec=self._read_builder_spec(),  # For drift detection
-            code_at_commit=self._checkout_commit(commit_hash),
-            test_environment=self._get_test_env(),
-            # NO builder reasoning
-        )
-
-    def _read_canonical_spec(self) -> str:
-        return (self.orch_repo / "projects" / self.project_id / "canonical-spec.md").read_text()
-
-    def _read_builder_spec(self) -> str:
-        return (self.proj_repo / "docs" / "builder-spec.md").read_text()
-```
-
-#### 4.6.1 Isolation Implementation Options
-
-The `_verify_isolation()` method must ensure the Builder Agent cannot access the Orchestrator Repository. The following options are available:
-
-| Option | Complexity | Compute/Cost Overhead | Pros | Cons |
-|--------|------------|----------------------|------|------|
-| **Unix Filesystem Permissions** | Low | Negligible | Simple setup, no runtime overhead, works on any Unix system | Requires separate user accounts, doesn't work on Windows, relies on OS enforcement |
-| **Separate Containers** | Medium | Low-Medium (~5-10% CPU, memory per container) | Strong isolation, portable, works cross-platform | Requires Docker/Podman, container orchestration adds complexity, IPC overhead |
-| **Chroot Jails** | Medium | Negligible | Strong filesystem isolation, minimal overhead | Linux-only, requires root to set up, doesn't isolate network/processes |
-| **Separate User Accounts + sudo** | Low | Negligible | Simple, leverages OS security model | Requires system-level setup, user management overhead |
-| **Virtual Machines** | High | High (full OS overhead) | Strongest isolation, complete environment separation | Excessive for this use case, slow startup, resource intensive |
-
-**Recommended Approach:**
-
-For most deployments, **Unix Filesystem Permissions** provides sufficient isolation with minimal overhead.
+The `_verify_isolation()` method ensures the Builder Agent cannot access the Orchestrator Repository using Unix filesystem permissions. This approach provides sufficient isolation with minimal overhead for most deployments.
 
 **Implementation:** See [`pseudocode/context_manager.py`](./pseudocode/context_manager.py) - `_verify_isolation()` method
-
-For **higher-security environments** or **cross-platform deployments**, use separate containers with the orchestrator and builder running in isolated Docker containers communicating via a defined API.
 
 ### 4.7 History Manager
 
@@ -1039,7 +864,7 @@ The system operates as a state machine and remains in its current state until a 
 
 For non-GUI operation, escalations are written to a dedicated file that the human monitors.
 
-**Location:** `/vdd-orchestrator/projects/{project-id}/escalations/pending.md`
+**Location:** `/feud-orchestrator/projects/{project-id}/escalations/pending.md`
 
 **Format:**
 
@@ -1258,13 +1083,13 @@ The CLI provides commands for manual recovery:
 
 | Command | Description |
 |---------|-------------|
-| `vdd checkpoint list` | List available checkpoints |
-| `vdd checkpoint restore <id>` | Restore to specific checkpoint |
-| `vdd step rollback <step-id>` | Rollback a specific step |
-| `vdd step retry <step-id>` | Retry a failed step |
-| `vdd queue clear` | Clear all pending work (requires confirmation) |
-| `vdd state verify` | Verify integrity of all state |
-| `vdd state repair` | Attempt automatic state repair |
+| `feud checkpoint list` | List available checkpoints |
+| `feud checkpoint restore <id>` | Restore to specific checkpoint |
+| `feud step rollback <step-id>` | Rollback a specific step |
+| `feud step retry <step-id>` | Retry a failed step |
+| `feud queue clear` | Clear all pending work (requires confirmation) |
+| `feud state verify` | Verify integrity of all state |
+| `feud state repair` | Attempt automatic state repair |
 
 ### 4.12 Deployment Options
 
@@ -1278,118 +1103,42 @@ Use `uv` for fast, reproducible Python environment management during development
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Create project with dependencies
-uv init vdd-project
-cd vdd-project
-uv add vdd-orchestrator
+uv init feud-project
+cd feud-project
+uv add feud-orchestrator
 
 # Configure and run
 export ANTHROPIC_API_KEY="sk-..."
-uv run vdd init --project-dir ./my-project
-uv run vdd run
+uv run feud init --project-dir ./my-project
+uv run feud run
 ```
 
-#### 4.12.2 Local Development with venv
-
-Alternative setup using standard Python venv:
-
-```bash
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate
-
-# Install
-pip install vdd-orchestrator
-
-# Configure
-export ANTHROPIC_API_KEY="sk-..."
-vdd init --project-dir ./my-project
-
-# Run
-vdd run
-```
-
-#### 4.12.3 Docker Compose (Future)
+#### 4.12.2 Docker Compose (Future)
 
 Docker Compose configuration for team deployments will be added once local development is complete.
 
 **Configuration templates:** See [`pseudocode/docker_deployment.py`](./pseudocode/docker_deployment.py)
 
-#### 4.12.4 Resource Requirements
+### 4.13 Data Storage
 
-| Component | Minimum | Recommended |
-|-----------|---------|-------------|
-| **CPU** | 2 cores | 4+ cores |
-| **Memory** | 4 GB | 8+ GB |
-| **Disk** | 10 GB | 50+ GB |
-| **Network** | Stable | Low latency |
-
-### 4.13 Data Retention & Cleanup
-
-The orchestrator generates substantial data over time. Clear retention policies prevent unbounded growth while preserving audit trails.
+The orchestrator generates data throughout the build process. All data is retained permanently for audit purposes.
 
 #### 4.13.1 Data Categories
 
-| Category | Location | Growth Rate | Sensitivity |
-|----------|----------|-------------|-------------|
-| **Process History (DAG)** | `orchestrator/history/` | ~10KB per step | Medium |
-| **Document Snapshots** | `orchestrator/history/snapshots/` | ~50KB per step | High (contains spec) |
-| **Findings Database** | `orchestrator/tracker/findings.db` | ~1KB per finding | Medium |
-| **Checkpoints** | `orchestrator/checkpoints/` | ~100KB each | Medium |
-| **Git History** | `.git/` (both repos) | Varies | High (source code) |
-| **Audit Logs** | `orchestrator/logs/` | ~5KB per hour | High |
-| **Metrics Data** | Git branch or `orchestrator/metrics/` | ~1KB per step | Low |
+| Category | Location | Growth Rate |
+|----------|----------|-------------|
+| **Process History (DAG)** | `orchestrator/history/` | ~10KB per step |
+| **Document Snapshots** | `orchestrator/history/snapshots/` | ~50KB per step |
+| **Findings Database** | `orchestrator/tracker/findings.db` | ~1KB per finding |
+| **Checkpoints** | `orchestrator/checkpoints/` | ~100KB each |
+| **Git History** | `.git/` (both repos) | Varies |
+| **Audit Logs** | `orchestrator/logs/` | ~5KB per hour |
+| **Metrics Data** | Git branch or `orchestrator/metrics/` | ~1KB per step |
 
-#### 4.13.2 Retention Policies
+#### 4.13.2 Retention Policy
 
-| Data Type | Active Project | Completed Project | Archived |
-|-----------|---------------|-------------------|----------|
-| Process History | Full | Full | Summary only |
-| Document Snapshots | Full | Last 30 days | None |
-| Findings | Full | Full | Full |
-| Checkpoints | Last 10 + milestones | Last 3 + milestones | None |
-| Git History | Full | Full | Full |
-| Audit Logs | 90 days | 90 days | 30 days |
-| Metrics | Full | Full | Aggregates only |
+All data is retained permanently. No automatic cleanup or manual deletion features are provided. This ensures complete audit trails and the ability to replay or analyze any point in the project history.
 
-#### 4.13.3 Automatic Cleanup
-
-The orchestrator includes a cleanup daemon that enforces retention policies.
-
-**Full Implementation:** See [`pseudocode/data_retention.py`](./pseudocode/data_retention.py) - `RetentionConfig` and `CleanupDaemon` classes
-
-#### 4.13.4 Manual Cleanup Commands
-
-| Command | Description |
-|---------|-------------|
-| `vdd cleanup --dry-run` | Preview what would be cleaned |
-| `vdd cleanup --apply` | Execute cleanup per retention policy |
-| `vdd cleanup --aggressive` | More aggressive cleanup (keeps only essentials) |
-| `vdd archive <project-id>` | Archive completed project (compress + apply archive retention) |
-| `vdd purge <project-id>` | Permanently delete all project data (requires confirmation) |
-
-#### 4.13.5 Storage Estimation
-
-For capacity planning:
-
-| Project Size | Steps | Est. Storage (Active) | Est. Storage (Archived) |
-|--------------|-------|----------------------|------------------------|
-| Small | 10-20 | 50-100 MB | 10-20 MB |
-| Medium | 50-100 | 200-500 MB | 50-100 MB |
-| Large | 200+ | 1-2 GB | 200-400 MB |
-
-**Formula:**
-```
-Active Storage ≈ (steps × 150KB) + (findings × 1KB) + (checkpoints × 100KB) + git_size
-Archived Storage ≈ Active × 0.2 (after compression and snapshot removal)
-```
-
-#### 4.13.6 Open Questions
-
-> **Q1:** Should cleanup run automatically on a schedule, or only on manual trigger? Automatic cleanup risks deleting data a user might want; manual cleanup risks unbounded growth.
-
-> **Q2:** For git history, should we support shallow clones or history rewriting (git gc --aggressive) for archived projects, or always preserve full history?
-
-> **Q3:** Should findings ever be deleted, or are they permanent audit records? Current policy keeps them forever, but very large projects may need pruning.
 
 ### 4.14 CLI Interface
 
@@ -1398,14 +1147,14 @@ The CLI is the primary interface for non-GUI operation. It provides complete con
 #### 4.14.1 Command Structure
 
 ```
-vdd <command> [subcommand] [options] [arguments]
+feud <command> [subcommand] [options] [arguments]
 ```
 
 **Global Options:**
 
 | Option | Description |
 |--------|-------------|
-| `--config <path>` | Path to config file (default: `./vdd.toml` or `~/.config/vdd/config.toml`) |
+| `--config <path>` | Path to config file (default: `./feud.toml` or `~/.config/feud/config.toml`) |
 | `--project <id>` | Project ID (default: current directory's project) |
 | `--verbose, -v` | Increase output verbosity (can stack: -vv, -vvv) |
 | `--quiet, -q` | Suppress non-error output |
@@ -1418,97 +1167,96 @@ vdd <command> [subcommand] [options] [arguments]
 
 | Command | Description |
 |---------|-------------|
-| `vdd init [--project-dir <path>]` | Initialize a new VDD project |
-| `vdd status` | Show project status (current step, queue, escalations) |
-| `vdd run` | Start the orchestration loop |
-| `vdd run --step <id>` | Run a specific step only |
-| `vdd pause` | Pause orchestration (completes current step) |
-| `vdd resume` | Resume paused orchestration |
-| `vdd stop` | Stop orchestration immediately |
+| `feud init [--project-dir <path>]` | Initialize a new Feud project |
+| `feud status` | Show project status (current step, queue, escalations) |
+| `feud run` | Start the orchestration loop |
+| `feud run --step <id>` | Run a specific step only |
+| `feud pause` | Pause orchestration (completes current step) |
+| `feud resume` | Resume paused orchestration |
+| `feud stop` | Stop orchestration immediately |
 
 **Specification Management:**
 
 | Command | Description |
 |---------|-------------|
-| `vdd spec show [canonical|builder]` | Display specification |
-| `vdd spec diff` | Show diff between canonical and builder specs |
-| `vdd spec validate` | Validate specification format and completeness |
-| `vdd plan` | Run planning agent to create/update build plan |
-| `vdd plan show` | Display current build plan |
+| `feud spec show [canonical|builder]` | Display specification |
+| `feud spec diff` | Show diff between canonical and builder specs |
+| `feud spec validate` | Validate specification format and completeness |
+| `feud plan` | Run planning agent to create/update build plan |
+| `feud plan show` | Display current build plan |
 
 **Build Queue:**
 
 | Command | Description |
 |---------|-------------|
-| `vdd queue` | List items in build and review queues |
-| `vdd queue clear [--build|--review]` | Clear queue (requires confirmation) |
-| `vdd step list` | List all steps with status |
-| `vdd step show <id>` | Show step details |
-| `vdd step retry <id>` | Retry a failed step |
-| `vdd step skip <id>` | Skip a step (requires confirmation) |
+| `feud queue` | List items in build and review queues |
+| `feud queue clear [--build|--review]` | Clear queue (requires confirmation) |
+| `feud step list` | List all steps with status |
+| `feud step show <id>` | Show step details |
+| `feud step retry <id>` | Retry a failed step |
+| `feud step skip <id>` | Skip a step (requires confirmation) |
 
 **Escalations:**
 
 | Command | Description |
 |---------|-------------|
-| `vdd escalations` | List pending escalations |
-| `vdd escalations show <id>` | Show escalation details |
-| `vdd escalations resolve <id> <decision>` | Resolve an escalation |
-| `vdd escalations resolve <id> --interactive` | Resolve with interactive prompts |
+| `feud escalations` | List pending escalations |
+| `feud escalations show <id>` | Show escalation details |
+| `feud escalations resolve <id> <decision>` | Resolve an escalation |
+| `feud escalations resolve <id> --interactive` | Resolve with interactive prompts |
 
 **Findings & Tracker:**
 
 | Command | Description |
 |---------|-------------|
-| `vdd findings` | List findings (summary) |
-| `vdd findings --filter severity=high` | Filter findings |
-| `vdd findings show <id>` | Show finding details |
-| `vdd findings export [--format md|csv|json]` | Export findings |
+| `feud findings` | List findings (summary) |
+| `feud findings --filter severity=high` | Filter findings |
+| `feud findings show <id>` | Show finding details |
+| `feud findings export [--format md|csv|json]` | Export findings |
 
 **Recovery & Maintenance:**
 
 | Command | Description |
 |---------|-------------|
-| `vdd checkpoint list` | List available checkpoints |
-| `vdd checkpoint create [--message <msg>]` | Create manual checkpoint |
-| `vdd checkpoint restore <id>` | Restore to checkpoint |
-| `vdd rollback <step-id>` | Rollback a specific step |
-| `vdd state verify` | Verify state integrity |
-| `vdd state repair` | Attempt automatic repair |
-| `vdd cleanup [--dry-run|--apply]` | Run cleanup per retention policy |
+| `feud checkpoint list` | List available checkpoints |
+| `feud checkpoint create [--message <msg>]` | Create manual checkpoint |
+| `feud checkpoint restore <id>` | Restore to checkpoint |
+| `feud rollback <step-id>` | Rollback a specific step |
+| `feud state verify` | Verify state integrity |
+| `feud state repair` | Attempt automatic repair |
 
 **Configuration:**
 
 | Command | Description |
 |---------|-------------|
-| `vdd config show` | Show current configuration |
-| `vdd config set <key> <value>` | Set configuration value |
-| `vdd config edit` | Open config in $EDITOR |
+| `feud config show` | Show current configuration |
+| `feud config set <key> <value>` | Set configuration value |
+| `feud config edit` | Open config in $EDITOR |
 
 #### 4.14.3 Interactive Mode
 
-When running without arguments or with `vdd shell`, the CLI enters interactive mode with a REPL interface.
+When running without arguments or with `feud shell`, the CLI enters interactive mode with a REPL interface.
 
 ```
-$ vdd shell
-VDD Orchestrator v0.1.0
+$ feud shell
+Feud Orchestrator v0.1.0
 Project: taskflow-001
 Status: running (step auth-003)
 
-vdd> status
+feud> status
 Current step: auth-003 (in progress)
 Build queue: 5 pending
 Review queue: 2 pending
 Escalations: 1 pending (HIGH)
 
-vdd> escalations
+feud> escalations
 ID         Type           Urgency  Age     Step
 ESC-001    spec_conflict  HIGH     2h 15m  auth-002
 
-vdd> escalations resolve ESC-001 approve --rationale "OAuth is acceptable"
+feud> escalations resolve ESC-001 approve --rationale "OAuth is acceptable"
 Escalation ESC-001 resolved: approve
 
-vdd> quit
+feud> quit
 ```
 
 **Interactive Commands:**
@@ -1524,7 +1272,7 @@ All standard commands work, plus:
 
 #### 4.14.4 Configuration File
 
-**Location:** `./vdd.toml` (project) or `~/.config/vdd/config.toml` (user)
+**Location:** `./feud.toml` (project) or `~/.config/feud/config.toml` (user)
 
 ```toml
 [project]
@@ -1580,37 +1328,24 @@ notify_on = ["escalation.created", "project.complete"]
 **Run project and wait for completion:**
 ```bash
 #!/bin/bash
-vdd run --wait
+feud run --wait
 if [ $? -eq 0 ]; then
     echo "Project completed successfully"
-    vdd findings export --format json > findings.json
+    feud findings export --format json > findings.json
 else
     echo "Project failed"
-    vdd findings --filter severity=critical
+    feud findings --filter severity=critical
     exit 1
 fi
 ```
 
-**Auto-approve low-risk escalations:**
-```bash
-#!/bin/bash
-# Poll for escalations and auto-approve scope_change with rationale
-while true; do
-    escalations=$(vdd escalations --json | jq -r '.[] | select(.type == "scope_change" and .urgency == "low") | .id')
-    for id in $escalations; do
-        vdd escalations resolve "$id" approve --rationale "Auto-approved: low-risk scope change"
-    done
-    sleep 60
-done
-```
+#### 4.14.7 Additional CLI Features
 
-#### 4.14.7 Open Questions
+The CLI will support the following features:
 
-> **Q1:** Should the CLI support a "daemon mode" where it runs in the background and exposes a Unix socket or local HTTP API for control? This would enable better integration with IDEs and other tools.
-
-> **Q2:** Should there be a `vdd doctor` command that checks system prerequisites (Python version, git, Docker, API keys configured, etc.)?
-
-> **Q3:** For interactive mode, should we support command history persistence and tab completion for commands and arguments?
+- **Daemon mode:** The CLI supports running in the background, exposing a Unix socket or local HTTP API for control. This enables integration with IDEs and other tools.
+- **Doctor command:** `feud doctor` checks system prerequisites (Python version, git, API keys configured, etc.)
+- **Interactive enhancements:** Command history persistence and tab completion for commands and arguments.
 
 ---
 
@@ -1626,7 +1361,7 @@ The tracker must be:
 
 ### 5.2 Option A: SQLite + Markdown Export (Recommended for Solo/Small Teams)
 
-**Location:** `/vdd-orchestrator/projects/{project-id}/tracker/`
+**Location:** `/feud-orchestrator/projects/{project-id}/tracker/`
 
 **Full Schema:** See [`schemas/tracker_sqlite.sql`](./schemas/tracker_sqlite.sql)
 
@@ -1763,13 +1498,13 @@ Repository isolation is enforced at the filesystem level:
 # Project repo - Builder can access
 /projects/{project-id}/
     owner: builder-user
-    group: vdd-users
+    group: feud-users
     permissions: 755
 
 # Orchestrator repo - Builder CANNOT access
-/vdd-orchestrator/
+/feud-orchestrator/
     owner: orchestrator-user
-    group: vdd-admins
+    group: feud-admins
     permissions: 750  # No access for builder-user
 ```
 
@@ -1783,33 +1518,19 @@ Beyond repository isolation, the orchestrator must address several security conc
 
 The orchestrator requires API keys for LLM providers (Anthropic, OpenAI, etc.).
 
-**Storage Options:**
-
-| Method | Security Level | Complexity | Recommendation |
-|--------|---------------|------------|----------------|
-| Environment variables | Medium | Low | Development/local use |
-| Encrypted config file | Medium-High | Medium | Single-user deployments |
-| Secret manager (Vault, AWS Secrets Manager) | High | High | Production/team deployments |
-| Keyring/Keychain | Medium-High | Low | Desktop applications |
-
 **Requirements:**
 - API keys MUST NOT be stored in git repositories
 - API keys MUST NOT appear in logs (even at DEBUG level)
 - API keys SHOULD be rotatable without orchestrator restart
 - Failed API calls MUST NOT expose keys in error messages
 
-**Implementation:**
+**Primary Method: Environment Variables**
+
+Environment variables are the primary method for API key storage:
 
 ```python
-class SecretManager:
-    """Abstract interface for secret retrieval"""
-
-    def get_api_key(self, provider: str) -> str:
-        """Retrieve API key for provider. Never cache in memory longer than needed."""
-        raise NotImplementedError
-
-class EnvSecretManager(SecretManager):
-    """Environment variable-based secrets (development)"""
+class EnvSecretManager:
+    """Environment variable-based secrets"""
     PROVIDER_ENV_VARS = {
         "anthropic": "ANTHROPIC_API_KEY",
         "openai": "OPENAI_API_KEY",
@@ -1824,6 +1545,24 @@ class EnvSecretManager(SecretManager):
             raise MissingSecretError(f"Environment variable {env_var} not set")
         return key
 ```
+
+**Browser-Based Authentication**
+
+For interactive sessions, Feud supports browser-based OAuth authentication similar to the Claude desktop app:
+
+1. User runs `feud auth login`
+2. Browser opens to Anthropic's OAuth consent page
+3. User authenticates and grants access
+4. OAuth callback provides a session token
+5. Token stored securely and refreshed automatically
+
+This approach eliminates the need for users to manually copy API keys and provides automatic token refresh.
+
+**Future Work:**
+
+> **Encrypted config file:** Support for encrypted configuration files will be added in a future release for single-user deployments where environment variables are not convenient.
+
+> **Secret manager integration:** Integration with secret managers (Vault, AWS Secrets Manager) will be added for production/team deployments.
 
 #### 6.4.2 Prompt Injection Prevention
 
@@ -1904,71 +1643,70 @@ All security-relevant events must be logged for forensic analysis.
 - Rate limiting on all endpoints
 - No external network access from Builder execution environment (if sandboxed)
 
-#### 6.4.5 Open Questions
+#### 6.4.5 Authentication Scope
 
-> **Q1:** Should the orchestrator support multi-user authentication, or is single-user (the human developer) sufficient for initial implementation?
+**Single-User Model:** This TDD assumes single-user operation (one human developer per orchestrator instance).
 
-> **Q2:** Should generated code be scanned for secrets (hardcoded API keys, passwords) before commit, or is this the responsibility of the Code Adversary?
+**What requires authentication:**
 
-> **Q3:** What level of sandboxing is appropriate for running generated tests? Options range from none (trust Builder) to full VM isolation (maximum security, high overhead).
+| Component | Authentication Required | Method |
+|-----------|------------------------|--------|
+| LLM API access | Yes | API keys via env vars or browser OAuth |
+| Orchestrator CLI | No | Local user running the CLI |
+| Orchestrator API (if exposed) | Optional | Token-based for remote access |
+| GitHub integration | Yes | Fine-grained PAT (see [GitHub Projects Integration](./Feud_GitHub_Projects_Integration.md)) |
+
+For this TDD, only LLM API access requires authentication. GitHub authentication is covered in the GitHub Projects Integration document.
+
+**Multi-User Considerations:** If multi-user support were required, the following changes would be needed:
+- Per-user authentication for CLI and API access
+- Role-based access control (admin, developer, viewer)
+- User-scoped API keys or delegated authentication
+- Audit logging with user attribution
+- Project-level access permissions
+
+#### 6.4.6 Secret Scanning
+
+Generated code should be scanned for secrets (hardcoded API keys, passwords) via a **pre-commit hook**.
+
+**Implementation:**
+
+```bash
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.0
+    hooks:
+      - id: gitleaks
+```
+
+If secrets are detected:
+1. The pre-commit hook rejects the commit
+2. The Builder receives feedback about the rejection
+3. The Builder must remove the secret and retry
+
+This approach catches secrets before they enter the repository, avoiding the need to rewrite git history.
+
+#### 6.4.7 Test Execution Sandboxing
+
+**Decision:** For initial implementation, we trust the Builder.
+
+Generated tests run without additional sandboxing. The Builder operates within the project repository and generates tests that are part of the normal development workflow. This matches how human developers work and avoids the complexity and overhead of VM isolation.
+
+If security requirements increase in the future, container-based isolation can be added as an enhancement.
 
 ---
 
-## 7. Resolved Design Decisions
-
-### 7.1 Feedback Flow (No Retry Loops)
-
-**Decision:** The build cycle is:
-1. Builder implements step → commits
-2. Adversaries evaluate commit
-3. Spec Manager updates Builder Spec and generates Feedback
-4. Builder proceeds to NEXT step (incorporating feedback)
-
-There is no retry of the same step. Corrections are addressed in subsequent work.
-
-**Rationale:**
-- Maintains forward progress
-- Simplifies state management
-- Matches how human developers work (fix-forward, not fix-in-place)
-- Findings from step N become context for step N+1
-
-### 7.2 Git as Review Boundary
-
-**Decision:** Each build step MUST conclude with a git commit. The commit triggers adversarial review.
-
-**Benefits:**
-- Clear, atomic review boundaries
-- Rollback capability independent of orchestrator
-- Audit trail in standard tooling
-- Enables parallel Builder work during review
-
-### 7.3 Parallel Execution
-
-**Decision:** Builder continues working on independent steps while previous steps are under review.
-
-**Constraints:**
-- Step N+1 can only start if its dependencies are reviewed (not just committed)
-- Feedback from step N is incorporated when available
-- Build plan identifies parallelization opportunities
-
-### 7.4 Repository Separation
-
-**Decision:** Canonical spec and orchestrator state live in a separate repository that the Builder cannot access.
-
-**Enforcement:** Filesystem permissions, separate containers, or chroot jails.
-
----
-
-## 8. Appendix
+## 7. Appendix
 
 ### A. Agent Model Selection
 
-> **Note:** Optimal model selection for each agent role is dependent on the results of comparative benchmarking described in Section 11. Initial implementations should use the following defaults, then adjust based on empirical results:
+> **Note:** Optimal model selection for each agent role is dependent on the results of comparative benchmarking described in Section 10. Initial implementations should use the following defaults, then adjust based on empirical results:
 >
 > - **Builder & Adversary Agents:** Start with the most capable available model
 > - **Support Agents (Planning, Spec Manager):** Start with a cost-effective mid-tier model
 >
-> See Section 11.2 (Comparative Benchmarking Framework) for the A/B testing protocol to determine optimal model assignments.
+> See Section 10.2 (Comparative Benchmarking Framework) for the A/B testing protocol to determine optimal model assignments.
 
 ### B. Process History DAG Example
 
@@ -2016,7 +1754,7 @@ flowchart TB
 
 ---
 
-## 9. GUI Design
+## 8. GUI Design
 
 The GUI design has been moved to a separate document for independent iteration:
 
@@ -2033,9 +1771,9 @@ This TDD focuses on the orchestrator's core logic and API; the GUI is a consumer
 
 ---
 
-## 10. Efficiency & Effectiveness Metrics
+## 9. Efficiency & Effectiveness Metrics
 
-### 10.1 Tracking Schema
+### 9.1 Tracking Schema
 
 **Full Schema:** See [`schemas/tracking_schema.py`](./schemas/tracking_schema.py)
 
@@ -2045,7 +1783,7 @@ The tracking schema defines two primary dataclasses:
 
 - **`StepEfficiencyMetrics`**: Per-step metrics for granular analysis, including retry tracking, token efficiency, time efficiency, quality indicators, and batching info.
 
-### 10.2 Key Performance Indicators (KPIs)
+### 9.2 Key Performance Indicators (KPIs)
 
 **Full KPI Documentation:** See [`schemas/kpis.md`](./schemas/kpis.md)
 
@@ -2058,9 +1796,9 @@ The tracking schema defines two primary dataclasses:
 **Effectiveness KPIs** (targets TBD pending benchmarks):
 - Finding Rate, Spec Approval Rate, Test Coverage, Security Finding Rate, Escalation Rate
 
-> **Note:** Effectiveness KPI targets are left blank until benchmark results establish baseline values. See Section 11 for the benchmarking process.
+> **Note:** Effectiveness KPI targets are left blank until benchmark results establish baseline values. See Section 10 for the benchmarking process.
 
-### 10.3 Metrics Collection Points
+### 9.3 Metrics Collection Points
 
 ```mermaid
 flowchart TB
@@ -2087,11 +1825,11 @@ flowchart TB
 
 ---
 
-## 11. Incremental Improvement Strategy
+## 10. Incremental Improvement Strategy
 
 > **Implementation Reference:** See [`pseudocode/benchmark.py`](./pseudocode/benchmark.py) for the `BenchmarkSuite` and `BenchmarkRun` implementations.
 
-### 11.1 Improvement Phases
+### 10.1 Improvement Phases
 
 ```mermaid
 gantt
@@ -2119,9 +1857,9 @@ gantt
     Multi-model Routing        :p4b, after p3c, 2M
 ```
 
-### 11.2 Comparative Benchmarking Framework
+### 10.2 Comparative Benchmarking Framework
 
-#### 11.2.1 Model Comparison Matrix
+#### 10.2.1 Model Comparison Matrix
 
 | Dimension | Metrics | How to Compare |
 |-----------|---------|----------------|
@@ -2131,7 +1869,7 @@ gantt
 | **Context Handling** | Performance degradation over steps | Long project runs |
 | **Instruction Following** | Format compliance, constraint adherence | Structured output parsing |
 
-#### 11.2.2 A/B Testing Protocol
+#### 10.2.2 A/B Testing Protocol
 
 **Full Implementation:** See [`pseudocode/benchmark.py`](./pseudocode/benchmark.py)
 
@@ -2154,7 +1892,7 @@ gantt
 - `run_benchmark(project)` - Run VDD with each configuration, collect metrics
 - `generate_comparison_report(runs)` - Generate rankings by cost, quality, speed, efficiency
 
-### 11.3 Improvement Levers
+### 10.3 Improvement Levers
 
 | Lever | Mechanism | Expected Impact | Risk |
 |-------|-----------|-----------------|------|
@@ -2165,11 +1903,11 @@ gantt
 | **Caching** | Cache identical evaluations | Variable, up to 50% | Stale results |
 | **Fine-tuning** | Train specialized models | Potentially significant | High upfront cost |
 
-### 11.4 Batching Optimization
+### 10.4 Batching Optimization
 
 Batching is a critical cost optimization lever. The optimal batching configuration is determined empirically through benchmark runs.
 
-#### 11.4.1 Batching Parameters to Tune
+#### 10.4.1 Batching Parameters to Tune
 
 | Parameter | Description | Starting Value | Tuning Range |
 |-----------|-------------|----------------|--------------|
@@ -2179,7 +1917,7 @@ Batching is a critical cost optimization lever. The optimal batching configurati
 | `critical_path_bypass` | Skip batching for critical path | true | true/false |
 | `dependency_bypass` | Skip batching if dependents waiting | true | true/false |
 
-#### 11.4.2 Batching Rules Discovery Process
+#### 10.4.2 Batching Rules Discovery Process
 
 ```mermaid
 flowchart TB
@@ -2208,16 +1946,7 @@ flowchart TB
     Phase1 --> Phase2 --> Phase3 --> Phase4
 ```
 
-#### 11.4.3 Expected Batching Tradeoffs
-
-| Configuration | Cost Savings | Latency Impact | Quality Impact |
-|--------------|--------------|----------------|----------------|
-| No batching | 0% | Baseline | Baseline |
-| Conservative (3, 300s) | 20-30% | +5-10% | None expected |
-| Moderate (5, 180s) | 35-45% | +10-20% | Minimal |
-| Aggressive (7, 60s) | 45-55% | +20-40% | Monitor closely |
-
-#### 11.4.4 Batching Applicability by Agent
+#### 10.4.3 Batching Applicability by Agent
 
 | Agent | Batchable? | Notes |
 |-------|------------|-------|
@@ -2227,7 +1956,7 @@ flowchart TB
 | Spec Manager | Limited | Can batch spec updates, not feedback |
 | Planning Agent | No | Runs once per project |
 
-### 11.5 Continuous Improvement Loop
+### 10.5 Continuous Improvement Loop
 
 ```mermaid
 flowchart LR
@@ -2246,9 +1975,9 @@ flowchart LR
 
 ---
 
-## 12. Benchmark Project: TaskFlow
+## 11. Benchmark Project: TaskFlow
 
-### 12.1 Overview
+### 11.1 Overview
 
 The benchmark project is a full-stack task management application (TaskFlow) designed to evaluate VDD effectiveness across model configurations. It includes:
 
@@ -2257,7 +1986,7 @@ The benchmark project is a full-stack task management application (TaskFlow) des
 - Real-time collaboration (WebSocket)
 - Comprehensive test suite
 
-### 12.2 Separate Specification Document
+### 11.2 Separate Specification Document
 
 The complete benchmark specification is maintained in a separate document:
 
@@ -2268,19 +1997,7 @@ This separation allows:
 - Easier use as input to the Planning Agent
 - Cleaner main design document
 
-### 12.3 Benchmark Suitability
-
-TaskFlow was chosen for benchmarking because:
-
-| Criterion | TaskFlow Characteristics |
-|-----------|-------------------------|
-| **Complexity** | Moderate (15-20 steps, 3,000-4,500 LOC) |
-| **Coverage** | Full-stack: backend, frontend, database, real-time |
-| **Requirement Types** | CRUD, auth, business logic, UI/UX, WebSocket |
-| **Testability** | Clear acceptance criteria, edge cases, invariants |
-| **Reproducibility** | Deterministic spec produces comparable runs |
-
-### 12.4 Expected Benchmark Metrics
+### 11.3 Expected Benchmark Metrics
 
 Based on the specification complexity:
 
@@ -2294,7 +2011,7 @@ Based on the specification complexity:
 | Test Coverage | >85% | Per mandatory testing requirements |
 | Finding Rate | 20-35% | Steps with adversary findings |
 
-### 12.5 Benchmark Execution Protocol
+### 11.4 Benchmark Execution Protocol
 
 ```mermaid
 flowchart TB
@@ -2358,7 +2075,7 @@ flowchart TB
    - Compare metrics against baseline run
    - Generate KPI dashboard
    - Identify regressions or improvements
-   - Feed insights into Section 11 improvement loop
+   - Feed insights into Section 10 improvement loop
 
 ---
 
@@ -2371,7 +2088,8 @@ flowchart TB
 | 0.3 | Jan 17, 2026 | — | Added Planning Agent, parallel execution, git-centric workflow, repository separation, removed retry loops |
 | 0.4 | Jan 17, 2026 | — | Mandatory test coverage, CI/CD infrastructure planning, adversary batching for cost optimization, CI results integration |
 | 0.5 | Jan 17, 2026 | — | GUI design, efficiency/effectiveness metrics, improvement strategy, benchmark project specification |
-| 0.6 | Jan 17, 2026 | — | Expanded GitHub Projects integration, separate benchmark spec document (TaskFlow with GUI), batching rules moved to Section 11, orchestrator testing requirements, mermaid diagrams throughout |
+| 0.6 | Jan 17, 2026 | — | Expanded GitHub Projects integration, separate benchmark spec document (TaskFlow with GUI), batching rules moved to Section 10, orchestrator testing requirements, mermaid diagrams throughout |
 | 0.7 | Jan 18, 2026 | — | Extracted pseudocode to `pseudocode/`, system prompts to `prompts/`, JSON schemas to `schemas/`, GUI design to separate document, tracking schema/KPIs/SQLite schema to `schemas/`, GitHub sync code consolidated, work queue and CI manager to `pseudocode/`, inline prompt summaries replaced with references |
 | 0.8 | Jan 18, 2026 | — | Fixed section numbering (2.4-2.5.x, renumbered Dual Spec to Section 3), added isolation implementation options (4.6.1), escalation handler with file-based and API pathways (4.10), error recovery and rollback procedures (4.11), deployment options comparison including uv/Docker (4.12), data retention and cleanup policies (4.13), CLI interface specification (4.14), security considerations including API key management and prompt injection prevention (6.4), fixed gist URL and benchmark spec filename |
 | 0.9 | Jan 18, 2026 | — | Moved remaining inline pseudocode to `pseudocode/` directory: Unix permissions isolation to `context_manager.py`, test structure to `test_structure.py`, escalation API schemas to `escalation_handler.py`, retry/checkpoint to `error_recovery.py`, cleanup daemon to `data_retention.py`, Docker config to `docker_deployment.py`. Removed escalation timeouts—system now operates as state machine staying in current state. Simplified section 4.12 to focus on uv/venv local development with Docker Compose placeholder. Extracted GitHub Projects integration (5.3) to separate document `Feud_GitHub_Projects_Integration.md` as optional component |
+| 1.0 | Jan 18, 2026 | — | Renamed CLI from `vdd` to `feud` throughout. Moved WorkScheduler and ContextManager inline code to file references. Simplified 4.6.1 to document only Unix permissions method. Removed 4.12.2 (venv) and 4.12.4 (resource requirements). Removed auto-approve escalations scripting example. Answered 4.14.7 open questions (daemon mode, doctor command, interactive enhancements). Updated 6.4.1 with browser-based OAuth auth and future work placeholders for encrypted config/secret managers. Answered 6.4.5: authentication scope table with single-user model and multi-user considerations, secret scanning via pre-commit hooks, trust Builder for test sandboxing. Removed Section 7 (Resolved Design Decisions), renumbered sections 8-12 to 7-11. Updated all section cross-references. Removed 10.4.3 (Expected Batching Tradeoffs) and 11.3 (Benchmark Suitability), renumbered subsequent subsections. Renamed 4.13 to "Data Storage", removed all cleanup/retention policies—all data retained permanently, removed `feud cleanup` command |
