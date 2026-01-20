@@ -1,0 +1,36 @@
+{
+  "id": "eff7de66",
+  "type": "step_committed",
+  "step_id": "step_9",
+  "timestamp": "2026-01-20T10:20:16.775634",
+  "parent_ids": [
+    "935a7e8e"
+  ],
+  "data": {
+    "commit_hash": "d7da4e9199c2b29c69266b781f861eca8ef2a419",
+    "files_changed": [
+      "client/package.json",
+      "client/.gitignore",
+      "client/public/index.html",
+      "client/public/manifest.json",
+      "client/src/index.js",
+      "client/src/index.css",
+      "client/src/App.js",
+      "client/src/contexts/AuthContext.js",
+      "client/src/components/PrivateRoute.js",
+      "client/src/components/Layout.js",
+      "client/src/components/PasswordStrengthIndicator.js",
+      "client/src/pages/Login.js",
+      "client/src/pages/Register.js",
+      "client/src/pages/ForgotPassword.js",
+      "client/src/pages/ResetPassword.js",
+      "client/src/pages/Dashboard.js",
+      "client/src/pages/Projects.js",
+      "client/src/pages/Tasks.js",
+      "client/src/pages/Profile.js"
+    ],
+    "spec_changes_proposed": 3
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}

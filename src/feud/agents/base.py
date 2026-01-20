@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 import anthropic
 
-from feud.core.config import get_model_pricing, calculate_cost, CLAUDE_OPUS_4
+from feud.core.config import get_model_pricing, calculate_cost, CLAUDE_OPUS_4_5
 
 
 class AgentError(Exception):
@@ -69,7 +69,7 @@ class Agent(ABC):
         Initialize the agent.
 
         Args:
-            model: Model to use (e.g., CLAUDE_OPUS_4)
+            model: Model to use (e.g., CLAUDE_OPUS_4_5)
             api_key: Anthropic API key (or from environment)
             system_prompt: System prompt to use
             max_tokens: Maximum tokens to generate

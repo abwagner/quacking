@@ -26,6 +26,7 @@ class DaemonStatus:
     connected: bool = False
     error: Optional[str] = None
     project_name: Optional[str] = None
+    project_folder: Optional[str] = None
 
 
 @dataclass
@@ -188,6 +189,7 @@ class FeudDaemonClient:
                 builder_busy=data.get("builder_busy", False),
                 connected=True,
                 project_name=data.get("project_name"),
+                project_folder=data.get("project_folder"),
             )
         except Exception as e:
             # Disconnect on error so next call tries fresh connection

@@ -13,7 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from feud.core.config import get_model_context_limit, CLAUDE_OPUS_4
+from feud.core.config import get_model_context_limit, CLAUDE_OPUS_4_5
 from feud.core.git_manager import GitManager, hash_spec_content
 from feud.core.models import (
     BuilderContext,
@@ -380,7 +380,7 @@ class ContextManager:
     def check_context_health(
         self,
         messages: list[dict],
-        model: str = CLAUDE_OPUS_4,
+        model: str = CLAUDE_OPUS_4_5,
         warning_threshold: float = 0.8,
         critical_threshold: float = 0.9,
     ) -> ContextHealth:

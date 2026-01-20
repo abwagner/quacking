@@ -101,10 +101,11 @@ class VDDOrchestrator:
             on_step_complete: Callback when a step completes
         """
         self.config = config
-        self.project_id = config.project_id
         self.project_name = project_name or config.project_id
+        # Normalize project name for folder (lowercase, replace spaces with dashes)
+        self.project_id = self.project_name.lower().replace(" ", "-")
 
-        # Paths - create project-specific directory
+        # Paths - create project-specific directory using project_name
         self.orch_repo = config.orchestrator_repo
         self.proj_repo = config.project_repo / self.project_id
 

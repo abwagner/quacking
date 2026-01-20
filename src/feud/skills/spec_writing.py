@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 import json
 
-from feud.core.config import CLAUDE_SONNET_4
+from feud.core.config import CLAUDE_SONNET_4_5
 
 
 class SpecWriterPhase(Enum):
@@ -433,7 +433,7 @@ class SpecWriterSkill:
             ])
 
             message = client.messages.create(
-                model=CLAUDE_SONNET_4,
+                model=CLAUDE_SONNET_4_5,
                 max_tokens=8000,
                 messages=[
                     {

@@ -1,0 +1,46 @@
+{
+  "id": "8dcd9e60",
+  "type": "step_committed",
+  "step_id": "backend-setup",
+  "timestamp": "2026-01-20T10:36:38.143250",
+  "parent_ids": [
+    "be730cdd"
+  ],
+  "data": {
+    "commit_hash": "9a32d24834069092b4fd9dc0e4108a6a2bb75cf4",
+    "files_changed": [
+      "backend/requirements.txt",
+      "backend/.env.example",
+      "backend/app/__init__.py",
+      "backend/app/main.py",
+      "backend/app/core/__init__.py",
+      "backend/app/core/config.py",
+      "backend/app/core/security.py",
+      "backend/app/db/__init__.py",
+      "backend/app/db/database.py",
+      "backend/app/db/models.py",
+      "backend/app/schemas/__init__.py",
+      "backend/app/schemas/user.py",
+      "backend/app/schemas/task.py",
+      "backend/app/schemas/auth.py",
+      "backend/alembic.ini",
+      "backend/alembic/env.py",
+      "backend/alembic/script.py.mako",
+      "backend/alembic/versions/.gitkeep",
+      "backend/keys/.gitkeep",
+      "backend/.gitignore",
+      "backend/pytest.ini",
+      "backend/tests/__init__.py",
+      "backend/tests/conftest.py",
+      "backend/tests/test_config.py",
+      "backend/tests/test_security.py",
+      "backend/tests/test_models.py",
+      "backend/tests/test_schemas.py",
+      "backend/tests/test_main.py",
+      "backend/README.md"
+    ],
+    "spec_changes_proposed": 0
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}

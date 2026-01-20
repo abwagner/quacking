@@ -20,26 +20,26 @@ import toml
 # =============================================================================
 
 # Current model versions - update these when new versions are released
-CLAUDE_OPUS_4 = "claude-opus-4-20250514"
-CLAUDE_SONNET_4 = "claude-sonnet-4-20250514"
-CLAUDE_HAIKU_4 = "claude-haiku-4-20250514"
+CLAUDE_OPUS_4_5 = "claude-opus-4-5-20251101"
+CLAUDE_SONNET_4_5 = "claude-sonnet-4-5-20250929"
+CLAUDE_HAIKU_4_5 = "claude-haiku-4-5-20251001"
 
 # Model pricing per 1M tokens (USD)
 MODEL_PRICING = {
-    CLAUDE_OPUS_4: {"input": 15.00, "output": 75.00},
-    CLAUDE_SONNET_4: {"input": 3.00, "output": 15.00},
-    CLAUDE_HAIKU_4: {"input": 0.25, "output": 1.25},
+    CLAUDE_OPUS_4_5: {"input": 5.00, "output": 25.00},
+    CLAUDE_SONNET_4_5: {"input": 3.00, "output": 15.00},
+    CLAUDE_HAIKU_4_5: {"input": 1.00, "output": 5.00},
     # Legacy model names (for backwards compatibility)
-    "claude-opus-4": {"input": 15.00, "output": 75.00},
+    "claude-opus-4": {"input": 5.00, "output": 25.00},
     "claude-sonnet-4": {"input": 3.00, "output": 15.00},
-    "claude-haiku-4": {"input": 0.25, "output": 1.25},
+    "claude-haiku-4": {"input": 1.00, "output": 5.00},
 }
 
 # Model context window limits (tokens)
 MODEL_CONTEXT_LIMITS = {
-    CLAUDE_OPUS_4: 200000,
-    CLAUDE_SONNET_4: 200000,
-    CLAUDE_HAIKU_4: 200000,
+    CLAUDE_OPUS_4_5: 200000,
+    CLAUDE_SONNET_4_5: 200000,
+    CLAUDE_HAIKU_4_5: 200000,
     # Legacy model names (for backwards compatibility)
     "claude-opus-4": 200000,
     "claude-sonnet-4": 200000,
@@ -67,11 +67,11 @@ def get_model_pricing(model: str) -> dict[str, float]:
     # Check partial matches for versioned model names
     model_lower = model.lower()
     if "opus" in model_lower:
-        return MODEL_PRICING[CLAUDE_OPUS_4]
+        return MODEL_PRICING[CLAUDE_OPUS_4_5]
     elif "haiku" in model_lower:
-        return MODEL_PRICING[CLAUDE_HAIKU_4]
+        return MODEL_PRICING[CLAUDE_HAIKU_4_5]
     elif "sonnet" in model_lower or "claude" in model_lower:
-        return MODEL_PRICING[CLAUDE_SONNET_4]
+        return MODEL_PRICING[CLAUDE_SONNET_4_5]
 
     return DEFAULT_PRICING
 
@@ -124,10 +124,10 @@ def calculate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 @dataclass
 class ModelConfig:
     """Configuration for AI model usage."""
-    builder: str = CLAUDE_OPUS_4
-    adversary: str = CLAUDE_SONNET_4
-    planning: str = CLAUDE_OPUS_4
-    spec_manager: str = CLAUDE_SONNET_4
+    builder: str = CLAUDE_OPUS_4_5
+    adversary: str = CLAUDE_SONNET_4_5
+    planning: str = CLAUDE_OPUS_4_5
+    spec_manager: str = CLAUDE_SONNET_4_5
 
 
 @dataclass

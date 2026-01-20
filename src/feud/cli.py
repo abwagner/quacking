@@ -774,6 +774,7 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: d
                     "pending_escalations": state.pending_escalations,
                     "builder_busy": state.builder_busy,
                     "project_name": daemon_state.get("project_name", config.project_id),
+                    "project_folder": str(orchestrator.proj_repo),
                 },
             }
 

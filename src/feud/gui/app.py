@@ -14,6 +14,45 @@ import streamlit as st
 from feud.gui.client import FeudDaemonClient, DaemonStatus
 from feud.skills.spec_writing import SpecWriterSkill, SpecWriterPhase
 
+
+def open_folder_dialog(initial_dir: str = None) -> Optional[str]:
+    """
+    Open a native folder picker dialog using macOS AppleScript.
+
+    Returns the selected folder path or None if cancelled.
+    """
+    import subprocess
+    import sys
+
+    if sys.platform != "darwin":
+        # Fallback for non-macOS: just return None
+        return None
+
+    try:
+        # Use AppleScript to open native Finder folder picker
+        script = '''
+        tell application "System Events"
+            activate
+        end tell
+        set chosenFolder to choose folder with prompt "Select Project Folder"
+        return POSIX path of chosenFolder
+        '''
+
+        result = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+        if result.returncode == 0 and result.stdout.strip():
+            folder = result.stdout.strip()
+            # Remove trailing slash if present
+            return folder.rstrip("/")
+        return None
+    except Exception:
+        return None
+
 # Page config
 st.set_page_config(
     page_title="Feud VDD Dashboard",
@@ -350,7 +389,8 @@ def render_create_project_dialog():
     if st.button("← Cancel"):
         st.session_state.show_create_project = False
         st.session_state.new_project_name = ""
-        st.session_state.new_project_folder = ""
+        if "project_folder_input" in st.session_state:
+            del st.session_state.project_folder_input
         reset_spec_writer()
         st.rerun()
 
@@ -374,18 +414,33 @@ def render_create_project_dialog():
             st.session_state.new_project_name = project_name
 
     with col2:
-        # Default to home directory
-        default_folder = st.session_state.get("new_project_folder") or str(Path.home() / "Projects")
-        project_folder = st.text_input(
-            "Project Folder *",
-            value=default_folder,
-            placeholder="/path/to/projects",
-            help="Required. The folder where the new project repository will be created.",
-            key="project_folder_input",
-        )
-        # Store in session state
-        if project_folder != st.session_state.get("new_project_folder"):
-            st.session_state.new_project_folder = project_folder
+        # Initialize the widget key in session state if not set (only on first run)
+        if "project_folder_input" not in st.session_state:
+            st.session_state.project_folder_input = str(Path.home() / "Projects")
+
+        # Folder input with browse button
+        st.markdown("Project Folder *")
+        folder_col1, folder_col2 = st.columns([3, 1])
+
+        with folder_col2:
+            browse_clicked = st.button("📁 Browse", key="browse_folder", use_container_width=True)
+
+        # Handle browse button click BEFORE rendering the text input
+        if browse_clicked:
+            current_folder = st.session_state.get("project_folder_input", "")
+            selected = open_folder_dialog(initial_dir=current_folder if Path(current_folder).exists() else None)
+            if selected:
+                st.session_state.project_folder_input = selected
+                st.rerun()
+
+        with folder_col1:
+            project_folder = st.text_input(
+                "Project Folder",
+                placeholder="/path/to/projects",
+                help="The folder where the new project repository will be created.",
+                key="project_folder_input",
+                label_visibility="collapsed",
+            )
 
     # Validate and show full path
     if project_name and project_folder:
@@ -429,7 +484,7 @@ def render_conversational_spec_creator():
 
     # Get project name from session state (already validated in parent)
     project_name = st.session_state.get("new_project_name", "")
-    project_folder = st.session_state.get("new_project_folder", "")
+    project_folder = st.session_state.get("project_folder_input", "")
 
     # Initialize conversation
     if "spec_conversation" not in st.session_state:
@@ -494,7 +549,7 @@ def render_file_spec_loader():
     """Render file-based spec loader."""
     # Get project details from session state (already validated in parent)
     project_name = st.session_state.get("new_project_name", "")
-    project_folder = st.session_state.get("new_project_folder", "")
+    project_folder = st.session_state.get("project_folder_input", "")
 
     uploaded_file = st.file_uploader(
         "Choose a specification file",
@@ -531,9 +586,10 @@ def start_project_with_spec(spec_content: str, project_name: str, project_folder
         st.session_state.show_create_project = False
         st.session_state.current_project = project_name
         st.session_state.project_page = "Dashboard"
-        # Clear the new project form state
+        # Clear the new project form state (delete widget keys so they reinitialize)
         st.session_state.new_project_name = ""
-        st.session_state.new_project_folder = ""
+        if "project_folder_input" in st.session_state:
+            del st.session_state.project_folder_input
         reset_spec_writer()
         time.sleep(1)
         st.rerun()
@@ -570,6 +626,10 @@ def render_project_dashboard(status: DaemonStatus):
                 "failed": "❌ Failed",
             }.get(status.phase, status.phase)
             st.info(phase_badge)
+
+    # Project folder location
+    if status.project_folder:
+        st.caption(f"📂 `{status.project_folder}`")
 
     # Progress bar
     if status.steps_total > 0:

@@ -1,0 +1,26 @@
+{
+  "id": "43bdf762",
+  "type": "spec_eval",
+  "step_id": "step_1",
+  "timestamp": "2026-01-20T10:16:56.393750",
+  "parent_ids": [
+    "ec573096"
+  ],
+  "data": {
+    "decisions": [
+      {
+        "change_id": "SPEC-001",
+        "decision": "reject",
+        "reason": "The canonical specification already provides comprehensive data models in JSON format for User, Task, Project, and ProjectMember entities with field types, constraints, and relationships. Adding explicit database schema documentation would be redundant and potentially contradictory to the existing detailed models."
+      },
+      {
+        "change_id": "SPEC-002",
+        "decision": "reject",
+        "reason": "The proposed environment variables contradict the canonical specification's technology choices. The canonical spec specifies PostgreSQL 15+ as the database (not SQLite), FastAPI for backend (not Node.js with PORT 3000), and RS256 JWT signing with key rotation (not a simple JWT_SECRET). This represents a fundamental technology stack deviation."
+      }
+    ],
+    "escalations_count": 0
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}
