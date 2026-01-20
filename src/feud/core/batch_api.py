@@ -1,0 +1,409 @@
+"""
+Batch API client for Anthropic's Message Batches API.
+
+Provides 50% cost savings by submitting requests in batches
+and polling for results asynchronously.
+
+See: https://docs.anthropic.com/en/docs/build-with-claude/batch-processing
+"""
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
+from typing import Any, Callable, Optional
+from uuid import uuid4
+
+import anthropic
+
+
+class BatchStatus(str, Enum):
+    """Status of a batch."""
+    PENDING = "pending"        # Not yet submitted
+    SUBMITTED = "submitted"    # Submitted to API, processing
+    COMPLETED = "completed"    # All requests completed
+    FAILED = "failed"          # Batch failed
+    EXPIRED = "expired"        # Batch expired (24h limit)
+
+
+@dataclass
+class BatchRequest:
+    """A single request in a batch."""
+    custom_id: str
+    model: str
+    max_tokens: int
+    system: str
+    messages: list[dict]
+    temperature: float = 0.7
+    metadata: dict = field(default_factory=dict)
+
+
+@dataclass
+class BatchResult:
+    """Result of a single request in a batch."""
+    custom_id: str
+    success: bool
+    content: Optional[str] = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    error: Optional[str] = None
+    stop_reason: Optional[str] = None
+
+
+@dataclass
+class Batch:
+    """A batch of requests."""
+    batch_id: str
+    status: BatchStatus
+    requests: list[BatchRequest]
+    results: dict[str, BatchResult] = field(default_factory=dict)
+    api_batch_id: Optional[str] = None  # Anthropic's batch ID
+    created_at: datetime = field(default_factory=datetime.now)
+    completed_at: Optional[datetime] = None
+    error: Optional[str] = None
+
+
+class BatchAPIClient:
+    """
+    Client for Anthropic's Message Batches API.
+
+    Batches requests and submits them for async processing at 50% discount.
+
+    Usage:
+        client = BatchAPIClient(api_key)
+
+        # Add requests to batch
+        client.add_request(
+            custom_id="planning-1",
+            model="claude-sonnet-4-5-20250929",
+            system="You are a planning agent...",
+            messages=[{"role": "user", "content": "Plan this..."}],
+            max_tokens=16000,
+        )
+
+        # Submit batch
+        batch_id = await client.submit_batch()
+
+        # Poll for results
+        results = await client.wait_for_results(batch_id)
+    """
+
+    # Batch limits
+    MAX_REQUESTS_PER_BATCH = 10000
+    BATCH_EXPIRY_HOURS = 24
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        storage_dir: Optional[Path] = None,
+    ):
+        """
+        Initialize the batch API client.
+
+        Args:
+            api_key: Anthropic API key (or from environment)
+            storage_dir: Directory to store batch state for recovery
+        """
+        self.client = anthropic.Anthropic(api_key=api_key)
+        self.async_client = anthropic.AsyncAnthropic(api_key=api_key)
+        self.storage_dir = storage_dir
+
+        # Current batch being built
+        self._current_requests: list[BatchRequest] = []
+
+        # Active batches
+        self._batches: dict[str, Batch] = {}
+
+        # Load any persisted batches
+        if storage_dir:
+            self._load_batches()
+
+    def add_request(
+        self,
+        custom_id: str,
+        model: str,
+        system: str,
+        messages: list[dict],
+        max_tokens: int,
+        temperature: float = 0.7,
+        metadata: Optional[dict] = None,
+    ) -> None:
+        """
+        Add a request to the current batch.
+
+        Args:
+            custom_id: Unique identifier for this request (for matching results)
+            model: Model to use
+            system: System prompt
+            messages: Conversation messages
+            max_tokens: Maximum tokens to generate
+            temperature: Sampling temperature
+            metadata: Optional metadata to store with request
+        """
+        if len(self._current_requests) >= self.MAX_REQUESTS_PER_BATCH:
+            raise ValueError(f"Batch full (max {self.MAX_REQUESTS_PER_BATCH} requests)")
+
+        request = BatchRequest(
+            custom_id=custom_id,
+            model=model,
+            max_tokens=max_tokens,
+            system=system,
+            messages=messages,
+            temperature=temperature,
+            metadata=metadata or {},
+        )
+        self._current_requests.append(request)
+
+    def get_pending_count(self) -> int:
+        """Get the number of requests pending in the current batch."""
+        return len(self._current_requests)
+
+    async def submit_batch(self) -> str:
+        """
+        Submit the current batch of requests.
+
+        Returns:
+            Batch ID for tracking
+        """
+        if not self._current_requests:
+            raise ValueError("No requests to submit")
+
+        batch_id = f"batch-{uuid4().hex[:12]}"
+
+        # Create batch object
+        batch = Batch(
+            batch_id=batch_id,
+            status=BatchStatus.PENDING,
+            requests=self._current_requests.copy(),
+        )
+
+        # Format requests for Anthropic API
+        api_requests = []
+        for req in self._current_requests:
+            api_requests.append({
+                "custom_id": req.custom_id,
+                "params": {
+                    "model": req.model,
+                    "max_tokens": req.max_tokens,
+                    "temperature": req.temperature,
+                    "system": req.system,
+                    "messages": req.messages,
+                }
+            })
+
+        try:
+            # Submit to Anthropic Batch API
+            response = self.client.batches.create(requests=api_requests)
+
+            batch.api_batch_id = response.id
+            batch.status = BatchStatus.SUBMITTED
+
+        except Exception as e:
+            batch.status = BatchStatus.FAILED
+            batch.error = str(e)
+            raise
+
+        finally:
+            # Store batch and clear current requests
+            self._batches[batch_id] = batch
+            self._current_requests = []
+
+            # Persist if storage configured
+            if self.storage_dir:
+                self._save_batch(batch)
+
+        return batch_id
+
+    async def get_batch_status(self, batch_id: str) -> Batch:
+        """
+        Get the current status of a batch.
+
+        Args:
+            batch_id: The batch ID returned from submit_batch
+
+        Returns:
+            Batch object with current status
+        """
+        batch = self._batches.get(batch_id)
+        if not batch:
+            raise ValueError(f"Unknown batch: {batch_id}")
+
+        if batch.status not in [BatchStatus.SUBMITTED]:
+            return batch
+
+        # Poll Anthropic API for status
+        try:
+            response = self.client.batches.retrieve(batch.api_batch_id)
+
+            if response.processing_status == "ended":
+                # Batch completed - fetch results
+                await self._fetch_results(batch)
+                batch.status = BatchStatus.COMPLETED
+                batch.completed_at = datetime.now()
+
+            elif response.processing_status == "failed":
+                batch.status = BatchStatus.FAILED
+                batch.error = "Batch processing failed"
+
+        except Exception as e:
+            # Don't fail on status check errors
+            pass
+
+        return batch
+
+    async def wait_for_results(
+        self,
+        batch_id: str,
+        poll_interval: float = 10.0,
+        timeout: float = 3600.0,
+        on_progress: Optional[Callable[[Batch], None]] = None,
+    ) -> dict[str, BatchResult]:
+        """
+        Wait for batch to complete and return results.
+
+        Args:
+            batch_id: The batch ID
+            poll_interval: Seconds between status checks
+            timeout: Maximum seconds to wait
+            on_progress: Optional callback for progress updates
+
+        Returns:
+            Dict mapping custom_id to BatchResult
+        """
+        start_time = time.time()
+
+        while True:
+            batch = await self.get_batch_status(batch_id)
+
+            if on_progress:
+                on_progress(batch)
+
+            if batch.status == BatchStatus.COMPLETED:
+                return batch.results
+
+            if batch.status in [BatchStatus.FAILED, BatchStatus.EXPIRED]:
+                raise Exception(f"Batch {batch_id} {batch.status.value}: {batch.error}")
+
+            # Check timeout
+            elapsed = time.time() - start_time
+            if elapsed > timeout:
+                raise TimeoutError(f"Batch {batch_id} timed out after {timeout}s")
+
+            # Wait before next poll
+            await asyncio.sleep(poll_interval)
+
+    async def _fetch_results(self, batch: Batch) -> None:
+        """Fetch results for a completed batch."""
+        try:
+            # Stream results from the API
+            results_stream = self.client.batches.results(batch.api_batch_id)
+
+            for result in results_stream:
+                custom_id = result.custom_id
+
+                if result.result.type == "succeeded":
+                    message = result.result.message
+                    content = ""
+                    for block in message.content:
+                        if hasattr(block, "text"):
+                            content += block.text
+
+                    batch.results[custom_id] = BatchResult(
+                        custom_id=custom_id,
+                        success=True,
+                        content=content,
+                        input_tokens=message.usage.input_tokens,
+                        output_tokens=message.usage.output_tokens,
+                        stop_reason=message.stop_reason,
+                    )
+                else:
+                    batch.results[custom_id] = BatchResult(
+                        custom_id=custom_id,
+                        success=False,
+                        error=str(result.result.error) if hasattr(result.result, "error") else "Unknown error",
+                    )
+
+        except Exception as e:
+            batch.error = f"Failed to fetch results: {e}"
+            raise
+
+    def _save_batch(self, batch: Batch) -> None:
+        """Persist batch state to disk."""
+        if not self.storage_dir:
+            return
+
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        batch_file = self.storage_dir / f"{batch.batch_id}.json"
+
+        data = {
+            "batch_id": batch.batch_id,
+            "api_batch_id": batch.api_batch_id,
+            "status": batch.status.value,
+            "created_at": batch.created_at.isoformat(),
+            "completed_at": batch.completed_at.isoformat() if batch.completed_at else None,
+            "error": batch.error,
+            "requests": [
+                {
+                    "custom_id": r.custom_id,
+                    "model": r.model,
+                    "max_tokens": r.max_tokens,
+                    "temperature": r.temperature,
+                    "metadata": r.metadata,
+                }
+                for r in batch.requests
+            ],
+            "results": {
+                k: {
+                    "custom_id": v.custom_id,
+                    "success": v.success,
+                    "content": v.content,
+                    "input_tokens": v.input_tokens,
+                    "output_tokens": v.output_tokens,
+                    "error": v.error,
+                }
+                for k, v in batch.results.items()
+            },
+        }
+
+        with open(batch_file, "w") as f:
+            json.dump(data, f, indent=2)
+
+    def _load_batches(self) -> None:
+        """Load persisted batches from disk."""
+        if not self.storage_dir or not self.storage_dir.exists():
+            return
+
+        for batch_file in self.storage_dir.glob("batch-*.json"):
+            try:
+                with open(batch_file) as f:
+                    data = json.load(f)
+
+                batch = Batch(
+                    batch_id=data["batch_id"],
+                    api_batch_id=data.get("api_batch_id"),
+                    status=BatchStatus(data["status"]),
+                    requests=[],  # Don't reload full requests
+                    created_at=datetime.fromisoformat(data["created_at"]),
+                    completed_at=datetime.fromisoformat(data["completed_at"]) if data.get("completed_at") else None,
+                    error=data.get("error"),
+                )
+
+                # Reload results
+                for k, v in data.get("results", {}).items():
+                    batch.results[k] = BatchResult(
+                        custom_id=v["custom_id"],
+                        success=v["success"],
+                        content=v.get("content"),
+                        input_tokens=v.get("input_tokens", 0),
+                        output_tokens=v.get("output_tokens", 0),
+                        error=v.get("error"),
+                    )
+
+                self._batches[batch.batch_id] = batch
+
+            except Exception:
+                # Skip corrupted batch files
+                pass

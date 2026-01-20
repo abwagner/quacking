@@ -83,10 +83,10 @@ orchestrator_repo = ".feud"
 project_repo = "."
 
 [models]
-planning = "claude-opus-4"
-builder = "claude-sonnet-4"
-adversary = "claude-opus-4"
-spec_manager = "claude-sonnet-4"
+planning = "claude-opus-4-5"
+builder = "claude-sonnet-4-5"
+adversary = "claude-opus-4-5"
+spec_manager = "claude-sonnet-4-5"
 
 [agents.builder]
 max_tokens_per_step = 50000

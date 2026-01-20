@@ -21,7 +21,11 @@ class GitError(Exception):
     """Raised when a git operation fails."""
 
     def __init__(self, message: str, returncode: int = 1, stderr: str = ""):
-        super().__init__(message)
+        # Include stderr in the error message if available
+        full_message = message
+        if stderr:
+            full_message = f"{message}\nStderr: {stderr}"
+        super().__init__(full_message)
         self.returncode = returncode
         self.stderr = stderr
 

@@ -85,10 +85,10 @@ def config(temp_dirs):
         project_repo=proj_path,
         anthropic_api_key="test-key",
         models=ModelConfig(
-            planning="claude-sonnet-4",
-            builder="claude-sonnet-4",
-            adversary="claude-sonnet-4",
-            spec_manager="claude-sonnet-4",
+            planning="claude-sonnet-4-5",
+            builder="claude-sonnet-4-5",
+            adversary="claude-sonnet-4-5",
+            spec_manager="claude-sonnet-4-5",
         ),
     )
 
@@ -300,7 +300,7 @@ class TestOrchestrationFlow:
             builder_spec=plan_data["builder_spec"],
             metrics=AgentMetrics(
                 agent_type="planning",
-                model="claude-sonnet-4",
+                model="claude-sonnet-4-5",
                 input_tokens=100,
                 output_tokens=200,
                 duration_seconds=1.0,
@@ -335,7 +335,7 @@ class TestOrchestrationFlow:
                 commit_message=data["commit_message"],
                 metrics=AgentMetrics(
                     agent_type="builder",
-                    model="claude-sonnet-4",
+                    model="claude-sonnet-4-5",
                     input_tokens=500,
                     output_tokens=1000,
                     duration_seconds=2.0,
@@ -371,7 +371,7 @@ class TestOrchestrationFlow:
                 feedback_document="# Feedback\n\nPASS",
                 metrics=AgentMetrics(
                     agent_type="spec_manager",
-                    model="claude-sonnet-4",
+                    model="claude-sonnet-4-5",
                     input_tokens=100,
                     output_tokens=50,
                     duration_seconds=0.5,
@@ -395,7 +395,7 @@ class TestOrchestrationFlow:
                 ),
                 metrics=AgentMetrics(
                     agent_type="code_adversary",
-                    model="claude-sonnet-4",
+                    model="claude-sonnet-4-5",
                     input_tokens=200,
                     output_tokens=100,
                     duration_seconds=1.0,
@@ -461,7 +461,7 @@ class TestOrchestrationFlow:
             builder_spec="# Builder Spec",
             metrics=AgentMetrics(
                 agent_type="planning",
-                model="claude-sonnet-4",
+                model="claude-sonnet-4-5",
                 input_tokens=100,
                 output_tokens=200,
                 duration_seconds=1.0,
@@ -488,7 +488,7 @@ class TestOrchestrationFlow:
             commit_message="test commit",
             metrics=AgentMetrics(
                 agent_type="builder",
-                model="claude-sonnet-4",
+                model="claude-sonnet-4-5",
                 input_tokens=100,
                 output_tokens=100,
                 duration_seconds=1.0,
@@ -661,7 +661,7 @@ class TestErrorRecovery:
             builder_spec="# Builder Spec",
             metrics=AgentMetrics(
                 agent_type="planning",
-                model="claude-sonnet-4",
+                model="claude-sonnet-4-5",
                 input_tokens=100,
                 output_tokens=200,
                 duration_seconds=1.0,
@@ -686,7 +686,7 @@ class TestErrorRecovery:
             commit_message="",
             metrics=AgentMetrics(
                 agent_type="builder",
-                model="claude-sonnet-4",
+                model="claude-sonnet-4-5",
                 success=False,
                 error="API error",
             ),

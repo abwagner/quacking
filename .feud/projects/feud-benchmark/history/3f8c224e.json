@@ -1,0 +1,16 @@
+{
+  "id": "3f8c224e",
+  "type": "plan_created",
+  "step_id": null,
+  "timestamp": "2026-01-20T11:08:01.028433",
+  "parent_ids": [
+    "05566f76"
+  ],
+  "data": {
+    "plan": {
+      "steps": 23
+    }
+  },
+  "canonical_spec_hash": "276a43b14136de45",
+  "builder_spec_snapshot": null
+}

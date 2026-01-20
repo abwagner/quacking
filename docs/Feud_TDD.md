@@ -1320,9 +1320,9 @@ The orchestrator actively monitors and manages context usage to prevent overflow
 
 | Agent | Model | Context Limit | Warning Threshold | Critical Threshold |
 |-------|-------|---------------|-------------------|-------------------|
-| Builder | claude-opus-4 | 200K tokens | 160K (80%) | 180K (90%) |
-| Adversary | claude-opus-4 | 200K tokens | 160K (80%) | 180K (90%) |
-| Spec Manager | claude-sonnet-4 | 200K tokens | 160K (80%) | 180K (90%) |
+| Builder | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
+| Adversary | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
+| Spec Manager | claude-sonnet-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
 
 Detection is performed before each API call:
 ```python
@@ -1765,10 +1765,10 @@ project_repo = "./project"
 orchestrator_repo = "./orchestrator"
 
 [models]
-builder = "claude-opus-4"
-adversary = "claude-opus-4"
-planning = "claude-sonnet-4"
-spec_manager = "claude-sonnet-4"
+builder = "claude-opus-4-5"
+adversary = "claude-opus-4-5"
+planning = "claude-sonnet-4-5"
+spec_manager = "claude-sonnet-4-5"
 
 [agents.builder]
 max_tokens_per_step = 50000
@@ -2568,11 +2568,11 @@ gantt
 
 | Configuration | Builder | Adversary | Spec Manager |
 |--------------|---------|-----------|--------------|
-| Baseline | claude-opus-4 | claude-opus-4 | claude-sonnet-4 |
-| Cost Opt 1 | claude-opus-4 | claude-sonnet-4 | claude-haiku |
-| Cost Opt 2 | claude-sonnet-4 | claude-sonnet-4 | claude-haiku |
+| Baseline | claude-opus-4-5 | claude-opus-4-5 | claude-sonnet-4-5 |
+| Cost Opt 1 | claude-opus-4-5 | claude-sonnet-4-5 | claude-haiku-4-5 |
+| Cost Opt 2 | claude-sonnet-4-5 | claude-sonnet-4-5 | claude-haiku-4-5 |
 | Cross-provider 1 | gpt-4o | gpt-4o | gpt-4o-mini |
-| Cross-provider 2 | claude-opus-4 | gpt-4o | claude-sonnet-4 |
+| Cross-provider 2 | claude-opus-4-5 | gpt-4o | claude-sonnet-4-5 |
 | Gemini | gemini-pro | gemini-pro | gemini-flash |
 
 **Key Methods:**
@@ -2781,3 +2781,4 @@ flowchart TB
 | 0.9 | Jan 18, 2026 | — | Moved remaining inline pseudocode to `pseudocode/` directory: Unix permissions isolation to `context_manager.py`, test structure to `test_structure.py`, escalation API schemas to `escalation_handler.py`, retry/checkpoint to `error_recovery.py`, cleanup daemon to `data_retention.py`, Docker config to `docker_deployment.py`. Removed escalation timeouts—system now operates as state machine staying in current state. Simplified section 4.12 to focus on uv/venv local development with Docker Compose placeholder. Extracted GitHub Projects integration (5.3) to separate document `Feud_GitHub_Projects_Integration.md` as optional component |
 | 0.10 | Jan 18, 2026 | — | Renamed CLI from `vdd` to `feud` throughout. Moved WorkScheduler and ContextManager inline code to file references. Simplified 4.6.1 to document only Unix permissions method. Removed 4.12.2 (venv) and 4.12.4 (resource requirements). Removed auto-approve escalations scripting example. Answered 4.14.7 open questions (daemon mode, doctor command, interactive enhancements). Updated 6.4.1 with browser-based OAuth auth and future work placeholders for encrypted config/secret managers. Answered 6.4.5: authentication scope table with single-user model and multi-user considerations, secret scanning via pre-commit hooks, trust Builder for test sandboxing. Removed Section 7 (Resolved Design Decisions), renumbered sections 8-12 to 7-11. Updated all section cross-references. Removed 10.4.3 (Expected Batching Tradeoffs) and 11.3 (Benchmark Suitability), renumbered subsequent subsections. Renamed 4.13 to "Data Storage", removed all cleanup/retention policies—all data retained permanently, removed `feud cleanup` command. Renamed `.vdd/` directory to `.feud/` for consistency. Fixed duplicate section 4.4.3 (now 4.4.5 Parallelization Example). Removed `[retention]` config section to align with permanent retention policy |
 | 0.11 | Jan 19, 2026 | — | **Gap Analysis Remediation:** Added Builder Spec derivation algorithm (2.5.0) with trap removal, edge case withholding criteria, structure transformation rules, navigation aid generation, and mid-project update handling. Added Code Adversary batch processing context strategy with context window allocation and cross-step analysis (2.5.2). Added test execution environment specification with sandbox configuration and API flow (2.5.2). Added Feedback Document transformation rules with examples for converting trap violations to actionable guidance without revealing canonical secrets (3.4.1). Added git integration strategy using subprocess CLI approach with GitManager and GitMetricsStore implementations (4.3.1). Added default batching rules with BatchingConfig and decision logic (4.4.3). Added context window management details including limit detection, summarization strategy, and Builder continuity procedures (4.11.2). Added CLI daemon mode specification with endpoint table, WebSocket events, and process management (4.14.7). Clarified OAuth authentication as aspirational/future work with implementation design (6.4.1). Updated model names to `claude-opus-4`/`claude-sonnet-4` for specificity. Fixed `.vdd/` to `.feud/` in pseudocode files. Removed `data_retention.py` to align with permanent retention policy. |
+| 0.12 | Jan 20, 2026 | — | **Persistence & Formulas:** Added Write-Ahead Log (WAL) persistence system (4.11.3) with WALEntry structure, supported operations table, lifecycle diagram, recovery procedure, compaction rules, and CLI commands (`feud resume`, `feud wal list`, `feud wal compact`). Renumbered 4.11.4-4.11.6 to 4.11.5-4.11.7. Added Formulas and Skills system (4.15) with formula structure, types table, built-in formulas list, CLI commands, and comparison with Claude skills. Updated model names from `claude-opus-4`/`claude-sonnet-4` to `claude-opus-4-5`/`claude-sonnet-4-5` throughout documentation and tests. |

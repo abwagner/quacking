@@ -100,7 +100,7 @@ class TestTrackingDatabase:
         db.record_metrics(
             project_id="test-proj",
             agent_type="builder",
-            model="claude-sonnet-4",
+            model="claude-sonnet-4-5",
             input_tokens=1000,
             output_tokens=500,
             duration_seconds=2.5,
@@ -174,7 +174,7 @@ class TestMetricsTracker:
         # Record some metrics
         tracker.record(
             agent_type="builder",
-            model="claude-sonnet-4",
+            model="claude-sonnet-4-5",
             input_tokens=1000,
             output_tokens=500,
             duration_seconds=2.0,
@@ -182,7 +182,7 @@ class TestMetricsTracker:
 
         tracker.record(
             agent_type="code_adversary",
-            model="claude-opus-4",
+            model="claude-opus-4-5",
             input_tokens=2000,
             output_tokens=1000,
             duration_seconds=3.0,
@@ -198,7 +198,7 @@ class TestMetricsTracker:
     def test_format_report(self, tracker):
         tracker.record(
             agent_type="builder",
-            model="claude-sonnet-4",
+            model="claude-sonnet-4-5",
             input_tokens=1000,
             output_tokens=500,
             duration_seconds=2.0,
@@ -213,7 +213,7 @@ class TestMetricsTracker:
         for _ in range(2):
             tracker.record(
                 agent_type="builder",
-                model="claude-sonnet-4",
+                model="claude-sonnet-4-5",
                 input_tokens=1000,
                 output_tokens=500,
                 duration_seconds=2.0,

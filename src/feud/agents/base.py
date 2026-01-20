@@ -64,6 +64,8 @@ class Agent(ABC):
         system_prompt: Optional[str] = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
+        batch_client: Optional[Any] = None,
+        use_batch_api: bool = False,
     ):
         """
         Initialize the agent.
@@ -74,11 +76,18 @@ class Agent(ABC):
             system_prompt: System prompt to use
             max_tokens: Maximum tokens to generate
             temperature: Sampling temperature
+            batch_client: Optional BatchAPIClient for batch mode (50% cost savings)
+            use_batch_api: If True, queue requests for batch processing instead of real-time
         """
         self.model = model
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.system_prompt = system_prompt or self._default_system_prompt()
+        self.api_key = api_key
+
+        # Batch API support (50% cost savings)
+        self.batch_client = batch_client
+        self.use_batch_api = use_batch_api and batch_client is not None
 
         # Initialize async client (required for non-blocking event loop)
         self.client = anthropic.AsyncAnthropic(api_key=api_key)
@@ -90,6 +99,9 @@ class Agent(ABC):
         self.total_input_tokens = 0
         self.total_output_tokens = 0
         self.invocation_count = 0
+
+        # Pending batch requests (custom_id -> callback data)
+        self._pending_batch_requests: dict[str, dict] = {}
 
     @abstractmethod
     def _default_system_prompt(self) -> str:
@@ -179,6 +191,96 @@ class Agent(ABC):
 
         raise AgentError(f"API call failed after {max_retries} retries: {last_error}")
 
+    def queue_for_batch(
+        self,
+        custom_id: str,
+        user_message: str,
+        metadata: Optional[dict] = None,
+    ) -> None:
+        """
+        Queue a request for batch processing (50% cost savings).
+
+        Instead of making an immediate API call, this adds the request
+        to the batch queue. Call submit_batch() to send all queued requests.
+
+        Args:
+            custom_id: Unique identifier for matching results
+            user_message: The user's message
+            metadata: Optional metadata to store with request
+        """
+        if not self.batch_client:
+            raise AgentError("Batch client not configured")
+
+        # Build messages including history
+        messages = self._format_messages() + [{"role": "user", "content": user_message}]
+
+        self.batch_client.add_request(
+            custom_id=custom_id,
+            model=self.model,
+            system=self.system_prompt,
+            messages=messages,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            metadata={
+                "agent_type": self.agent_type,
+                **(metadata or {}),
+            },
+        )
+
+        # Track pending request
+        self._pending_batch_requests[custom_id] = {
+            "user_message": user_message,
+            "queued_at": datetime.now().isoformat(),
+        }
+
+    def process_batch_result(
+        self,
+        custom_id: str,
+        result: Any,  # BatchResult from batch_api
+    ) -> tuple[str, AgentMetrics]:
+        """
+        Process a result from a completed batch.
+
+        Args:
+            custom_id: The request identifier
+            result: BatchResult from the batch API
+
+        Returns:
+            Tuple of (response_text, metrics)
+        """
+        pending = self._pending_batch_requests.pop(custom_id, None)
+
+        if result.success:
+            # Update metrics
+            self.total_input_tokens += result.input_tokens
+            self.total_output_tokens += result.output_tokens
+            self.invocation_count += 1
+
+            # Add to conversation history if persistent
+            if pending:
+                self.messages.append(Message(role="user", content=pending["user_message"]))
+            self.messages.append(Message(role="assistant", content=result.content))
+
+            metrics = AgentMetrics(
+                agent_type=self.agent_type,
+                model=self.model,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                duration_seconds=0,  # Batch doesn't track per-request duration
+                cost=self._calculate_cost(result.input_tokens, result.output_tokens),
+                success=True,
+            )
+
+            return result.content, metrics
+        else:
+            metrics = AgentMetrics(
+                agent_type=self.agent_type,
+                model=self.model,
+                success=False,
+                error=result.error,
+            )
+            raise AgentError(f"Batch request failed: {result.error}")
+
     async def invoke(self, user_message: str) -> tuple[str, AgentMetrics]:
         """
         Invoke the agent with a user message.
@@ -186,12 +288,22 @@ class Agent(ABC):
         For persistent agents (Builder), this maintains conversation history.
         For ephemeral agents (Adversaries), this is a single turn.
 
+        If batch mode is enabled, uses the Batch API for 50% cost savings.
+
         Args:
             user_message: The user's message
 
         Returns:
             Tuple of (response_text, metrics)
         """
+        # Use batch mode if enabled
+        if self.use_batch_api:
+            return await self._invoke_via_batch(user_message)
+
+        return await self._invoke_streaming(user_message)
+
+    async def _invoke_streaming(self, user_message: str) -> tuple[str, AgentMetrics]:
+        """Invoke using the streaming API (real-time)."""
         start_time = datetime.now()
 
         # Add user message to history
@@ -232,6 +344,64 @@ class Agent(ABC):
             )
 
             raise AgentError(str(e))
+
+    async def _invoke_via_batch(self, user_message: str) -> tuple[str, AgentMetrics]:
+        """
+        Invoke using the Batch API for 50% cost savings.
+
+        Submits a single-request batch and polls for completion.
+        """
+        import uuid
+
+        if not self.batch_client:
+            raise AgentError("Batch client not configured but batch mode is enabled")
+
+        start_time = datetime.now()
+        custom_id = f"{self.agent_type}-{uuid.uuid4().hex[:8]}"
+
+        # Note: Don't add user message here - queue_for_batch adds it to the
+        # messages for the API call, and process_batch_result will add both
+        # user and assistant messages to history after we get the result.
+
+        # Queue the request (this builds messages including history)
+        self.queue_for_batch(custom_id, user_message)
+
+        try:
+            # Submit the batch
+            batch_id = await self.batch_client.submit_batch()
+
+            # Wait for results (single request should complete quickly)
+            results = await self.batch_client.wait_for_results(
+                batch_id,
+                poll_interval=5.0,  # Poll every 5 seconds
+                timeout=600.0,  # 10 minute timeout
+            )
+
+            # Get our result
+            result = results.get(custom_id)
+            if not result:
+                raise AgentError(f"No result for request {custom_id}")
+
+            # Process the result
+            response, metrics = self.process_batch_result(custom_id, result)
+
+            # Batch API has 50% discount
+            metrics.cost = metrics.cost * 0.5
+
+            return response, metrics
+
+        except Exception as e:
+            duration = (datetime.now() - start_time).total_seconds()
+
+            metrics = AgentMetrics(
+                agent_type=self.agent_type,
+                model=self.model,
+                duration_seconds=duration,
+                success=False,
+                error=str(e),
+            )
+
+            raise AgentError(f"Batch invocation failed: {e}")
 
     def reset_conversation(self) -> None:
         """Reset the conversation history (for persistent agents)."""
@@ -333,7 +503,10 @@ class EphemeralAgent(Agent):
         """Override to ensure fresh state for each invocation."""
         # Clear history for ephemeral agents
         self.messages = []
-        return await super().invoke(user_message)
+        # Use batch or streaming based on configuration
+        if self.use_batch_api:
+            return await self._invoke_via_batch(user_message)
+        return await self._invoke_streaming(user_message)
 
 
 class PersistentAgent(Agent):

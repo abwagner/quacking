@@ -101,8 +101,8 @@ orchestrator_repo = ".feud"
 project_repo = "."
 
 [models]
-planning = "claude-opus-4"
-builder = "claude-sonnet-4"
+planning = "claude-opus-4-5"
+builder = "claude-sonnet-4-5"
 """
         with tempfile.NamedTemporaryFile(
             mode="w", delete=False, suffix=".toml"

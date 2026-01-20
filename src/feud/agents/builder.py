@@ -130,9 +130,17 @@ When you receive feedback:
 
         # Execute
         try:
+            print(f"[Builder] Invoking API for step {step.step_id}...")
+            print(f"[Builder] Model: {self.model}, max_tokens: {self.max_tokens}")
             response, metrics = await self.invoke(prompt)
-            return self._parse_step_response(step.step_id, response, metrics)
+            print(f"[Builder] API response received: {len(response)} chars, {metrics.input_tokens} in / {metrics.output_tokens} out")
+            result = self._parse_step_response(step.step_id, response, metrics)
+            print(f"[Builder] Parsed result: {len(result.file_changes)} files, commit_msg='{result.commit_message[:50]}...'")
+            return result
         except Exception as e:
+            print(f"[Builder] ERROR: {e}")
+            import traceback
+            traceback.print_exc()
             return BuilderStepResult(
                 step_id=step.step_id,
                 output=BuilderOutput(step_id=step.step_id, files_created=[], files_modified=[], tests_created=[], commit_message=""),
@@ -247,8 +255,11 @@ When you receive feedback:
         """Parse the response from a step execution."""
         try:
             data = self._parse_json_response(response)
-        except AgentError:
+            print(f"[Builder] JSON parsed successfully: {len(data.get('files', []))} files")
+        except AgentError as e:
             # Try to extract what we can
+            print(f"[Builder] JSON parsing failed: {e}")
+            print(f"[Builder] Response preview: {response[:500]}...")
             data = {"files": [], "tests": [], "spec_changes": [], "commit_message": "Build step", "notes": response}
 
         # Parse file changes

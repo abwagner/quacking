@@ -18,6 +18,7 @@ from feud.agents.code_adversary import CodeAdversaryAgent, CodeReviewResult
 from feud.agents.planning import PlanningAgent, PlanningResult
 from feud.agents.spec_adversary import SpecAdversaryAgent, SpecEvaluationResult
 from feud.agents.spec_manager import SpecManagerAgent, FeedbackGenerationResult
+from feud.core.batch_api import BatchAPIClient, BatchStatus
 from feud.core.ci_manager import CIManager
 from feud.core.config import FeudConfig
 from feud.core.context_manager import ContextManager, ContextStatus
@@ -105,16 +106,17 @@ class VDDOrchestrator:
         # Normalize project name for folder (lowercase, replace spaces with dashes)
         self.project_id = self.project_name.lower().replace(" ", "-")
 
-        # Paths - create project-specific directory using project_name
-        self.orch_repo = config.orchestrator_repo
+        # Paths - project repo and its .feud data directory
+        self.orch_repo = config.orchestrator_repo  # Keep for backwards compat
         self.proj_repo = config.project_repo / self.project_id
+        self.feud_data_dir = self.proj_repo / ".feud"  # Project-specific data
 
         # Ensure directories exist
-        self.orch_repo.mkdir(parents=True, exist_ok=True)
         self.proj_repo.mkdir(parents=True, exist_ok=True)
+        self.feud_data_dir.mkdir(parents=True, exist_ok=True)
 
-        # Initialize tracking database (shared across all projects)
-        db_path = self.orch_repo / "feud_tracking.db"
+        # Initialize tracking database (per-project, stored in project's .feud/)
+        db_path = self.feud_data_dir / "feud.db"
         self.tracking_db = TrackingDatabase(db_path)
 
         # Get or create project in database by NAME (not ID)
@@ -129,14 +131,14 @@ class VDDOrchestrator:
         # Initialize project repo (creates and git inits if needed)
         self.git_mgr = GitManager.init_repo(self.proj_repo)
 
-        # Core managers
+        # Core managers - all use project's .feud directory
         self.context_mgr = ContextManager(
-            self.project_id, self.orch_repo, self.proj_repo, verify_isolation=False
+            self.project_id, self.feud_data_dir, self.proj_repo, verify_isolation=False
         )
-        self.history_mgr = HistoryManager(self.orch_repo, self.project_id)
+        self.history_mgr = HistoryManager(self.feud_data_dir, self.project_id)
         self.ci_mgr = CIManager(self.proj_repo)
         self.escalation_handler = EscalationHandler(
-            self.orch_repo / "projects" / self.project_id / "escalations"
+            self.feud_data_dir / "escalations"
         )
 
         # Scheduler (initialized after planning)
@@ -155,6 +157,19 @@ class VDDOrchestrator:
         # Callbacks
         self.on_escalation = on_escalation
         self.on_step_complete = on_step_complete
+
+        # Batch API support (50% cost savings)
+        self.use_batch_api = config.use_batch_api
+        self._batch_client: Optional[BatchAPIClient] = None
+        if self.use_batch_api:
+            self._batch_client = BatchAPIClient(
+                api_key=config.anthropic_api_key,
+                storage_dir=self.feud_data_dir / "batches",
+            )
+
+        # Track pending batch requests: custom_id -> (step_id, agent_type, context)
+        self._pending_batch_requests: dict[str, tuple[str, str, Any]] = {}
+        self._current_batch_id: Optional[str] = None
 
         # State
         self._phase = "idle"
@@ -179,6 +194,8 @@ class VDDOrchestrator:
                 api_key=self.config.anthropic_api_key,
                 max_tokens=self.config.planning.max_tokens,
                 temperature=self.config.planning.temperature,
+                batch_client=self._batch_client,
+                use_batch_api=self.use_batch_api,
             )
         return self._planning_agent
 
@@ -190,6 +207,8 @@ class VDDOrchestrator:
                 api_key=self.config.anthropic_api_key,
                 max_tokens=self.config.builder.max_tokens_per_step,
                 temperature=self.config.builder.temperature,
+                batch_client=self._batch_client,
+                use_batch_api=self.use_batch_api,
             )
         return self._builder_agent
 
@@ -200,6 +219,8 @@ class VDDOrchestrator:
             model=self.config.models.adversary,
             api_key=self.config.anthropic_api_key,
             temperature=self.config.adversary.temperature,
+            batch_client=self._batch_client,
+            use_batch_api=self.use_batch_api,
         )
 
     @property
@@ -209,6 +230,8 @@ class VDDOrchestrator:
             model=self.config.models.adversary,
             api_key=self.config.anthropic_api_key,
             temperature=self.config.adversary.temperature,
+            batch_client=self._batch_client,
+            use_batch_api=self.use_batch_api,
         )
 
     @property
@@ -217,6 +240,8 @@ class VDDOrchestrator:
             self._spec_manager = SpecManagerAgent(
                 model=self.config.models.spec_manager,
                 api_key=self.config.anthropic_api_key,
+                batch_client=self._batch_client,
+                use_batch_api=self.use_batch_api,
             )
         return self._spec_manager
 
@@ -341,10 +366,9 @@ class VDDOrchestrator:
         return plan_result
 
     def _get_project_dir(self) -> Path:
-        """Get the project directory in the orchestrator repo."""
-        project_dir = self.orch_repo / "projects" / self.project_id
-        project_dir.mkdir(parents=True, exist_ok=True)
-        return project_dir
+        """Get the project's .feud data directory."""
+        self.feud_data_dir.mkdir(parents=True, exist_ok=True)
+        return self.feud_data_dir
 
     async def _tick(self) -> None:
         """Single iteration of the orchestration loop."""
@@ -418,6 +442,13 @@ class VDDOrchestrator:
             modified_files = self.builder_agent.apply_file_changes(
                 result.file_changes, self.proj_repo
             )
+
+            # Log what we're committing
+            log(f"Files to commit: {modified_files}")
+            log(f"Commit message: {result.commit_message[:100]}...")
+
+            if not modified_files:
+                log("WARNING: No files to commit - builder produced no file changes")
 
             # Create commit
             commit_hash = self.git_mgr.create_commit(
@@ -751,34 +782,38 @@ class VDDOrchestrator:
             raise OrchestratorError(f"Orchestration failed: {e}")
 
     @classmethod
-    def get_recoverable_projects(cls, orch_repo: Path) -> list[dict]:
+    def get_recoverable_projects(cls, projects_parent: Path) -> list[dict]:
         """
         Get list of projects that can be recovered.
 
+        Scans for project directories that have a .feud/build_plan.json file.
+
         Args:
-            orch_repo: Path to orchestrator repository
+            projects_parent: Parent directory containing project folders
 
         Returns:
             List of project info dicts with recovery state
         """
         projects = []
-        projects_dir = orch_repo / "projects"
 
-        if not projects_dir.exists():
+        if not projects_parent.exists():
             return projects
 
-        for project_dir in projects_dir.iterdir():
+        # Scan for directories with .feud/build_plan.json
+        for project_dir in projects_parent.iterdir():
             if not project_dir.is_dir():
                 continue
 
-            build_plan_path = project_dir / "build_plan.json"
-            state_file = project_dir / "state.json"
+            feud_data_dir = project_dir / ".feud"
+            build_plan_path = feud_data_dir / "build_plan.json"
+            state_file = feud_data_dir / "state.json"
 
             if not build_plan_path.exists():
                 continue  # No build plan, can't recover
 
             project_info = {
                 "project_id": project_dir.name,
+                "project_path": str(project_dir),
                 "has_build_plan": True,
                 "phase": "unknown",
                 "error": None,

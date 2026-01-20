@@ -418,6 +418,50 @@ class FeudDaemonClient:
         except Exception as e:
             return False, str(e)
 
+    def load_project(self, project_path: str) -> tuple[bool, Optional[str]]:
+        """
+        Load an existing project from a directory.
+
+        Args:
+            project_path: Path to the project directory
+
+        Returns:
+            Tuple of (success, error_message)
+        """
+        try:
+            self._send_request("load_project", project_path=project_path)
+            return True, None
+        except Exception as e:
+            return False, str(e)
+
+    def start_planning(self) -> tuple[bool, Optional[str]]:
+        """
+        Start planning for the currently loaded project.
+
+        Uses the existing canonical spec file.
+
+        Returns:
+            Tuple of (success, error_message)
+        """
+        try:
+            self._send_request("start_planning")
+            return True, None
+        except Exception as e:
+            return False, str(e)
+
+    def get_project_info(self) -> dict:
+        """
+        Get detailed info about the currently loaded project.
+
+        Returns:
+            Dict with project info including has_spec, has_build_plan, etc.
+        """
+        try:
+            response = self._send_request("project_info")
+            return response.get("data", {})
+        except Exception:
+            return {}
+
     def pop_events(self) -> list[dict]:
         """
         Get queued events.

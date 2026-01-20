@@ -117,8 +117,8 @@ class ContextManager:
     # =========================================================================
 
     def _canonical_spec_path(self) -> Path:
-        """Path to the canonical specification."""
-        return self.orch_repo / "projects" / self.project_id / "canonical-spec.md"
+        """Path to the canonical specification (in project's .feud directory)."""
+        return self.orch_repo / "canonical-spec.md"
 
     def _builder_spec_path(self) -> Path:
         """Path to the builder specification."""
@@ -126,11 +126,11 @@ class ContextManager:
 
     def _feedback_doc_path(self) -> Path:
         """Path to the feedback document."""
-        return self.proj_repo / ".feud" / "feedback.md"
+        return self.orch_repo / "feedback.md"
 
     def _build_plan_path(self) -> Path:
-        """Path to the build plan."""
-        return self.orch_repo / "projects" / self.project_id / "build-plan.json"
+        """Path to the build plan (in project's .feud directory)."""
+        return self.orch_repo / "build_plan.json"
 
     # =========================================================================
     # FILE I/O

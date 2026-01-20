@@ -294,14 +294,22 @@ def render_home():
     st.title("⚔️ Feud Projects")
 
     # Create new project section
-    col1, col2 = st.columns([3, 1])
+    col1, col2, col3 = st.columns([2, 1, 1])
     with col2:
+        if st.button("📂 Load Project", use_container_width=True):
+            st.session_state.show_load_project = True
+    with col3:
         if st.button("➕ New Project", use_container_width=True, type="primary"):
             st.session_state.show_create_project = True
 
     # Show create project dialog
     if st.session_state.get("show_create_project"):
         render_create_project_dialog()
+        return
+
+    # Show load project dialog
+    if st.session_state.get("show_load_project"):
+        render_load_project_dialog()
         return
 
     st.divider()
@@ -654,6 +662,110 @@ def start_project_with_spec(spec_content: str, project_name: str, project_folder
         st.error(f"Failed to create project: {error or 'Unknown error'}")
 
 
+def render_load_project_dialog():
+    """Render the load existing project dialog."""
+    st.subheader("📂 Load Existing Project")
+
+    if st.button("← Cancel"):
+        st.session_state.show_load_project = False
+        if "load_project_path" in st.session_state:
+            del st.session_state.load_project_path
+        st.rerun()
+
+    st.divider()
+
+    st.markdown("Load an existing Feud project directory to continue working on it.")
+
+    # Initialize the widget key in session state if not set
+    if "load_project_path" not in st.session_state:
+        st.session_state.load_project_path = ""
+
+    # Folder input with browse button
+    st.markdown("**Project Directory**")
+    folder_col1, folder_col2 = st.columns([4, 1])
+
+    with folder_col2:
+        browse_clicked = st.button("📁 Browse", key="browse_load_folder", use_container_width=True)
+
+    # Handle browse button click BEFORE rendering the text input
+    if browse_clicked:
+        current_folder = st.session_state.get("load_project_path", "")
+        selected = open_folder_dialog(initial_dir=current_folder if current_folder and Path(current_folder).exists() else None)
+        if selected:
+            st.session_state.load_project_path = selected
+            st.rerun()
+
+    with folder_col1:
+        project_path = st.text_input(
+            "Project Path",
+            placeholder="/path/to/existing/project",
+            help="Path to an existing Feud project directory (should contain a .feud folder or build_plan.json).",
+            key="load_project_path",
+            label_visibility="collapsed",
+        )
+
+    # Validate and show project info
+    if project_path:
+        project_dir = Path(project_path)
+
+        if not project_dir.exists():
+            st.error(f"❌ Directory does not exist: `{project_path}`")
+        elif not project_dir.is_dir():
+            st.error(f"❌ Not a directory: `{project_path}`")
+        else:
+            # Check for Feud project markers
+            feud_dir = project_dir / ".feud"
+            build_plan_path = project_dir / ".feud" / "build_plan.json"
+            spec_files = list(project_dir.glob("*.md")) + list(project_dir.glob("spec*.md"))
+
+            has_feud_dir = feud_dir.exists()
+            has_build_plan = build_plan_path.exists()
+            has_spec = len(spec_files) > 0
+
+            # Show project status
+            st.markdown("**Project Status:**")
+
+            if has_build_plan:
+                st.success("✓ Build plan found - can resume from saved state")
+                # Try to read build plan info
+                try:
+                    import json
+                    with open(build_plan_path) as f:
+                        plan_data = json.load(f)
+                    project_id = plan_data.get("project_id", project_dir.name)
+                    steps_total = len(plan_data.get("steps", []))
+                    steps_completed = sum(1 for s in plan_data.get("steps", []) if s.get("status") == "completed")
+                    st.info(f"📋 Project: **{project_id}** | Progress: {steps_completed}/{steps_total} steps")
+                except Exception:
+                    pass
+            elif has_feud_dir:
+                st.warning("⚠️ Feud directory found but no build plan - may need to re-plan")
+            elif has_spec:
+                st.info("📄 Spec file(s) found - can start fresh orchestration")
+            else:
+                st.warning("⚠️ No Feud project markers found - this may not be a Feud project")
+
+            # Load button
+            st.divider()
+            if st.button("📂 Load Project", type="primary", use_container_width=True):
+                client = get_client()
+                success, error = client.load_project(str(project_dir))
+
+                if success:
+                    st.success("✓ Project loaded!")
+                    st.session_state.show_load_project = False
+                    st.session_state.current_project = project_dir.name
+                    st.session_state.project_page = "Dashboard"
+                    if "load_project_path" in st.session_state:
+                        del st.session_state.load_project_path
+                    time.sleep(1)
+                    st.rerun()
+                else:
+                    st.error(f"Failed to load project: {error or 'Unknown error'}")
+    else:
+        st.info("Enter or browse to a project directory")
+
+
 # =============================================================================
 # PROJECT DASHBOARD
 # =============================================================================
@@ -789,7 +901,20 @@ def render_work_tree_summary(status: DaemonStatus):
             if status.phase == "planning":
                 st.info("⏳ Planning in progress - steps will appear after the plan is created")
             elif status.phase == "not_started":
-                st.info("Upload a specification to start")
+                # Check if project has spec but no build plan
+                project_info = client.get_project_info()
+                if project_info.get("has_spec") and not project_info.get("has_build_plan"):
+                    st.warning("📋 Specification found but no build plan. Start planning to continue.")
+                    if st.button("🚀 Start Planning", type="primary", use_container_width=True, key="start_planning_btn"):
+                        success, error = client.start_planning()
+                        if success:
+                            st.success("Planning started!")
+                            time.sleep(1)
+                            st.rerun()
+                        else:
+                            st.error(f"Failed to start planning: {error}")
+                else:
+                    st.info("Upload a specification to start")
             else:
                 st.info("No steps defined yet")
         else:

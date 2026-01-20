@@ -1,0 +1,406 @@
+{
+  "project_id": "taskflow",
+  "created_at": "2026-01-20T12:08:02.757972",
+  "components": [
+    {
+      "name": "backend-core",
+      "description": "Core backend infrastructure including database models, configuration, and shared utilities",
+      "steps": [
+        "BE-001"
+      ],
+      "dependencies": []
+    },
+    {
+      "name": "backend-auth",
+      "description": "User authentication system with JWT tokens, registration, login, and session management",
+      "steps": [
+        "BE-002"
+      ],
+      "dependencies": [
+        "backend-core"
+      ]
+    },
+    {
+      "name": "backend-tasks",
+      "description": "Task management CRUD operations with status workflow and validation",
+      "steps": [
+        "BE-003"
+      ],
+      "dependencies": [
+        "backend-auth"
+      ]
+    },
+    {
+      "name": "backend-projects",
+      "description": "Project organization with role-based membership and permissions",
+      "steps": [
+        "BE-004"
+      ],
+      "dependencies": [
+        "backend-tasks"
+      ]
+    },
+    {
+      "name": "backend-search",
+      "description": "Advanced search and filtering with full-text search capabilities",
+      "steps": [
+        "BE-005"
+      ],
+      "dependencies": [
+        "backend-tasks",
+        "backend-projects"
+      ]
+    },
+    {
+      "name": "backend-analytics",
+      "description": "Analytics and reporting endpoints for task and project metrics",
+      "steps": [
+        "BE-006"
+      ],
+      "dependencies": [
+        "backend-tasks",
+        "backend-projects"
+      ]
+    },
+    {
+      "name": "backend-realtime",
+      "description": "WebSocket infrastructure for real-time collaboration features",
+      "steps": [
+        "BE-007"
+      ],
+      "dependencies": [
+        "backend-auth",
+        "backend-tasks",
+        "backend-projects"
+      ]
+    },
+    {
+      "name": "frontend-core",
+      "description": "Frontend project setup with routing, state management, and authentication context",
+      "steps": [
+        "FE-001"
+      ],
+      "dependencies": []
+    },
+    {
+      "name": "frontend-auth",
+      "description": "Authentication screens including login, registration, and password reset",
+      "steps": [
+        "FE-002"
+      ],
+      "dependencies": [
+        "frontend-core",
+        "backend-auth"
+      ]
+    },
+    {
+      "name": "frontend-dashboard",
+      "description": "Main dashboard layout with sidebar navigation and task overview",
+      "steps": [
+        "FE-003"
+      ],
+      "dependencies": [
+        "frontend-auth"
+      ]
+    },
+    {
+      "name": "frontend-tasks",
+      "description": "Task list display and detail panel with inline editing",
+      "steps": [
+        "FE-004"
+      ],
+      "dependencies": [
+        "frontend-dashboard",
+        "backend-tasks"
+      ]
+    },
+    {
+      "name": "frontend-projects",
+      "description": "Project views including list, kanban board, and calendar",
+      "steps": [
+        "FE-005"
+      ],
+      "dependencies": [
+        "frontend-tasks",
+        "backend-projects"
+      ]
+    },
+    {
+      "name": "frontend-realtime",
+      "description": "WebSocket integration for real-time updates and collaboration indicators",
+      "steps": [
+        "FE-006"
+      ],
+      "dependencies": [
+        "frontend-tasks",
+        "backend-realtime"
+      ]
+    },
+    {
+      "name": "frontend-analytics",
+      "description": "Analytics dashboard with charts and reporting visualizations",
+      "steps": [
+        "FE-007"
+      ],
+      "dependencies": [
+        "frontend-dashboard",
+        "backend-analytics"
+      ]
+    },
+    {
+      "name": "integration",
+      "description": "End-to-end testing, final integration, and polish",
+      "steps": [
+        "INT-001"
+      ],
+      "dependencies": [
+        "frontend-realtime",
+        "frontend-analytics",
+        "frontend-projects"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "BE-001",
+      "component": "backend-core",
+      "description": "Initialize FastAPI project with PostgreSQL database models, Alembic migrations, Redis connection, and core configuration. Includes User model, database connection pooling, health check endpoint, and structured logging setup.",
+      "requirements": [
+        "REQ-001 (partial: User model)",
+        "NFR-003"
+      ],
+      "dependencies": [],
+      "estimated_loc": 350,
+      "estimated_hours": 2.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "BE-002",
+      "component": "backend-auth",
+      "description": "Implement JWT-based authentication with registration, login, token refresh, logout, and password reset initiation. Includes bcrypt password hashing, RS256 token signing, refresh token storage in Redis, and rate limiting.",
+      "requirements": [
+        "REQ-001"
+      ],
+      "dependencies": [
+        "BE-001"
+      ],
+      "estimated_loc": 450,
+      "estimated_hours": 3.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "BE-003",
+      "component": "backend-tasks",
+      "description": "Implement Task CRUD operations with status workflow validation, soft delete, pagination, and bulk operations. Includes Task model, position ordering, and automatic timestamp management.",
+      "requirements": [
+        "REQ-002"
+      ],
+      "dependencies": [
+        "BE-002"
+      ],
+      "estimated_loc": 500,
+      "estimated_hours": 3.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "BE-004",
+      "component": "backend-projects",
+      "description": "Implement Project CRUD with role-based membership system. Includes permission checking, member management, and cascade behavior for project deletion.",
+      "requirements": [
+        "REQ-003"
+      ],
+      "dependencies": [
+        "BE-003"
+      ],
+      "estimated_loc": 550,
+      "estimated_hours": 4,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "BE-005",
+      "component": "backend-search",
+      "description": "Implement advanced search and filtering with PostgreSQL full-text search using tsvector. Includes multi-criteria filtering, sorting, and relevance ranking.",
+      "requirements": [
+        "REQ-004"
+      ],
+      "dependencies": [
+        "BE-003",
+        "BE-004"
+      ],
+      "estimated_loc": 300,
+      "estimated_hours": 2.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "BE-006",
+      "component": "backend-analytics",
+      "description": "Implement analytics endpoints for task completion metrics, status distribution, and activity tracking. Includes time-series aggregation and filtering by project and date range.",
+      "requirements": [
+        "REQ-006"
+      ],
+      "dependencies": [
+        "BE-003",
+        "BE-004"
+      ],
+      "estimated_loc": 350,
+      "estimated_hours": 2.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "BE-007",
+      "component": "backend-realtime",
+      "description": "Implement WebSocket infrastructure for real-time notifications. Includes JWT authentication on connect, project channel subscriptions, and broadcast messaging for task and member events.",
+      "requirements": [
+        "REQ-005"
+      ],
+      "dependencies": [
+        "BE-002",
+        "BE-003",
+        "BE-004"
+      ],
+      "estimated_loc": 400,
+      "estimated_hours": 3,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-001",
+      "component": "frontend-core",
+      "description": "Initialize React/TypeScript project with Tailwind CSS, routing setup, API client configuration, and authentication context. Includes base layout components and global state management.",
+      "requirements": [
+        "REQ-GUI-001 (partial)",
+        "NFR-002 (partial)"
+      ],
+      "dependencies": [],
+      "estimated_loc": 400,
+      "estimated_hours": 2.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-002",
+      "component": "frontend-auth",
+      "description": "Implement authentication screens including login, registration, and password reset flow. Includes form validation, loading states, error handling, and password strength indicator.",
+      "requirements": [
+        "REQ-GUI-001"
+      ],
+      "dependencies": [
+        "FE-001",
+        "BE-002"
+      ],
+      "estimated_loc": 450,
+      "estimated_hours": 3,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-003",
+      "component": "frontend-dashboard",
+      "description": "Implement main dashboard layout with header, sidebar navigation, and content area. Includes project list, inbox view, and task grouping by due date.",
+      "requirements": [
+        "REQ-GUI-002",
+        "REQ-GUI-006"
+      ],
+      "dependencies": [
+        "FE-002"
+      ],
+      "estimated_loc": 500,
+      "estimated_hours": 3.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-004",
+      "component": "frontend-tasks",
+      "description": "Implement task list display and detail panel with inline editing. Includes task cards, checkbox completion, drag-and-drop reordering, and auto-save functionality.",
+      "requirements": [
+        "REQ-GUI-002 (partial)",
+        "REQ-GUI-003"
+      ],
+      "dependencies": [
+        "FE-003",
+        "BE-003"
+      ],
+      "estimated_loc": 600,
+      "estimated_hours": 4,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-005",
+      "component": "frontend-projects",
+      "description": "Implement project views including list view, kanban board, and calendar view. Includes view toggle, drag-drop between columns, filter bar, and column sorting.",
+      "requirements": [
+        "REQ-GUI-004"
+      ],
+      "dependencies": [
+        "FE-004",
+        "BE-004"
+      ],
+      "estimated_loc": 550,
+      "estimated_hours": 4,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-006",
+      "component": "frontend-realtime",
+      "description": "Implement WebSocket integration for real-time updates. Includes connection management, auto-reconnect, offline queue, presence indicators, and toast notifications.",
+      "requirements": [
+        "REQ-GUI-005",
+        "REQ-005 (partial)"
+      ],
+      "dependencies": [
+        "FE-004",
+        "BE-007"
+      ],
+      "estimated_loc": 400,
+      "estimated_hours": 3,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "FE-007",
+      "component": "frontend-analytics",
+      "description": "Implement analytics dashboard with charts for completion rate, status distribution, and activity timeline. Includes date range selector and project filter.",
+      "requirements": [
+        "REQ-006 (frontend)"
+      ],
+      "dependencies": [
+        "FE-003",
+        "BE-006"
+      ],
+      "estimated_loc": 350,
+      "estimated_hours": 2.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    },
+    {
+      "step_id": "INT-001",
+      "component": "integration",
+      "description": "End-to-end testing with Playwright, final integration verification, performance optimization, accessibility audit, and documentation completion.",
+      "requirements": [
+        "NFR-001",
+        "NFR-004",
+        "Section 5"
+      ],
+      "dependencies": [
+        "FE-006",
+        "FE-007",
+        "FE-005"
+      ],
+      "estimated_loc": 400,
+      "estimated_hours": 3.5,
+      "parallelizable": true,
+      "testing_requirements": []
+    }
+  ],
+  "total_estimated_loc": 6550,
+  "total_estimated_hours": 47.5
+}

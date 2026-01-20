@@ -291,8 +291,9 @@ class FeudConfig:
     # Notifications
     notifications: NotificationConfig = field(default_factory=NotificationConfig)
 
-    # API credentials (from environment)
+    # API settings
     anthropic_api_key: str = field(default_factory=str)
+    use_batch_api: bool = True  # Use Anthropic's Batch API for 50% cost savings
 
     def __post_init__(self):
         """Load API key after initialization."""
@@ -359,6 +360,11 @@ class FeudConfig:
                 config.project_repo = Path(paths["project_repo"])
             if "orchestrator_repo" in paths:
                 config.orchestrator_repo = Path(paths["orchestrator_repo"])
+
+        # API settings
+        if "api" in data:
+            api = data["api"]
+            config.use_batch_api = api.get("use_batch_api", config.use_batch_api)
 
         # Model settings
         if "models" in data:
@@ -468,6 +474,10 @@ class FeudConfig:
         if project_id := os.environ.get("FEUD_PROJECT_ID"):
             config.project_id = project_id
 
+        # Batch API mode (default: True for 50% cost savings)
+        if batch_api := os.environ.get("FEUD_USE_BATCH_API"):
+            config.use_batch_api = batch_api.lower() in ("true", "1", "yes")
+
         return config
 
     def validate(self) -> list[str]:
@@ -493,6 +503,9 @@ class FeudConfig:
                 "name": self.project_name,
                 "project_repo": str(self.project_repo),
                 "orchestrator_repo": str(self.orchestrator_repo),
+            },
+            "api": {
+                "use_batch_api": self.use_batch_api,
             },
             "models": {
                 "builder": self.models.builder,

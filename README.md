@@ -46,25 +46,7 @@ uv sync --all-extras
 ```
 
 ### Authentication
-
-Feud supports two authentication methods:
-
-**Option 1: Browser-based OAuth (Recommended)**
-
-```bash
-# Log in via browser (opens Anthropic authentication page)
-feud login
-
-# For Claude Pro/Max subscribers
-feud login --mode claude
-
-# To create an API key via Console
-feud login --mode console
-```
-
-Credentials are stored securely in `~/.feud/credentials.json` and automatically refresh when needed.
-
-**Option 2: API Key (Fallback)**
+**API Key**
 
 ```bash
 export ANTHROPIC_API_KEY="your-api-key-here"
@@ -391,10 +373,10 @@ orchestrator_repo = ".feud"
 project_repo = "."
 
 [models]
-planning = "claude-opus-4"
-builder = "claude-sonnet-4"
-adversary = "claude-opus-4"
-spec_manager = "claude-sonnet-4"
+planning = "claude-opus-4-5"
+builder = "claude-sonnet-4-5"
+adversary = "claude-opus-4-5"
+spec_manager = "claude-sonnet-4-5"
 ```
 
 ### Agent Configuration

@@ -109,8 +109,8 @@ project_repo = "."
 # Models use defaults from feud.core.config (updated with new releases)
 # Uncomment to override:
 # [models]
-# planning = "claude-opus-4-20250514"
-# builder = "claude-sonnet-4-20250514"
+# planning = "claude-opus-4-5-20251101"
+# builder = "claude-sonnet-4-5-20250929"
 
 [builder]
 max_tokens_per_step = 4000
@@ -740,7 +740,8 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             async for message in websocket:
                 data = json.loads(message)
                 response = await _handle_daemon_message(
-                    data, config, daemon_state, run_orchestration
+                    data, config, daemon_state, run_orchestration,
+                    on_escalation, on_step_complete, broadcast
                 )
                 # Echo back request_id for client correlation
                 if "request_id" in data:
@@ -754,7 +755,15 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
         await asyncio.Future()  # Run forever
 
 
-async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: dict, run_orchestration) -> dict:
+async def _handle_daemon_message(
+    data: dict,
+    config: FeudConfig,
+    daemon_state: dict,
+    run_orchestration,
+    on_escalation,
+    on_step_complete,
+    broadcast
+) -> dict:
     """Handle a daemon WebSocket message."""
     action = data.get("action")
     project_dir = config.orchestrator_repo / "projects" / config.project_id
@@ -787,8 +796,18 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: d
             state_data.setdefault("steps_total", 0)
             state_data.setdefault("pending_escalations", 0)
             state_data.setdefault("builder_busy", False)
+            # Include project_folder from daemon_state if available
+            if daemon_state.get("project_folder"):
+                state_data["project_folder"] = daemon_state["project_folder"]
             return {"type": "status", "data": state_data}
-        return {"type": "status", "data": {"phase": "not_started"}}
+
+        # Return basic status with project info from daemon_state if available
+        status_data = {"phase": "not_started"}
+        if daemon_state.get("project_name"):
+            status_data["project_name"] = daemon_state["project_name"]
+        if daemon_state.get("project_folder"):
+            status_data["project_folder"] = daemon_state["project_folder"]
+        return {"type": "status", "data": status_data}
 
     elif action == "start":
         # Check if already running
@@ -987,8 +1006,8 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: d
         }
 
     elif action == "list_recoverable":
-        # List projects that can be recovered
-        recoverable = VDDOrchestrator.get_recoverable_projects(config.orchestrator_repo)
+        # List projects that can be recovered (scans project_repo for .feud directories)
+        recoverable = VDDOrchestrator.get_recoverable_projects(config.project_repo)
         return {"type": "recoverable_projects", "data": recoverable}
 
     elif action == "resume_project":
@@ -1041,6 +1060,225 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: d
             daemon_state["orchestrator_task"] = task
 
             return {"type": "ack", "action": "resume_project", "project_id": resume_project_id}
+
+        except Exception as e:
+            return {"type": "error", "message": str(e)}
+
+    elif action == "load_project":
+        # Load an existing project from a directory
+        if daemon_state.get("orchestrator_task"):
+            return {"type": "error", "message": "Orchestration already running"}
+
+        project_path = data.get("project_path")
+        if not project_path:
+            return {"type": "error", "message": "project_path required for load"}
+
+        try:
+            from pathlib import Path
+
+            proj_path = Path(project_path)
+            if not proj_path.exists():
+                return {"type": "error", "message": f"Directory not found: {project_path}"}
+
+            project_id = proj_path.name
+
+            # Project data is stored in the project's .feud/ directory (portable)
+            feud_data_dir = proj_path / ".feud"
+            build_plan_path = feud_data_dir / "build_plan.json"
+
+            # Update config with the loaded project
+            config.project_id = project_id
+            config.project_repo = proj_path.parent  # Parent dir since proj_repo/project_id = full path
+
+            # Store project info in daemon state
+            daemon_state["project_name"] = project_id
+            daemon_state["project_folder"] = str(proj_path)
+
+            # Log what we found
+            console.print(f"[dim]Project .feud dir: {feud_data_dir}[/dim]")
+            console.print(f"[dim]Build plan exists: {build_plan_path.exists()}[/dim]")
+
+            # Check if we can resume from build plan
+            if build_plan_path.exists():
+                # Has build plan - can resume
+                async def resume_loaded_project():
+                    """Resume loaded project from saved build plan."""
+                    console.print(f"[cyan]Loading and resuming project: {project_id}[/cyan]")
+
+                    try:
+                        orch = VDDOrchestrator(
+                            config=config,
+                            project_name=project_id,
+                            on_escalation=on_escalation,
+                            on_step_complete=on_step_complete,
+                        )
+                        daemon_state["orchestrator"] = orch
+
+                        result = await orch.resume_from_plan(
+                            on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
+                        )
+
+                        console.print(f"[green]Project loaded and completed: {result.status}[/green]")
+                        await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+
+                    except Exception as e:
+                        import traceback
+                        console.print(f"[red]Load/resume failed:[/red] {e}")
+                        console.print(f"[red]{traceback.format_exc()}[/red]")
+                        await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+
+                    finally:
+                        daemon_state["orchestrator"] = None
+                        daemon_state["orchestrator_task"] = None
+
+                task = asyncio.create_task(resume_loaded_project())
+                daemon_state["orchestrator_task"] = task
+
+                return {"type": "ack", "action": "load_project", "project_id": project_id, "has_build_plan": True}
+            else:
+                # No build plan - just load project info for viewing
+                # User may need to re-plan or start fresh with a spec
+                console.print(f"[yellow]Project loaded (no build plan): {project_id}[/yellow]")
+                return {"type": "ack", "action": "load_project", "project_id": project_id, "has_build_plan": False}
+
+        except Exception as e:
+            return {"type": "error", "message": str(e)}
+
+    elif action == "project_info":
+        # Get detailed info about the currently loaded project
+        project_name = daemon_state.get("project_name")
+        project_folder = daemon_state.get("project_folder")
+
+        if not project_name:
+            return {"type": "project_info", "data": {"loaded": False}}
+
+        # Check for spec and build plan files in project's .feud/ directory
+        from pathlib import Path
+        feud_data_dir = Path(project_folder) / ".feud" if project_folder else None
+
+        if feud_data_dir and feud_data_dir.exists():
+            spec_path = feud_data_dir / "canonical-spec.md"
+            alt_spec_path = feud_data_dir / "canonical_spec.md"
+            build_plan_path = feud_data_dir / "build_plan.json"
+
+            has_spec = spec_path.exists() or alt_spec_path.exists()
+            has_build_plan = build_plan_path.exists()
+
+            # Debug logging
+            console.print(f"[dim]project_info: feud_data_dir={feud_data_dir}[/dim]")
+            console.print(f"[dim]project_info: has_spec={has_spec}, has_build_plan={has_build_plan}[/dim]")
+
+            return {
+                "type": "project_info",
+                "data": {
+                    "loaded": True,
+                    "project_name": project_name,
+                    "project_folder": project_folder,
+                    "has_spec": has_spec,
+                    "has_build_plan": has_build_plan,
+                    "spec_path": str(spec_path if spec_path.exists() else alt_spec_path) if has_spec else None,
+                    "feud_data_dir": str(feud_data_dir),
+                }
+            }
+        else:
+            # No .feud directory yet
+            console.print(f"[dim]project_info: no .feud directory found[/dim]")
+            return {
+                "type": "project_info",
+                "data": {
+                    "loaded": True,
+                    "project_name": project_name,
+                    "project_folder": project_folder,
+                    "has_spec": False,
+                    "has_build_plan": False,
+                }
+            }
+
+    elif action == "start_planning":
+        # Start planning for the currently loaded project
+        console.print("[cyan]Received start_planning request[/cyan]")
+
+        if daemon_state.get("orchestrator_task"):
+            console.print("[yellow]Orchestration already running[/yellow]")
+            return {"type": "error", "message": "Orchestration already running"}
+
+        project_name = daemon_state.get("project_name")
+        project_folder = daemon_state.get("project_folder")
+        console.print(f"[dim]project_name={project_name}, project_folder={project_folder}[/dim]")
+
+        if not project_name:
+            return {"type": "error", "message": "No project loaded"}
+
+        # Find the spec file - check new location first, then old location for backwards compat
+        from pathlib import Path
+        spec_path = None
+
+        # New location: project_folder/.feud/canonical-spec.md
+        if project_folder:
+            feud_data_dir = Path(project_folder) / ".feud"
+            for name in ["canonical-spec.md", "canonical_spec.md"]:
+                candidate = feud_data_dir / name
+                if candidate.exists():
+                    spec_path = candidate
+                    break
+
+        # Old location (backwards compat): orchestrator_repo/projects/project_name/
+        if not spec_path:
+            old_project_dir = config.orchestrator_repo / "projects" / project_name
+            for name in ["canonical-spec.md", "canonical_spec.md"]:
+                candidate = old_project_dir / name
+                if candidate.exists():
+                    spec_path = candidate
+                    console.print(f"[yellow]Found spec in old location: {candidate}[/yellow]")
+                    break
+
+        if not spec_path:
+            return {"type": "error", "message": "No specification file found for this project"}
+
+        try:
+            spec_content = spec_path.read_text()
+
+            async def run_planning():
+                """Run planning for the loaded project."""
+                console.print(f"[cyan]Starting planning for: {project_name}[/cyan]")
+                console.print(f"[dim]Spec content length: {len(spec_content)} chars[/dim]")
+                console.print(f"[dim]API key present: {bool(config.anthropic_api_key)}[/dim]")
+
+                try:
+                    console.print("[dim]Creating VDDOrchestrator...[/dim]")
+                    orch = VDDOrchestrator(
+                        config=config,
+                        project_name=project_name,
+                        on_escalation=on_escalation,
+                        on_step_complete=on_step_complete,
+                    )
+                    daemon_state["orchestrator"] = orch
+                    console.print("[dim]Orchestrator created, starting run...[/dim]")
+
+                    result = await orch.run_project(
+                        spec_content,
+                        on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
+                    )
+
+                    console.print(f"[green]Project completed: {result.status}[/green]")
+                    await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+
+                except Exception as e:
+                    import traceback
+                    console.print(f"[red]Planning failed:[/red] {e}")
+                    console.print(f"[red]{traceback.format_exc()}[/red]")
+                    await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+
+                finally:
+                    daemon_state["orchestrator"] = None
+                    daemon_state["orchestrator_task"] = None
+
+            console.print("[cyan]Creating planning task...[/cyan]")
+            task = asyncio.create_task(run_planning())
+            daemon_state["orchestrator_task"] = task
+            console.print(f"[green]Planning task created for {project_name}[/green]")
+
+            return {"type": "ack", "action": "start_planning", "project_name": project_name}
 
         except Exception as e:
             return {"type": "error", "message": str(e)}

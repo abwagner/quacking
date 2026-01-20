@@ -9,13 +9,13 @@ name = "feud"
 orchestrator_repo = ".feud"
 project_repo = "."
 
-# Models use defaults from config.py (CLAUDE_OPUS_4, CLAUDE_SONNET_4)
+# Models use defaults from config.py (CLAUDE_OPUS_4_5, CLAUDE_SONNET_4_5)
 # Uncomment to override:
 # [models]
-# planning = "claude-opus-4-20250514"
-# builder = "claude-sonnet-4-20250514"
-# adversary = "claude-opus-4-20250514"
-# spec_manager = "claude-sonnet-4-20250514"
+# planning = "claude-opus-4-5-20251101"
+# builder = "claude-sonnet-4-5-20250929"
+# adversary = "claude-sonnet-4-5-20250929"
+# spec_manager = "claude-sonnet-4-5-20250929"
 
 [builder]
 max_tokens_per_step = 4000

@@ -31,17 +31,17 @@ class HistoryManager:
     stored as a separate file for easy inspection and recovery.
     """
 
-    def __init__(self, orchestrator_repo: Path, project_id: str):
+    def __init__(self, feud_data_dir: Path, project_id: str):
         """
         Initialize the history manager.
 
         Args:
-            orchestrator_repo: Path to the orchestrator repository
+            feud_data_dir: Path to the project's .feud data directory
             project_id: Project identifier
         """
-        self.orchestrator_repo = orchestrator_repo
+        self.feud_data_dir = feud_data_dir
         self.project_id = project_id
-        self.history_dir = orchestrator_repo / "projects" / project_id / "history"
+        self.history_dir = feud_data_dir / "history"
         self.history_dir.mkdir(parents=True, exist_ok=True)
 
         # In-memory cache of nodes

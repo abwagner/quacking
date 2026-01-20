@@ -101,6 +101,6 @@ def hello_world():
         assert not fits_in_context(long_text, 1000)
 
     def test_get_model_context_limit(self):
-        assert get_model_context_limit("claude-opus-4") == 200000
-        assert get_model_context_limit("claude-sonnet-4") == 200000
+        assert get_model_context_limit("claude-opus-4-5") == 200000
+        assert get_model_context_limit("claude-sonnet-4-5") == 200000
         assert get_model_context_limit("unknown-model") == 100000
