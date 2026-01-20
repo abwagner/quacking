@@ -20,6 +20,13 @@ Feud is a Verification-Driven Development (VDD) Framework - a multi-agent orches
 - [CLI Reference](cli_reference.md) - Command line interface documentation
 - [WebSocket Protocol](websocket_protocol.md) - Daemon mode WebSocket API specification
 
+### GUI
+- [GUI Design](Feud_GUI_Design.md) - Dashboard and interface design
+- [Troubleshooting](Troubleshooting.md) - Common issues and solutions
+
+### Integrations
+- [GitHub Projects](Feud_GitHub_Projects_Integration.md) - Optional GitHub Projects integration
+
 ### Development
 - [Contributing](contributing.md) - How to contribute to Feud
 - [Testing](testing.md) - Running and writing tests
@@ -54,6 +61,9 @@ feud ci post-commit <commit-hash>
 
 # Start daemon mode
 feud daemon --port 8765
+
+# Launch GUI dashboard
+feud gui
 
 # System check
 feud doctor

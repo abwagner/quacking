@@ -1,0 +1,26 @@
+{
+  "id": "7e9f9dfa",
+  "type": "spec_eval",
+  "step_id": "STEP-001",
+  "timestamp": "2026-01-20T09:36:43.867339",
+  "parent_ids": [
+    "211dcf50"
+  ],
+  "data": {
+    "decisions": [
+      {
+        "change_id": "SPEC-001",
+        "decision": "reject",
+        "reason": "The proposed database schema contradicts the canonical specification in multiple ways: 1) Uses SERIAL instead of UUID for primary keys (canonical specifies UUID for all entity IDs), 2) Missing required fields like avatar_url, last_login_at, is_active for users, 3) Missing fields like color, icon, archived_at for projects, 4) Missing status 'blocked' and priority 'urgent' for tasks, 5) Missing fields like due_time, estimated_hours, actual_hours, labels, completed_at, deleted_at, position for tasks, 6) Missing invited_by field for project_members, 7) Incorrect role enum (canonical specifies owner|admin|member|viewer), 8) Uses VARCHAR instead of proper constraints (e.g., display_name is 2-50 chars in canonical)"
+      },
+      {
+        "change_id": "SPEC-002",
+        "decision": "reject",
+        "reason": "The proposed role definitions contradict the canonical specification. The canonical spec clearly defines four roles (owner, admin, member, viewer) with detailed permission matrices, while the proposed change only defines three roles and omits the viewer role entirely. Additionally, it incorrectly states admin role is a 'future enhancement' when it's explicitly defined in the canonical spec with specific permissions."
+      }
+    ],
+    "escalations_count": 0
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}

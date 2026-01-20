@@ -4,7 +4,15 @@ import pytest
 import tempfile
 from pathlib import Path
 
-from feud.core.config import FeudConfig, ModelConfig, BatchingConfig, load_config
+from feud.core.config import (
+    FeudConfig,
+    ModelConfig,
+    BatchingConfig,
+    load_config,
+    CLAUDE_OPUS_4,
+    CLAUDE_SONNET_4,
+    CLAUDE_HAIKU_4,
+)
 
 
 class TestFeudConfig:
@@ -21,16 +29,16 @@ class TestFeudConfig:
 
         assert config.project_id == "test-project"
         # Default models per config.py ModelConfig
-        assert config.models.planning == "claude-sonnet-4"
-        assert config.models.builder == "claude-opus-4"
-        assert config.models.adversary == "claude-opus-4"
+        assert config.models.planning == CLAUDE_OPUS_4
+        assert config.models.builder == CLAUDE_OPUS_4
+        assert config.models.adversary == CLAUDE_SONNET_4
 
     def test_custom_models(self):
         models = ModelConfig(
-            planning="claude-sonnet-4",
-            builder="claude-haiku-4",
-            adversary="claude-sonnet-4",
-            spec_manager="claude-haiku-4",
+            planning=CLAUDE_SONNET_4,
+            builder=CLAUDE_HAIKU_4,
+            adversary=CLAUDE_SONNET_4,
+            spec_manager=CLAUDE_HAIKU_4,
         )
 
         config = FeudConfig(
@@ -42,8 +50,8 @@ class TestFeudConfig:
             models=models,
         )
 
-        assert config.models.planning == "claude-sonnet-4"
-        assert config.models.builder == "claude-haiku-4"
+        assert config.models.planning == CLAUDE_SONNET_4
+        assert config.models.builder == CLAUDE_HAIKU_4
 
     def test_batching_config(self):
         batching = BatchingConfig(

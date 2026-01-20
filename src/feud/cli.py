@@ -106,11 +106,11 @@ name = "{project_name}"
 orchestrator_repo = ".feud"
 project_repo = "."
 
-[models]
-planning = "claude-opus-4"
-builder = "claude-sonnet-4"
-adversary = "claude-opus-4"
-spec_manager = "claude-sonnet-4"
+# Models use defaults from feud.core.config (updated with new releases)
+# Uncomment to override:
+# [models]
+# planning = "claude-opus-4-20250514"
+# builder = "claude-sonnet-4-20250514"
 
 [builder]
 max_tokens_per_step = 4000
@@ -141,7 +141,7 @@ timeout_seconds = 300
 
     console.print(f"[green]✓[/green] Initialized Feud project in {project_dir}")
     console.print("\nNext steps:")
-    console.print("  1. Authenticate with 'feud login' (or set ANTHROPIC_API_KEY)")
+    console.print("  1. Set ANTHROPIC_API_KEY environment variable")
     if not spec:
         console.print("  2. Add your canonical specification to .feud/specs/canonical.md")
         console.print("  3. Run 'feud run' to start the build process")
@@ -509,65 +509,6 @@ def escalations(
 
 
 # ============================================================================
-# login/logout commands
-# ============================================================================
-
-@main.command()
-@click.option("--mode", type=click.Choice(["claude", "console"]), default="claude",
-              help="Auth mode: 'claude' for Pro/Max subscription, 'console' for API key creation")
-def login(mode: str) -> None:
-    """
-    Log in to Anthropic via browser-based OAuth.
-
-    Opens your browser to authenticate with your Anthropic account.
-    Credentials are stored securely in ~/.feud/credentials.json.
-
-    Use 'claude' mode if you have a Claude Pro/Max subscription.
-    Use 'console' mode to create an API key via the Anthropic Console.
-    """
-    from feud.core.auth import AnthropicAuth
-
-    auth = AnthropicAuth()
-
-    if auth.is_authenticated():
-        console.print("[yellow]Already logged in.[/yellow]")
-        if not click.confirm("Log in again?"):
-            return
-
-    console.print(f"[bold]Logging in via Anthropic OAuth ({mode} mode)...[/bold]")
-    console.print("A browser window will open for authentication.")
-
-    success = auth.login(mode=mode)
-
-    if success:
-        console.print("[green]✓ Successfully logged in![/green]")
-        console.print("Credentials saved to ~/.feud/credentials.json")
-    else:
-        console.print("[red]✗ Login failed.[/red]")
-        console.print("You can still use ANTHROPIC_API_KEY environment variable as fallback.")
-        sys.exit(1)
-
-
-@main.command()
-def logout() -> None:
-    """
-    Log out and clear stored credentials.
-
-    Removes the OAuth credentials from ~/.feud/credentials.json.
-    """
-    from feud.core.auth import AnthropicAuth
-
-    auth = AnthropicAuth()
-
-    if not auth.credentials:
-        console.print("[yellow]Not logged in.[/yellow]")
-        return
-
-    auth.logout()
-    console.print("[green]✓ Logged out successfully.[/green]")
-
-
-# ============================================================================
 # doctor command
 # ============================================================================
 
@@ -591,19 +532,14 @@ def doctor(ctx: click.Context) -> None:
     git_path = shutil.which("git")
     checks.append(("Git installed", git_path is not None, git_path or "not found"))
 
-    # Check for authentication (OAuth or API key)
-    from feud.core.auth import AnthropicAuth, get_api_credentials
+    # Check for API key
+    from feud.core.auth import get_api_key
 
-    auth = AnthropicAuth()
-    creds, auth_type = get_api_credentials()
-
-    if auth_type == "oauth":
-        checks.append(("Anthropic auth", True, "OAuth (logged in)"))
-    elif auth_type == "api_key":
-        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-        checks.append(("Anthropic auth", True, f"API key (****{api_key[-4:] if api_key else ''})"))
+    api_key = get_api_key()
+    if api_key:
+        checks.append(("Anthropic API key", True, f"Set (****{api_key[-4:]})"))
     else:
-        checks.append(("Anthropic auth", False, "Not authenticated. Run 'feud login' or set ANTHROPIC_API_KEY"))
+        checks.append(("Anthropic API key", False, "Not set. Export ANTHROPIC_API_KEY"))
 
     # Check for config file
     config_path = ctx.obj.get("config_path")
@@ -686,58 +622,234 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
         console.print("Install with: pip install websockets")
         sys.exit(1)
 
+    from feud.core.orchestrator import VDDOrchestrator
+
     clients = set()
-    orchestrator = None
+    daemon_state = {
+        "orchestrator": None,
+        "orchestrator_task": None,
+    }
+
+    async def broadcast(event: dict):
+        """Broadcast event to all connected clients."""
+        if clients:
+            message = json.dumps(event)
+            await asyncio.gather(*[c.send(message) for c in clients], return_exceptions=True)
+
+    def on_escalation(escalation):
+        """Callback when escalation is created."""
+        asyncio.create_task(broadcast({
+            "type": "event",
+            "event": "escalation.new",
+            "data": {"id": escalation.id, "question": escalation.question},
+        }))
+
+    def on_step_complete(step_id, commit_hash):
+        """Callback when step completes."""
+        asyncio.create_task(broadcast({
+            "type": "event",
+            "event": "step.complete",
+            "data": {"step_id": step_id, "commit_hash": commit_hash},
+        }))
+
+    async def run_orchestration(spec_content: str, project_name: str = None, project_folder: str = None):
+        """Run the orchestration process in background."""
+        project_dir = config.orchestrator_repo / "projects" / config.project_id
+        project_name = project_name or config.project_id
+        canonical_spec_file = project_dir / "canonical_spec.md"
+        console.print(f"[cyan]Starting orchestration for project {project_name}[/cyan]")
+
+        try:
+            # Check API key first
+            if not config.anthropic_api_key:
+                raise ValueError("ANTHROPIC_API_KEY not set. Export the environment variable first.")
+
+            # Override project_repo if custom folder specified
+            if project_folder:
+                config.project_repo = Path(project_folder)
+                console.print(f"[cyan]Using custom project folder: {project_folder}[/cyan]")
+
+            console.print(f"[cyan]Creating orchestrator...[/cyan]")
+            console.print(f"[dim]  Project repo: {config.project_repo / project_name}[/dim]")
+            console.print(f"[dim]  Orchestrator repo: {config.orchestrator_repo}[/dim]")
+
+            # Create orchestrator with project name for tracking
+            orchestrator = VDDOrchestrator(
+                config=config,
+                project_name=project_name,
+                on_escalation=on_escalation,
+                on_step_complete=on_step_complete,
+            )
+            daemon_state["orchestrator"] = orchestrator
+
+            console.print(f"[green]  Git repo initialized at: {orchestrator.proj_repo}[/green]")
+
+            # Update state file with full persistence info
+            state_file = project_dir / "state.json"
+            state_file.write_text(json.dumps({
+                "phase": "planning",
+                "project_id": config.project_id,
+                "project_name": project_name,
+                "started_at": datetime.now().isoformat(),
+                "steps_completed": 0,
+                "steps_total": 0,
+                "project_repo": str(orchestrator.proj_repo),
+                "orchestrator_repo": str(orchestrator.orch_repo),
+                "spec_file": str(canonical_spec_file),
+            }))
+
+            await broadcast({"type": "event", "event": "orchestration.started"})
+
+            console.print(f"[cyan]Running Planning Agent...[/cyan]")
+
+            # Run the project with progress logging
+            result = await orchestrator.run_project(spec_content, on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]"))
+
+            # Update final state with full persistence info
+            state_file.write_text(json.dumps({
+                "phase": result.status,
+                "project_id": config.project_id,
+                "project_name": project_name,
+                "completed_at": datetime.now().isoformat(),
+                "steps_completed": orchestrator.metrics.steps_completed,
+                "steps_total": orchestrator.metrics.total_steps,
+                "project_repo": str(orchestrator.proj_repo),
+                "orchestrator_repo": str(orchestrator.orch_repo),
+            }))
+
+            await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+
+        except Exception as e:
+            import traceback
+            console.print(f"[red]Orchestration error:[/red] {e}")
+            console.print(f"[red]{traceback.format_exc()}[/red]")
+            state_file = project_dir / "state.json"
+            state_file.write_text(json.dumps({
+                "phase": "failed",
+                "error": str(e),
+            }))
+            await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+
+        finally:
+            daemon_state["orchestrator"] = None
+            daemon_state["orchestrator_task"] = None
 
     async def handler(websocket):
         clients.add(websocket)
         try:
             async for message in websocket:
                 data = json.loads(message)
-                response = await _handle_daemon_message(data, config, orchestrator)
+                response = await _handle_daemon_message(
+                    data, config, daemon_state, run_orchestration
+                )
+                # Echo back request_id for client correlation
+                if "request_id" in data:
+                    response["request_id"] = data["request_id"]
                 await websocket.send(json.dumps(response))
         finally:
             clients.discard(websocket)
-
-    async def broadcast(event: dict):
-        if clients:
-            message = json.dumps(event)
-            await asyncio.gather(*[c.send(message) for c in clients])
 
     async with websockets.serve(handler, host, port):
         console.print(f"[green]Daemon running on ws://{host}:{port}[/green]")
         await asyncio.Future()  # Run forever
 
 
-async def _handle_daemon_message(data: dict, config: FeudConfig, orchestrator) -> dict:
+async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: dict, run_orchestration) -> dict:
     """Handle a daemon WebSocket message."""
     action = data.get("action")
+    project_dir = config.orchestrator_repo / "projects" / config.project_id
+    orchestrator = daemon_state.get("orchestrator")
 
     if action == "status":
-        state_file = config.orchestrator_repo / "projects" / config.project_id / "state.json"
+        # If orchestrator is running, get live status
+        if orchestrator:
+            state = orchestrator.get_state()
+            return {
+                "type": "status",
+                "data": {
+                    "phase": state.phase,
+                    "current_step": state.current_step,
+                    "steps_completed": state.steps_completed,
+                    "steps_total": state.steps_total,
+                    "pending_escalations": state.pending_escalations,
+                    "builder_busy": state.builder_busy,
+                    "project_name": daemon_state.get("project_name", config.project_id),
+                },
+            }
+
+        # Otherwise read from state file (persisted state)
+        state_file = project_dir / "state.json"
         if state_file.exists():
-            return {"type": "status", "data": json.loads(state_file.read_text())}
+            state_data = json.loads(state_file.read_text())
+            # Ensure key fields are present for GUI
+            state_data.setdefault("steps_completed", 0)
+            state_data.setdefault("steps_total", 0)
+            state_data.setdefault("pending_escalations", 0)
+            state_data.setdefault("builder_busy", False)
+            return {"type": "status", "data": state_data}
         return {"type": "status", "data": {"phase": "not_started"}}
 
     elif action == "start":
-        return {"type": "error", "message": "Start via CLI not yet implemented in daemon mode"}
+        # Check if already running
+        if daemon_state.get("orchestrator_task"):
+            return {"type": "error", "message": "Orchestration already running"}
+
+        # Get spec content, project name, and folder
+        spec_content = data.get("spec_content")
+        spec_path = data.get("spec_path")
+        project_name = data.get("project_name") or config.project_id
+        project_folder = data.get("project_folder")
+
+        try:
+            project_dir.mkdir(parents=True, exist_ok=True)
+
+            # Save or load spec
+            canonical_spec_file = project_dir / "canonical_spec.md"
+            if spec_content:
+                canonical_spec_file.write_text(spec_content)
+            elif spec_path:
+                source = Path(spec_path)
+                if source.exists():
+                    spec_content = source.read_text()
+                    canonical_spec_file.write_text(spec_content)
+                else:
+                    return {"type": "error", "message": f"Spec file not found: {spec_path}"}
+            else:
+                return {"type": "error", "message": "No spec_content or spec_path provided"}
+
+            # Store project name and folder in daemon state
+            daemon_state["project_name"] = project_name
+            daemon_state["project_folder"] = project_folder
+
+            # Start orchestration in background
+            task = asyncio.create_task(run_orchestration(spec_content, project_name, project_folder))
+            daemon_state["orchestrator_task"] = task
+
+            # Add callback to log any unhandled exceptions
+            def task_done_callback(t):
+                if t.exception():
+                    console.print(f"[red]Orchestration task failed:[/red] {t.exception()}")
+
+            task.add_done_callback(task_done_callback)
+
+            return {"type": "ack", "action": "start", "phase": "planning"}
+        except Exception as e:
+            return {"type": "error", "message": str(e)}
 
     elif action == "pause":
-        signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+        signal_file = project_dir / "pause_signal"
         signal_file.parent.mkdir(parents=True, exist_ok=True)
         signal_file.write_text(datetime.now().isoformat())
         return {"type": "ack", "action": "pause"}
 
     elif action == "resume":
-        signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+        signal_file = project_dir / "pause_signal"
         if signal_file.exists():
             signal_file.unlink()
         return {"type": "ack", "action": "resume"}
 
     elif action == "escalations":
-        handler = EscalationHandler(
-            config.orchestrator_repo / "projects" / config.project_id / "escalations"
-        )
+        handler = EscalationHandler(project_dir / "escalations")
         pending = handler.get_pending_escalations()
         return {
             "type": "escalations",
@@ -754,9 +866,7 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, orchestrator) -
         }
 
     elif action == "resolve":
-        handler = EscalationHandler(
-            config.orchestrator_repo / "projects" / config.project_id / "escalations"
-        )
+        handler = EscalationHandler(project_dir / "escalations")
         esc_id = data.get("escalation_id")
         decision = data.get("decision")
         rationale = data.get("rationale")
@@ -766,6 +876,114 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, orchestrator) -
             return {"type": "ack", "action": "resolve", "escalation_id": esc_id}
         except Exception as e:
             return {"type": "error", "message": str(e)}
+
+    elif action == "progress":
+        # Return step progress from orchestrator or file
+        if orchestrator and orchestrator.build_plan:
+            steps = []
+            for step in orchestrator.build_plan.steps:
+                step_status = "pending"
+                if orchestrator.scheduler:
+                    try:
+                        item = orchestrator.scheduler.get_build_item(step.step_id)
+                        step_status = item.status.value
+                    except Exception:
+                        pass
+
+                steps.append({
+                    "step_id": step.step_id,
+                    "description": step.description,
+                    "status": step_status,
+                    "component": step.component,
+                    "dependencies": step.dependencies,
+                })
+            return {"type": "progress", "data": {"steps": steps}}
+
+        # Fall back to file
+        steps_file = project_dir / "steps.json"
+        if steps_file.exists():
+            steps = json.loads(steps_file.read_text())
+            return {"type": "progress", "data": {"steps": steps}}
+        return {"type": "progress", "data": {"steps": []}}
+
+    elif action == "metrics":
+        # Return metrics from persistent database
+        if orchestrator:
+            metrics = orchestrator.get_persisted_metrics()
+            return {"type": "metrics", "data": metrics}
+
+        # Fall back to database lookup by project name
+        from feud.tracking.database import TrackingDatabase
+        from feud.tracking.metrics import MetricsTracker
+
+        db_path = config.orchestrator_repo / "feud_tracking.db"
+        if db_path.exists():
+            db = TrackingDatabase(db_path)
+            project_name = daemon_state.get("project_name", config.project_id)
+            project = db.get_project_by_name(project_name)
+            if project:
+                tracker = MetricsTracker(db, project["id"])
+                summary = tracker.get_summary()
+                return {
+                    "type": "metrics",
+                    "data": {
+                        "project_name": project_name,
+                        "total_input_tokens": summary.total_input_tokens,
+                        "total_output_tokens": summary.total_output_tokens,
+                        "total_tokens": summary.total_tokens,
+                        "total_cost": summary.total_cost,
+                        "total_invocations": summary.total_invocations,
+                        "by_agent": {
+                            agent_type: {
+                                "input_tokens": agent.total_input_tokens,
+                                "output_tokens": agent.total_output_tokens,
+                                "total_tokens": agent.total_tokens,
+                                "cost": agent.total_cost,
+                                "invocations": agent.invocation_count,
+                            }
+                            for agent_type, agent in summary.by_agent.items()
+                        },
+                    },
+                }
+
+        return {
+            "type": "metrics",
+            "data": {
+                "total_input_tokens": 0,
+                "total_output_tokens": 0,
+                "total_cost": 0.0,
+                "by_agent": {},
+            },
+        }
+
+    elif action == "history":
+        # Return history DAG
+        limit = data.get("limit", 50)
+        history_file = project_dir / "history.json"
+        if history_file.exists():
+            history = json.loads(history_file.read_text())
+            nodes = history.get("nodes", [])[:limit]
+            edges = history.get("edges", [])
+            return {"type": "history", "data": {"nodes": nodes, "edges": edges}}
+        return {"type": "history", "data": {"nodes": [], "edges": []}}
+
+    elif action == "config":
+        # Return current configuration
+        return {
+            "type": "config",
+            "data": {
+                "project_id": config.project_id,
+                "models": {
+                    "builder": config.models.builder,
+                    "adversary": config.models.adversary,
+                    "planning": config.models.planning,
+                },
+                "batching": {
+                    "max_batch_size": config.batching.max_batch_size,
+                    "batch_timeout_seconds": config.batching.batch_timeout_seconds,
+                },
+            },
+        }
 
     return {"type": "error", "message": f"Unknown action: {action}"}
 
@@ -1053,6 +1271,305 @@ def gui(port: int, daemon_url: str, browser: bool) -> None:
     except subprocess.CalledProcessError as e:
         console.print(f"[red]GUI failed:[/red] {e}")
         sys.exit(1)
+
+
+# ============================================================================
+# metrics command
+# ============================================================================
+
+@main.command()
+@click.option("--project", "-p", type=str, help="Project name to show metrics for")
+@click.option("--all", "show_all", is_flag=True, help="Show all projects")
+@click.pass_context
+def metrics(ctx: click.Context, project: Optional[str], show_all: bool) -> None:
+    """
+    View token usage and cost metrics.
+
+    Shows persisted metrics from the tracking database.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red] Run 'feud init' first.")
+        sys.exit(1)
+
+    from feud.tracking.database import TrackingDatabase
+    from feud.tracking.metrics import MetricsTracker
+
+    db_path = config.orchestrator_repo / "feud_tracking.db"
+    if not db_path.exists():
+        console.print("[yellow]No tracking data found.[/yellow] Run a project first.")
+        return
+
+    db = TrackingDatabase(db_path)
+
+    if show_all:
+        # Show all projects
+        projects = db.get_all_projects()
+        if not projects:
+            console.print("[yellow]No projects found.[/yellow]")
+            return
+
+        table = Table(title="All Projects - Token Usage")
+        table.add_column("Project", style="cyan")
+        table.add_column("Input Tokens", justify="right")
+        table.add_column("Output Tokens", justify="right")
+        table.add_column("Total Cost", justify="right", style="green")
+        table.add_column("Last Updated", style="dim")
+
+        for p in projects:
+            table.add_row(
+                p["name"],
+                f"{p.get('total_input_tokens', 0):,}",
+                f"{p.get('total_output_tokens', 0):,}",
+                f"${p.get('total_cost', 0):.4f}",
+                p.get("updated_at", "")[:19] if p.get("updated_at") else "",
+            )
+
+        console.print(table)
+    else:
+        # Show specific project or current
+        project_name = project or config.project_id
+
+        proj = db.get_project_by_name(project_name)
+        if not proj:
+            console.print(f"[yellow]Project '{project_name}' not found.[/yellow]")
+            console.print("Use --all to see all projects.")
+            return
+
+        tracker = MetricsTracker(db, proj["id"])
+        summary = tracker.get_summary()
+
+        # Main stats
+        console.print(Panel(
+            f"[bold]Project:[/bold] {project_name}\n"
+            f"[bold]Total Tokens:[/bold] {summary.total_tokens:,}\n"
+            f"  Input: {summary.total_input_tokens:,}\n"
+            f"  Output: {summary.total_output_tokens:,}\n"
+            f"[bold]Total Cost:[/bold] ${summary.total_cost:.4f}\n"
+            f"[bold]API Calls:[/bold] {summary.total_invocations}",
+            title="Token Usage Summary",
+        ))
+
+        # By agent breakdown
+        if summary.by_agent:
+            table = Table(title="By Agent")
+            table.add_column("Agent", style="cyan")
+            table.add_column("Input", justify="right")
+            table.add_column("Output", justify="right")
+            table.add_column("Cost", justify="right", style="green")
+            table.add_column("Calls", justify="right")
+
+            for agent_type, agent in sorted(summary.by_agent.items()):
+                table.add_row(
+                    agent_type,
+                    f"{agent.total_input_tokens:,}",
+                    f"{agent.total_output_tokens:,}",
+                    f"${agent.total_cost:.4f}",
+                    str(agent.invocation_count),
+                )
+
+            console.print(table)
+
+
+# ============================================================================
+# test-flow command
+# ============================================================================
+
+@main.command(name="test-flow")
+@click.option("--daemon-url", default="ws://localhost:8765", help="Daemon WebSocket URL")
+@click.option("--start-daemon", is_flag=True, help="Start daemon in background")
+@click.option("--quick", is_flag=True, help="Quick test (status only, no planning)")
+@click.option("--timeout", type=int, default=60, help="Timeout in seconds for planning")
+@click.pass_context
+def test_flow(ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bool, timeout: int) -> None:
+    """
+    Test the daemon flow end-to-end.
+
+    Exercises the main code paths to catch integration issues:
+    - Daemon connection
+    - Status request responsiveness
+    - Planning agent execution (unless --quick)
+
+    Examples:
+
+        feud test-flow --quick           # Test connection and status only
+        feud test-flow                   # Full test with planning
+        feud test-flow --start-daemon    # Start daemon first, then test
+    """
+    import subprocess
+    import time
+    import signal
+
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red] Run 'feud init' first.")
+        sys.exit(1)
+
+    daemon_process = None
+    results = []
+
+    def record(name: str, passed: bool, details: str = ""):
+        results.append((name, passed, details))
+        status = "[green]✓ PASS[/green]" if passed else "[red]✗ FAIL[/red]"
+        console.print(f"  {status} {name}" + (f" - {details}" if details else ""))
+
+    try:
+        # Step 1: Optionally start daemon
+        if start_daemon:
+            console.print("\n[bold]Starting daemon in background...[/bold]")
+            daemon_process = subprocess.Popen(
+                ["uv", "run", "feud", "daemon"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=Path.cwd(),
+            )
+            time.sleep(2)  # Give daemon time to start
+
+            if daemon_process.poll() is not None:
+                output = daemon_process.stdout.read().decode() if daemon_process.stdout else ""
+                record("Start daemon", False, f"Daemon exited immediately: {output[:200]}")
+                sys.exit(1)
+            record("Start daemon", True, f"PID {daemon_process.pid}")
+
+        # Step 2: Import and connect client
+        console.print("\n[bold]Testing daemon connection...[/bold]")
+        try:
+            from feud.gui.client import FeudDaemonClient
+            client = FeudDaemonClient(url=daemon_url)
+            record("Import client", True)
+        except Exception as e:
+            record("Import client", False, str(e))
+            sys.exit(1)
+
+        # Step 3: Connect to daemon
+        connected = client.connect()
+        if not connected:
+            record("Connect to daemon", False, f"Could not connect to {daemon_url}")
+            console.print("\n[yellow]Hint:[/yellow] Is the daemon running? Try: feud daemon")
+            sys.exit(1)
+        record("Connect to daemon", True, daemon_url)
+
+        # Step 4: Test status responsiveness
+        console.print("\n[bold]Testing status responsiveness...[/bold]")
+        try:
+            import time as t
+            start = t.time()
+            status = client.get_status()
+            elapsed = t.time() - start
+
+            if elapsed > 2.0:
+                record("Status response time", False, f"{elapsed:.2f}s (>2s timeout risk)")
+            else:
+                record("Status response time", True, f"{elapsed:.2f}s")
+
+            record("Status connected", status.connected, f"phase={status.phase}")
+        except Exception as e:
+            record("Status request", False, str(e))
+            sys.exit(1)
+
+        # Step 5: Test status during simulated load (multiple rapid requests)
+        console.print("\n[bold]Testing rapid status requests...[/bold]")
+        try:
+            failures = 0
+            for i in range(5):
+                try:
+                    s = client.get_status()
+                    if not s.connected:
+                        failures += 1
+                except Exception:
+                    failures += 1
+                time.sleep(0.1)
+
+            if failures == 0:
+                record("Rapid status requests", True, "5/5 succeeded")
+            else:
+                record("Rapid status requests", False, f"{5-failures}/5 succeeded")
+        except Exception as e:
+            record("Rapid status requests", False, str(e))
+
+        if quick:
+            console.print("\n[bold]Quick test complete (skipping planning).[/bold]")
+        else:
+            # Step 6: Test planning with minimal spec
+            console.print("\n[bold]Testing planning agent...[/bold]")
+            console.print("  [dim]This may take 30-60 seconds...[/dim]")
+
+            minimal_spec = """# Minimal Test Project
+
+## Overview
+A simple CLI tool that prints "Hello, World!".
+
+## Requirements
+- REQ-001: Print "Hello, World!" to stdout
+- REQ-002: Exit with code 0 on success
+"""
+            try:
+                success, error = client.start(
+                    spec_content=minimal_spec,
+                    project_name="test-flow-project"
+                )
+                if not success:
+                    record("Start planning", False, error or "Unknown error")
+                else:
+                    record("Start planning", True, "Orchestration started")
+
+                    # Poll for completion or error
+                    start_time = time.time()
+                    last_phase = None
+
+                    while time.time() - start_time < timeout:
+                        # Test that status still responds during planning
+                        try:
+                            status = client.get_status()
+                            if status.phase != last_phase:
+                                console.print(f"  [dim]Phase: {status.phase}[/dim]")
+                                last_phase = status.phase
+
+                            if status.phase == "building":
+                                record("Planning complete", True, "Moved to building phase")
+                                break
+                            elif status.phase in ("complete", "failed"):
+                                if status.phase == "failed":
+                                    record("Planning complete", False, status.error or "Failed")
+                                else:
+                                    record("Planning complete", True)
+                                break
+                            elif status.error:
+                                record("Planning complete", False, status.error)
+                                break
+                        except TimeoutError as e:
+                            record("Status during planning", False, f"Timeout: {e}")
+                            break
+
+                        time.sleep(2)
+                    else:
+                        record("Planning complete", False, f"Timeout after {timeout}s")
+
+            except Exception as e:
+                record("Planning test", False, str(e))
+
+        # Summary
+        console.print("\n" + "=" * 50)
+        passed = sum(1 for _, p, _ in results if p)
+        total = len(results)
+        if passed == total:
+            console.print(f"[bold green]All {total} tests passed![/bold green]")
+        else:
+            console.print(f"[bold red]{total - passed}/{total} tests failed[/bold red]")
+            sys.exit(1)
+
+    finally:
+        # Cleanup: stop daemon if we started it
+        if daemon_process:
+            console.print("\n[dim]Stopping daemon...[/dim]")
+            daemon_process.send_signal(signal.SIGINT)
+            daemon_process.wait(timeout=5)
 
 
 # ============================================================================

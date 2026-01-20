@@ -16,6 +16,107 @@ import toml
 
 
 # =============================================================================
+# MODEL SPECIFICATIONS (Single Source of Truth)
+# =============================================================================
+
+# Current model versions - update these when new versions are released
+CLAUDE_OPUS_4 = "claude-opus-4-20250514"
+CLAUDE_SONNET_4 = "claude-sonnet-4-20250514"
+CLAUDE_HAIKU_4 = "claude-haiku-4-20250514"
+
+# Model pricing per 1M tokens (USD)
+MODEL_PRICING = {
+    CLAUDE_OPUS_4: {"input": 15.00, "output": 75.00},
+    CLAUDE_SONNET_4: {"input": 3.00, "output": 15.00},
+    CLAUDE_HAIKU_4: {"input": 0.25, "output": 1.25},
+    # Legacy model names (for backwards compatibility)
+    "claude-opus-4": {"input": 15.00, "output": 75.00},
+    "claude-sonnet-4": {"input": 3.00, "output": 15.00},
+    "claude-haiku-4": {"input": 0.25, "output": 1.25},
+}
+
+# Model context window limits (tokens)
+MODEL_CONTEXT_LIMITS = {
+    CLAUDE_OPUS_4: 200000,
+    CLAUDE_SONNET_4: 200000,
+    CLAUDE_HAIKU_4: 200000,
+    # Legacy model names (for backwards compatibility)
+    "claude-opus-4": 200000,
+    "claude-sonnet-4": 200000,
+    "claude-haiku-4": 200000,
+}
+
+# Default pricing for unknown models (Sonnet-tier)
+DEFAULT_PRICING = {"input": 3.00, "output": 15.00}
+DEFAULT_CONTEXT_LIMIT = 200000
+
+
+def get_model_pricing(model: str) -> dict[str, float]:
+    """
+    Get pricing for a model.
+
+    Args:
+        model: Model name or identifier
+
+    Returns:
+        Dict with 'input' and 'output' prices per 1M tokens
+    """
+    if model in MODEL_PRICING:
+        return MODEL_PRICING[model]
+
+    # Check partial matches for versioned model names
+    model_lower = model.lower()
+    if "opus" in model_lower:
+        return MODEL_PRICING[CLAUDE_OPUS_4]
+    elif "haiku" in model_lower:
+        return MODEL_PRICING[CLAUDE_HAIKU_4]
+    elif "sonnet" in model_lower or "claude" in model_lower:
+        return MODEL_PRICING[CLAUDE_SONNET_4]
+
+    return DEFAULT_PRICING
+
+
+def get_model_context_limit(model: str) -> int:
+    """
+    Get context window limit for a model.
+
+    Args:
+        model: Model name or identifier
+
+    Returns:
+        Context window size in tokens
+    """
+    if model in MODEL_CONTEXT_LIMITS:
+        return MODEL_CONTEXT_LIMITS[model]
+
+    # Check partial matches for versioned model names
+    model_lower = model.lower()
+    if "claude" in model_lower:
+        return DEFAULT_CONTEXT_LIMIT
+
+    # Conservative default for unknown models
+    return 100000
+
+
+def calculate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
+    """
+    Calculate the cost of an API call.
+
+    Args:
+        model: Model name
+        input_tokens: Number of input tokens
+        output_tokens: Number of output tokens
+
+    Returns:
+        Cost in USD
+    """
+    pricing = get_model_pricing(model)
+    input_cost = (input_tokens / 1_000_000) * pricing["input"]
+    output_cost = (output_tokens / 1_000_000) * pricing["output"]
+    return input_cost + output_cost
+
+
+# =============================================================================
 # MODEL CONFIGURATION
 # =============================================================================
 
@@ -23,16 +124,23 @@ import toml
 @dataclass
 class ModelConfig:
     """Configuration for AI model usage."""
-    builder: str = "claude-opus-4"
-    adversary: str = "claude-opus-4"
-    planning: str = "claude-sonnet-4"
-    spec_manager: str = "claude-sonnet-4"
+    builder: str = CLAUDE_OPUS_4
+    adversary: str = CLAUDE_SONNET_4
+    planning: str = CLAUDE_OPUS_4
+    spec_manager: str = CLAUDE_SONNET_4
+
+
+@dataclass
+class PlanningAgentConfig:
+    """Configuration for the Planning Agent."""
+    max_tokens: int = 16000  # Opus 4 max is 32000, 16k is plenty for planning
+    temperature: float = 0.7
 
 
 @dataclass
 class BuilderAgentConfig:
     """Configuration for the Builder Agent."""
-    max_tokens_per_step: int = 50000
+    max_tokens_per_step: int = 16000  # Opus 4 max is 32000
     temperature: float = 0.7
     max_retries: int = 3
 
@@ -41,7 +149,7 @@ class BuilderAgentConfig:
 class AdversaryConfig:
     """Configuration for Adversary Agents."""
     temperature: float = 0.3
-    max_tokens: int = 30000
+    max_tokens: int = 16000  # Sonnet 4 max is 64000, but 16k is plenty
 
 
 # =============================================================================
@@ -169,6 +277,7 @@ class FeudConfig:
     models: ModelConfig = field(default_factory=ModelConfig)
 
     # Agent settings
+    planning: PlanningAgentConfig = field(default_factory=PlanningAgentConfig)
     builder: BuilderAgentConfig = field(default_factory=BuilderAgentConfig)
     adversary: AdversaryConfig = field(default_factory=AdversaryConfig)
     batching: BatchingConfig = field(default_factory=BatchingConfig)
@@ -182,22 +291,20 @@ class FeudConfig:
     # Notifications
     notifications: NotificationConfig = field(default_factory=NotificationConfig)
 
-    # API credentials (loaded from OAuth or environment)
+    # API credentials (from environment)
     anthropic_api_key: str = field(default_factory=str)
-    _auth_type: str = field(default="none", repr=False)
 
     def __post_init__(self):
-        """Load API credentials after initialization."""
+        """Load API key after initialization."""
         if not self.anthropic_api_key:
-            self._load_api_credentials()
+            self._load_api_key()
 
-    def _load_api_credentials(self) -> None:
-        """Load API credentials from OAuth or environment."""
-        from feud.core.auth import get_api_credentials
-        creds, auth_type = get_api_credentials()
-        if creds:
-            self.anthropic_api_key = creds
-            self._auth_type = auth_type
+    def _load_api_key(self) -> None:
+        """Load API key from environment."""
+        from feud.core.auth import get_api_key
+        api_key = get_api_key()
+        if api_key:
+            self.anthropic_api_key = api_key
 
     @classmethod
     def load(cls, config_path: Optional[Path] = None) -> "FeudConfig":
@@ -245,6 +352,14 @@ class FeudConfig:
             if "orchestrator_repo" in proj:
                 config.orchestrator_repo = Path(proj["orchestrator_repo"])
 
+        # Paths section (alternative location for repo paths)
+        if "paths" in data:
+            paths = data["paths"]
+            if "project_repo" in paths:
+                config.project_repo = Path(paths["project_repo"])
+            if "orchestrator_repo" in paths:
+                config.orchestrator_repo = Path(paths["orchestrator_repo"])
+
         # Model settings
         if "models" in data:
             models = data["models"]
@@ -257,6 +372,12 @@ class FeudConfig:
 
         # Agent settings
         if "agents" in data:
+            if "planning" in data["agents"]:
+                p = data["agents"]["planning"]
+                config.planning = PlanningAgentConfig(
+                    max_tokens=p.get("max_tokens", config.planning.max_tokens),
+                    temperature=p.get("temperature", config.planning.temperature),
+                )
             if "builder" in data["agents"]:
                 b = data["agents"]["builder"]
                 config.builder = BuilderAgentConfig(
@@ -380,6 +501,10 @@ class FeudConfig:
                 "spec_manager": self.models.spec_manager,
             },
             "agents": {
+                "planning": {
+                    "max_tokens": self.planning.max_tokens,
+                    "temperature": self.planning.temperature,
+                },
                 "builder": {
                     "max_tokens_per_step": self.builder.max_tokens_per_step,
                     "temperature": self.builder.temperature,

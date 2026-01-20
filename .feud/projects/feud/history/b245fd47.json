@@ -1,0 +1,31 @@
+{
+  "id": "b245fd47",
+  "type": "spec_eval",
+  "step_id": "S01",
+  "timestamp": "2026-01-20T09:04:09.196300",
+  "parent_ids": [
+    "954e5383"
+  ],
+  "data": {
+    "decisions": [
+      {
+        "change_id": "SPEC-001",
+        "decision": "approve",
+        "reason": "This is a valid clarification that expands on the existing data models without contradicting canonical requirements. The canonical spec provides JSON schemas but lacks explicit database implementation details like table names, constraints, and indexes."
+      },
+      {
+        "change_id": "SPEC-002",
+        "decision": "reject",
+        "reason": "This contradicts the canonical specification which explicitly defines four role types: 'owner | admin | member | viewer', not three. The canonical spec also clearly states that the project creator becomes 'owner', not 'admin'. The role permissions table in REQ-003 provides the complete role system."
+      },
+      {
+        "change_id": "SPEC-003",
+        "decision": "approve",
+        "reason": "This is a valid clarification that expands on existing authentication requirements without contradiction. The canonical spec mentions bcrypt cost 12, JWT with RS256, and token expiration times, but additional implementation details like case-insensitive email handling are reasonable clarifications."
+      }
+    ],
+    "escalations_count": 0
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}

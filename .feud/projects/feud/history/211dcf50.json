@@ -1,0 +1,33 @@
+{
+  "id": "211dcf50",
+  "type": "step_committed",
+  "step_id": "STEP-001",
+  "timestamp": "2026-01-20T09:36:32.122093",
+  "parent_ids": [
+    "fa684bbd"
+  ],
+  "data": {
+    "commit_hash": "9d415ee7e7d2da683b274eb1628ab00d81dc3706",
+    "files_changed": [
+      "package.json",
+      ".env.example",
+      "src/config/database.js",
+      "src/db/migrations/001_create_users_table.sql",
+      "src/db/migrations/002_create_projects_table.sql",
+      "src/db/migrations/003_create_tasks_table.sql",
+      "src/db/migrations/004_create_project_members_table.sql",
+      "src/db/migrate.js",
+      "src/models/User.js",
+      "src/models/Project.js",
+      "src/models/Task.js",
+      "tests/models/User.test.js",
+      "tests/models/Project.test.js",
+      "tests/models/Task.test.js",
+      ".gitignore",
+      "jest.config.js"
+    ],
+    "spec_changes_proposed": 2
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}

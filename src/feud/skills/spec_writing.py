@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Optional
 import json
 
+from feud.core.config import CLAUDE_SONNET_4
+
 
 class SpecWriterPhase(Enum):
     """Phases of the specification writing workflow."""
@@ -431,7 +433,7 @@ class SpecWriterSkill:
             ])
 
             message = client.messages.create(
-                model="claude-sonnet-4-20250514",
+                model=CLAUDE_SONNET_4,
                 max_tokens=8000,
                 messages=[
                     {

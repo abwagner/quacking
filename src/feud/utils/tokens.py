@@ -156,39 +156,18 @@ def fits_in_context(
     return estimate_tokens(content) <= effective_limit
 
 
-# Token limits for different models
-MODEL_CONTEXT_LIMITS = {
-    "claude-opus-4": 200000,
-    "claude-sonnet-4": 200000,
-    "claude-haiku-4": 200000,
-    "claude-3-opus": 200000,
-    "claude-3-sonnet": 200000,
-    "claude-3-haiku": 200000,
-}
+# Import model context limits from centralized config
+from feud.core.config import (
+    get_model_context_limit,
+    MODEL_CONTEXT_LIMITS,
+)
 
-
-def get_model_context_limit(model: str) -> int:
-    """
-    Get the context window limit for a model.
-
-    Args:
-        model: Model name
-
-    Returns:
-        Context window size in tokens
-    """
-    # Check exact match first
-    if model in MODEL_CONTEXT_LIMITS:
-        return MODEL_CONTEXT_LIMITS[model]
-
-    # Check partial matches
-    for model_name, limit in MODEL_CONTEXT_LIMITS.items():
-        if model_name in model or model in model_name:
-            return limit
-
-    # Default to 200k for unknown Claude models
-    if "claude" in model.lower():
-        return 200000
-
-    # Conservative default for unknown models
-    return 100000
+# Re-export for backwards compatibility
+__all__ = [
+    "estimate_tokens",
+    "truncate_to_tokens",
+    "estimate_message_tokens",
+    "fits_in_context",
+    "get_model_context_limit",
+    "MODEL_CONTEXT_LIMITS",
+]

@@ -206,6 +206,73 @@ class TrackingDatabase:
     # Project operations
     # =========================================================================
 
+    def get_or_create_project_by_name(
+        self,
+        name: str,
+        canonical_spec_hash: Optional[str] = None,
+        config: Optional[dict] = None,
+    ) -> str:
+        """
+        Get existing project by name or create a new one.
+
+        This ensures the same project name always references the same data,
+        accumulating metrics across runs.
+
+        Args:
+            name: Project name (used as lookup key)
+            canonical_spec_hash: Hash of the spec (updated if provided)
+            config: Config to store (updated if provided)
+
+        Returns:
+            The project ID (which equals the name for consistency)
+        """
+        now = datetime.now().isoformat()
+        # Use name as the project_id for simplicity
+        project_id = name
+
+        with self._connection() as conn:
+            # Check if project exists
+            cursor = conn.execute(
+                "SELECT id FROM projects WHERE name = ?", (name,)
+            )
+            row = cursor.fetchone()
+
+            if row:
+                # Update existing project
+                updates = ["updated_at = ?"]
+                values = [now]
+
+                if canonical_spec_hash:
+                    updates.append("canonical_spec_hash = ?")
+                    values.append(canonical_spec_hash)
+                if config:
+                    updates.append("config_json = ?")
+                    values.append(json.dumps(config))
+
+                values.append(row[0])
+                conn.execute(
+                    f"UPDATE projects SET {', '.join(updates)} WHERE id = ?",
+                    values,
+                )
+                return row[0]
+            else:
+                # Create new project
+                conn.execute(
+                    """
+                    INSERT INTO projects (id, name, canonical_spec_hash, created_at, updated_at, config_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        project_id,
+                        name,
+                        canonical_spec_hash or "",
+                        now,
+                        now,
+                        json.dumps(config) if config else None,
+                    ),
+                )
+                return project_id
+
     def create_project(
         self,
         project_id: str,
@@ -219,7 +286,7 @@ class TrackingDatabase:
         with self._connection() as conn:
             conn.execute(
                 """
-                INSERT INTO projects (id, name, canonical_spec_hash, created_at, updated_at, config_json)
+                INSERT OR REPLACE INTO projects (id, name, canonical_spec_hash, created_at, updated_at, config_json)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -240,6 +307,34 @@ class TrackingDatabase:
             )
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    def get_project_by_name(self, name: str) -> Optional[dict]:
+        """Get a project by name."""
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "SELECT * FROM projects WHERE name = ?", (name,)
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def get_all_projects(self) -> list[dict]:
+        """Get all projects with their metrics summaries."""
+        with self._connection() as conn:
+            cursor = conn.execute(
+                """
+                SELECT
+                    p.*,
+                    COALESCE(SUM(m.input_tokens), 0) as total_input_tokens,
+                    COALESCE(SUM(m.output_tokens), 0) as total_output_tokens,
+                    COALESCE(SUM(m.cost), 0) as total_cost,
+                    COUNT(m.id) as total_invocations
+                FROM projects p
+                LEFT JOIN metrics m ON p.id = m.project_id
+                GROUP BY p.id
+                ORDER BY p.updated_at DESC
+                """
+            )
+            return [dict(row) for row in cursor.fetchall()]
 
     def update_project_status(self, project_id: str, status: str) -> None:
         """Update project status."""

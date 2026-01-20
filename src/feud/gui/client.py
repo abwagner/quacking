@@ -25,6 +25,7 @@ class DaemonStatus:
     builder_busy: bool = False
     connected: bool = False
     error: Optional[str] = None
+    project_name: Optional[str] = None
 
 
 @dataclass
@@ -111,12 +112,13 @@ class FeudDaemonClient:
         """Check if connected to daemon."""
         return self._ws is not None
 
-    def _send_request(self, action: str, **params) -> dict:
+    def _send_request(self, action: str, timeout: float = 5.0, **params) -> dict:
         """
         Send a request to the daemon and wait for response.
 
         Args:
             action: The action to perform
+            timeout: Timeout in seconds for waiting for response
             **params: Additional parameters
 
         Returns:
@@ -136,9 +138,14 @@ class FeudDaemonClient:
 
         self._ws.send(json.dumps(request))
 
-        # Wait for response with matching request_id
-        while True:
-            response_text = self._ws.recv()
+        # Wait for response with matching request_id (with timeout and max attempts)
+        max_attempts = 10  # Prevent infinite loop
+        for _ in range(max_attempts):
+            try:
+                response_text = self._ws.recv(timeout=timeout)
+            except TimeoutError:
+                raise TimeoutError(f"Timeout waiting for response to '{action}'")
+
             response = json.loads(response_text)
 
             # Check if this is our response
@@ -150,6 +157,8 @@ class FeudDaemonClient:
             # Queue events for later processing
             if response.get("type") == "event":
                 self._event_queue.put(response)
+
+        raise TimeoutError(f"No response received for action '{action}' after {max_attempts} messages")
 
     def get_status(self) -> DaemonStatus:
         """
@@ -178,6 +187,7 @@ class FeudDaemonClient:
                 pending_escalations=data.get("pending_escalations", 0),
                 builder_busy=data.get("builder_busy", False),
                 connected=True,
+                project_name=data.get("project_name"),
             )
         except Exception as e:
             # Disconnect on error so next call tries fresh connection
@@ -329,16 +339,24 @@ class FeudDaemonClient:
         except Exception:
             return False
 
-    def start(self, spec_path: Optional[str] = None, spec_content: Optional[str] = None) -> bool:
+    def start(
+        self,
+        spec_path: Optional[str] = None,
+        spec_content: Optional[str] = None,
+        project_name: Optional[str] = None,
+        project_folder: Optional[str] = None,
+    ) -> tuple[bool, Optional[str]]:
         """
         Start orchestration.
 
         Args:
             spec_path: Path to spec file
             spec_content: Inline spec content
+            project_name: Name for the project
+            project_folder: Folder where the project repo will be created
 
         Returns:
-            True if started successfully
+            Tuple of (success, error_message)
         """
         try:
             params = {}
@@ -346,11 +364,15 @@ class FeudDaemonClient:
                 params["spec_path"] = spec_path
             if spec_content:
                 params["spec_content"] = spec_content
+            if project_name:
+                params["project_name"] = project_name
+            if project_folder:
+                params["project_folder"] = project_folder
 
             self._send_request("start", **params)
-            return True
-        except Exception:
-            return False
+            return True, None
+        except Exception as e:
+            return False, str(e)
 
     def get_config(self) -> dict:
         """

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
+from feud.core.config import calculate_cost
 from feud.tracking.database import TrackingDatabase
 
 
@@ -68,18 +69,6 @@ class MetricsTracker:
     - Generating reports
     """
 
-    # Cost per million tokens (approximate)
-    COST_PER_M_INPUT = {
-        "claude-opus-4": 15.00,
-        "claude-sonnet-4": 3.00,
-        "claude-haiku-4": 0.25,
-    }
-    COST_PER_M_OUTPUT = {
-        "claude-opus-4": 75.00,
-        "claude-sonnet-4": 15.00,
-        "claude-haiku-4": 1.25,
-    }
-
     def __init__(self, db: TrackingDatabase, project_id: str):
         """
         Initialize the metrics tracker.
@@ -136,24 +125,7 @@ class MetricsTracker:
         output_tokens: int,
     ) -> float:
         """Calculate cost for token usage."""
-        # Find matching cost rates
-        input_rate = 3.00  # Default to sonnet
-        output_rate = 15.00
-
-        for model_name, rate in self.COST_PER_M_INPUT.items():
-            if model_name in model or model in model_name:
-                input_rate = rate
-                break
-
-        for model_name, rate in self.COST_PER_M_OUTPUT.items():
-            if model_name in model or model in model_name:
-                output_rate = rate
-                break
-
-        input_cost = (input_tokens / 1_000_000) * input_rate
-        output_cost = (output_tokens / 1_000_000) * output_rate
-
-        return input_cost + output_cost
+        return calculate_cost(model, input_tokens, output_tokens)
 
     def get_summary(self) -> ProjectMetricsSummary:
         """Get a summary of all project metrics."""

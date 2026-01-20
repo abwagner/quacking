@@ -8,19 +8,12 @@
 
 These will be determined after running the benchmark project:
 
-- [ ] **Model Selection Defaults** - Section 7.A
-- [ ] **Effectiveness KPI Targets** - Section 9.2
-- [ ] **Batching Configuration** - Section 10.4
+- **Model Selection Defaults** - Section 7.A
+- **Effectiveness KPI Targets** - Section 9.2
+- **Batching Configuration** - Section 10.4
 
-## Deferred
+## Deferred / Future Work
 
-- [ ] **Multi-Project Orchestration** - Focus on single-project for now
-
-## Implementation
-
-- [ ] **Specification Writing Skill** - Implement the interactive workflow for creating canonical specifications
-- [ ] **GitHub Projects Setup Automation** - Create setup scripts per GitHub Projects Integration document
-
-## Documentation
-
-- [ ] **Troubleshooting Guide** - Common issues and solutions
+- **Multi-Project Orchestration** - Focus on single-project for now
+- **Multi-project GUI listing** - `get_projects_list()` currently checks single daemon; needs daemon-side multi-project support
+- **Complexity estimation** - `_estimate_complexity()` in work_scheduler.py returns hardcoded `200`; could parse actual git diff stats

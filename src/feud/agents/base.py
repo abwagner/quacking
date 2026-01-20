@@ -17,6 +17,8 @@ from typing import Any, Optional
 
 import anthropic
 
+from feud.core.config import get_model_pricing, calculate_cost, CLAUDE_OPUS_4
+
 
 class AgentError(Exception):
     """Raised when an agent operation fails."""
@@ -55,13 +57,6 @@ class Agent(ABC):
     - Error handling with retries
     """
 
-    # Model pricing (per 1M tokens)
-    PRICING = {
-        "claude-opus-4": {"input": 15.0, "output": 75.0},
-        "claude-sonnet-4": {"input": 3.0, "output": 15.0},
-        "claude-haiku": {"input": 0.25, "output": 1.25},
-    }
-
     def __init__(
         self,
         model: str,
@@ -74,7 +69,7 @@ class Agent(ABC):
         Initialize the agent.
 
         Args:
-            model: Model to use (e.g., "claude-opus-4")
+            model: Model to use (e.g., CLAUDE_OPUS_4)
             api_key: Anthropic API key (or from environment)
             system_prompt: System prompt to use
             max_tokens: Maximum tokens to generate
@@ -85,8 +80,8 @@ class Agent(ABC):
         self.temperature = temperature
         self.system_prompt = system_prompt or self._default_system_prompt()
 
-        # Initialize client
-        self.client = anthropic.Anthropic(api_key=api_key)
+        # Initialize async client (required for non-blocking event loop)
+        self.client = anthropic.AsyncAnthropic(api_key=api_key)
 
         # Conversation history (for persistent agents)
         self.messages: list[Message] = []
@@ -116,10 +111,7 @@ class Agent(ABC):
 
     def _calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """Calculate the cost of an API call."""
-        pricing = self.PRICING.get(self.model, {"input": 0, "output": 0})
-        input_cost = (input_tokens / 1_000_000) * pricing["input"]
-        output_cost = (output_tokens / 1_000_000) * pricing["output"]
-        return input_cost + output_cost
+        return calculate_cost(self.model, input_tokens, output_tokens)
 
     async def _call_api(
         self,
@@ -127,7 +119,9 @@ class Agent(ABC):
         max_retries: int = 3,
     ) -> tuple[str, int, int]:
         """
-        Make an API call with retries.
+        Make an API call with retries using streaming.
+
+        Uses streaming to support long-running requests with high max_tokens.
 
         Args:
             messages: Messages to send
@@ -142,22 +136,25 @@ class Agent(ABC):
 
         for attempt in range(max_retries):
             try:
-                response = self.client.messages.create(
+                # Use streaming to support long-running requests
+                text_content = ""
+                input_tokens = 0
+                output_tokens = 0
+
+                async with self.client.messages.stream(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     temperature=self.temperature,
                     system=self.system_prompt,
                     messages=messages,
-                )
+                ) as stream:
+                    async for text in stream.text_stream:
+                        text_content += text
 
-                # Extract text content
-                text_content = ""
-                for block in response.content:
-                    if hasattr(block, "text"):
-                        text_content += block.text
-
-                input_tokens = response.usage.input_tokens
-                output_tokens = response.usage.output_tokens
+                    # Get final message for usage stats
+                    response = await stream.get_final_message()
+                    input_tokens = response.usage.input_tokens
+                    output_tokens = response.usage.output_tokens
 
                 # Update totals
                 self.total_input_tokens += input_tokens

@@ -1,0 +1,46 @@
+{
+  "id": "0d865a22",
+  "type": "step_committed",
+  "step_id": "S11",
+  "timestamp": "2026-01-20T09:07:34.792726",
+  "parent_ids": [
+    "d1fe6a91"
+  ],
+  "data": {
+    "commit_hash": "1998c1b6374a5bb901aa03aae3cb07cd84a060c2",
+    "files_changed": [
+      "frontend/package.json",
+      "frontend/vite.config.ts",
+      "frontend/tsconfig.json",
+      "frontend/tsconfig.node.json",
+      "frontend/tailwind.config.js",
+      "frontend/postcss.config.js",
+      "frontend/index.html",
+      "frontend/src/main.tsx",
+      "frontend/src/index.css",
+      "frontend/src/App.tsx",
+      "frontend/src/contexts/AuthContext.tsx",
+      "frontend/src/services/auth.ts",
+      "frontend/src/types/auth.ts",
+      "frontend/src/components/auth/PrivateRoute.tsx",
+      "frontend/src/components/auth/PublicRoute.tsx",
+      "frontend/src/components/common/LoadingSpinner.tsx",
+      "frontend/src/components/layout/Layout.tsx",
+      "frontend/src/components/layout/Header.tsx",
+      "frontend/src/components/layout/Sidebar.tsx",
+      "frontend/src/pages/auth/LoginPage.tsx",
+      "frontend/src/pages/auth/RegisterPage.tsx",
+      "frontend/src/components/auth/PasswordStrengthIndicator.tsx",
+      "frontend/src/pages/DashboardPage.tsx",
+      "frontend/src/pages/TasksPage.tsx",
+      "frontend/src/pages/ProjectsPage.tsx",
+      "frontend/src/pages/NotFoundPage.tsx",
+      "frontend/src/test/setup.ts",
+      "frontend/src/contexts/AuthContext.test.tsx",
+      "frontend/.gitignore"
+    ],
+    "spec_changes_proposed": 3
+  },
+  "canonical_spec_hash": null,
+  "builder_spec_snapshot": null
+}

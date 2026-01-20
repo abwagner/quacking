@@ -36,6 +36,8 @@ from feud.core.models import (
     StepStatus,
 )
 from feud.core.work_scheduler import WorkScheduler
+from feud.tracking.database import TrackingDatabase
+from feud.tracking.metrics import MetricsTracker
 
 
 class OrchestratorError(Exception):
@@ -85,6 +87,7 @@ class VDDOrchestrator:
     def __init__(
         self,
         config: FeudConfig,
+        project_name: Optional[str] = None,
         on_escalation: Optional[Callable] = None,
         on_step_complete: Optional[Callable] = None,
     ):
@@ -93,26 +96,43 @@ class VDDOrchestrator:
 
         Args:
             config: Feud configuration
+            project_name: Human-readable project name (used for tracking)
             on_escalation: Callback when escalation is created
             on_step_complete: Callback when a step completes
         """
         self.config = config
         self.project_id = config.project_id
+        self.project_name = project_name or config.project_id
 
-        # Paths
+        # Paths - create project-specific directory
         self.orch_repo = config.orchestrator_repo
-        self.proj_repo = config.project_repo
+        self.proj_repo = config.project_repo / self.project_id
 
         # Ensure directories exist
         self.orch_repo.mkdir(parents=True, exist_ok=True)
         self.proj_repo.mkdir(parents=True, exist_ok=True)
 
+        # Initialize tracking database (shared across all projects)
+        db_path = self.orch_repo / "feud_tracking.db"
+        self.tracking_db = TrackingDatabase(db_path)
+
+        # Get or create project in database by NAME (not ID)
+        # This ensures same project name always references same data
+        self.db_project_id = self.tracking_db.get_or_create_project_by_name(
+            name=self.project_name,
+        )
+
+        # Initialize metrics tracker
+        self.metrics_tracker = MetricsTracker(self.tracking_db, self.db_project_id)
+
+        # Initialize project repo (creates and git inits if needed)
+        self.git_mgr = GitManager.init_repo(self.proj_repo)
+
         # Core managers
         self.context_mgr = ContextManager(
-            self.project_id, self.orch_repo, self.proj_repo
+            self.project_id, self.orch_repo, self.proj_repo, verify_isolation=False
         )
         self.history_mgr = HistoryManager(self.orch_repo, self.project_id)
-        self.git_mgr = GitManager(self.proj_repo)
         self.ci_mgr = CIManager(self.proj_repo)
         self.escalation_handler = EscalationHandler(
             self.orch_repo / "projects" / self.project_id / "escalations"
@@ -138,8 +158,9 @@ class VDDOrchestrator:
         # State
         self._phase = "idle"
         self._paused = False
+        self._on_progress: Optional[Callable[[str], None]] = None
 
-        # Metrics
+        # Metrics (in-memory, also persisted to DB)
         self.metrics = ProjectMetrics(
             project_id=self.project_id,
             started_at=datetime.now(),
@@ -155,6 +176,8 @@ class VDDOrchestrator:
             self._planning_agent = PlanningAgent(
                 model=self.config.models.planning,
                 api_key=self.config.anthropic_api_key,
+                max_tokens=self.config.planning.max_tokens,
+                temperature=self.config.planning.temperature,
             )
         return self._planning_agent
 
@@ -200,32 +223,53 @@ class VDDOrchestrator:
     # MAIN ORCHESTRATION
     # =========================================================================
 
-    async def run_project(self, canonical_spec: str) -> ProjectResult:
+    async def run_project(self, canonical_spec: str, on_progress: Optional[Callable[[str], None]] = None) -> ProjectResult:
         """
         Run the complete VDD process for a project.
 
         Args:
             canonical_spec: The canonical specification content
+            on_progress: Optional callback for progress messages
 
         Returns:
             ProjectResult with status, metrics, and findings
         """
+        self._on_progress = on_progress
+
+        def log(msg: str):
+            if self._on_progress:
+                self._on_progress(msg)
+
+        self._log = log  # Store for use in other methods
         self._phase = "planning"
         self.metrics.started_at = datetime.now()
 
         try:
             # Phase 1: Planning
+            log("Starting planning phase...")
             plan_result = await self._run_planning(canonical_spec)
             self.build_plan = plan_result.build_plan
             self.metrics.total_steps = len(self.build_plan.steps)
 
+            log(f"Planning complete: {len(self.build_plan.steps)} steps created")
+            for step in self.build_plan.steps:
+                deps = f" (depends on: {', '.join(step.dependencies)})" if step.dependencies else ""
+                log(f"  - {step.step_id}: {step.description[:50]}...{deps}")
+
             # Phase 2: Build Loop
             self._phase = "building"
+            log("Entering build loop...")
+            tick_count = 0
             while not self.scheduler.all_complete():
                 if self._paused:
                     self._phase = "paused"
                     await asyncio.sleep(1)
                     continue
+
+                tick_count += 1
+                if tick_count % 10 == 1:  # Log every 10th tick
+                    progress = self.scheduler.get_progress()
+                    log(f"Tick {tick_count}: {progress['reviewed']}/{progress['total']} complete, builder_busy={self.scheduler.builder_busy}")
 
                 await self._tick()
 
@@ -244,6 +288,17 @@ class VDDOrchestrator:
             self._phase = "failed"
             raise OrchestratorError(f"Orchestration failed: {e}")
 
+    def _record_agent_metrics(self, metrics, step_id: Optional[str] = None) -> None:
+        """Record agent metrics to the tracking database."""
+        self.metrics_tracker.record(
+            agent_type=metrics.agent_type,
+            model=metrics.model,
+            input_tokens=metrics.input_tokens,
+            output_tokens=metrics.output_tokens,
+            duration_seconds=metrics.duration_seconds,
+            step_id=step_id,
+        )
+
     async def _run_planning(self, canonical_spec: str) -> PlanningResult:
         """Run the Planning Agent to create the build plan."""
         # Save canonical spec
@@ -254,6 +309,9 @@ class VDDOrchestrator:
             canonical_spec,
             project_context={"project_id": self.project_id},
         )
+
+        # Record metrics to database
+        self._record_agent_metrics(plan_result.metrics)
 
         # Save builder spec
         self.context_mgr.save_builder_spec(plan_result.builder_spec)
@@ -270,7 +328,7 @@ class VDDOrchestrator:
             self.context_mgr.get_canonical_spec_hash(),
         )
 
-        # Update metrics
+        # Update in-memory metrics
         self.metrics.total_tokens += (
             plan_result.metrics.input_tokens + plan_result.metrics.output_tokens
         )
@@ -279,6 +337,8 @@ class VDDOrchestrator:
 
     async def _tick(self) -> None:
         """Single iteration of the orchestration loop."""
+        log = getattr(self, '_log', lambda x: None)
+
         # Check for pending escalations
         if self.escalation_handler.has_blocking_escalations():
             self._phase = "paused"
@@ -293,17 +353,20 @@ class VDDOrchestrator:
         if not self.scheduler.builder_busy:
             next_step = self.scheduler.get_eligible_step()
             if next_step:
+                log(f"Assigning step to builder: {next_step.step_id}")
                 await self._assign_to_builder(next_step)
 
         # Process review queue
         review_item = self.scheduler.get_next_review()
         if review_item:
             self._phase = "reviewing"
+            log(f"Running review for: {review_item.step_id}")
             await self._run_review(review_item.step_id, review_item.commit_hash)
 
         # Check for batch timeout
         batch = self.scheduler.check_batch_timeout()
         if batch:
+            log(f"Processing batch: {batch.batch_id}")
             await self._process_batch(batch)
 
         # Small delay to prevent tight loop
@@ -311,11 +374,15 @@ class VDDOrchestrator:
 
     async def _assign_to_builder(self, item) -> None:
         """Assign a step to the Builder Agent."""
+        log = getattr(self, '_log', lambda x: None)
+
         step_id = item.step_id
         step = self.build_plan.get_step(step_id)
 
         if step is None:
             raise OrchestratorError(f"Step not found: {step_id}")
+
+        log(f"Builder starting step: {step_id} - {step.description[:60]}...")
 
         # Mark as assigned
         self.scheduler.assign_to_builder(step_id)
@@ -331,6 +398,9 @@ class VDDOrchestrator:
 
         # Execute step
         result = await self.builder_agent.execute_step(context)
+
+        # Record builder metrics
+        self._record_agent_metrics(result.metrics, step_id)
 
         if result.success:
             # Apply file changes
@@ -378,6 +448,9 @@ class VDDOrchestrator:
         # Evaluate with Spec Adversary
         result = await self.spec_adversary.evaluate(context)
 
+        # Record spec adversary metrics
+        self._record_agent_metrics(result.metrics, step_id)
+
         # Record in history
         self.history_mgr.record_spec_evaluation(
             step_id,
@@ -408,6 +481,9 @@ class VDDOrchestrator:
         # Run Code Adversary
         review_result = await self.code_adversary.evaluate(context)
 
+        # Record code adversary metrics
+        self._record_agent_metrics(review_result.metrics, step_id)
+
         # Record in history
         self.history_mgr.record_code_evaluation(
             step_id,
@@ -424,6 +500,9 @@ class VDDOrchestrator:
             spec_eval, review_result.output, step_id
         )
         feedback_result = await self.spec_manager.process(spec_mgr_context)
+
+        # Record spec manager metrics
+        self._record_agent_metrics(feedback_result.metrics, step_id)
 
         # Save feedback document
         self.context_mgr.save_feedback_doc(feedback_result.feedback_document)
@@ -472,6 +551,9 @@ class VDDOrchestrator:
         for step_id, result in results.items():
             findings_by_step[step_id] = result.output.findings
 
+            # Record code adversary metrics for batch item
+            self._record_agent_metrics(result.metrics, step_id)
+
             # Record in history
             self.history_mgr.record_code_evaluation(
                 step_id,
@@ -515,6 +597,28 @@ class VDDOrchestrator:
         progress = self.scheduler.get_progress()
         progress["phase"] = self._phase
         return progress
+
+    def get_persisted_metrics(self) -> dict:
+        """Get metrics from the persistent database."""
+        summary = self.metrics_tracker.get_summary()
+        return {
+            "project_name": self.project_name,
+            "total_input_tokens": summary.total_input_tokens,
+            "total_output_tokens": summary.total_output_tokens,
+            "total_tokens": summary.total_tokens,
+            "total_cost": summary.total_cost,
+            "total_invocations": summary.total_invocations,
+            "by_agent": {
+                agent_type: {
+                    "input_tokens": agent.total_input_tokens,
+                    "output_tokens": agent.total_output_tokens,
+                    "total_tokens": agent.total_tokens,
+                    "cost": agent.total_cost,
+                    "invocations": agent.invocation_count,
+                }
+                for agent_type, agent in summary.by_agent.items()
+            },
+        }
 
     # =========================================================================
     # HELPERS

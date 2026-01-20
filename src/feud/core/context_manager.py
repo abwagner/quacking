@@ -13,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from feud.core.config import get_model_context_limit, CLAUDE_OPUS_4
 from feud.core.git_manager import GitManager, hash_spec_content
 from feud.core.models import (
     BuilderContext,
@@ -60,13 +61,6 @@ class ContextManager:
 
     # Token estimation (rough approximation: 4 chars per token)
     CHARS_PER_TOKEN = 4
-
-    # Context limits by model
-    MODEL_CONTEXT_LIMITS = {
-        "claude-opus-4": 200000,
-        "claude-sonnet-4": 200000,
-        "claude-haiku": 200000,
-    }
 
     def __init__(
         self,
@@ -386,7 +380,7 @@ class ContextManager:
     def check_context_health(
         self,
         messages: list[dict],
-        model: str = "claude-opus-4",
+        model: str = CLAUDE_OPUS_4,
         warning_threshold: float = 0.8,
         critical_threshold: float = 0.9,
     ) -> ContextHealth:
@@ -402,7 +396,7 @@ class ContextManager:
         Returns:
             ContextHealth with status and details
         """
-        limit = self.MODEL_CONTEXT_LIMITS.get(model, 200000)
+        limit = get_model_context_limit(model)
 
         # Estimate total tokens
         total_tokens = sum(
