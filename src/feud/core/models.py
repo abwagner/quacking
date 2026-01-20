@@ -124,6 +124,35 @@ class BuildStep:
     parallelizable: bool = True
     testing_requirements: list[str] = field(default_factory=list)
 
+    def to_dict(self) -> dict:
+        """Serialize to dictionary."""
+        return {
+            "step_id": self.step_id,
+            "component": self.component,
+            "description": self.description,
+            "requirements": self.requirements,
+            "dependencies": self.dependencies,
+            "estimated_loc": self.estimated_loc,
+            "estimated_hours": self.estimated_hours,
+            "parallelizable": self.parallelizable,
+            "testing_requirements": self.testing_requirements,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "BuildStep":
+        """Deserialize from dictionary."""
+        return cls(
+            step_id=data["step_id"],
+            component=data["component"],
+            description=data["description"],
+            requirements=data.get("requirements", []),
+            dependencies=data.get("dependencies", []),
+            estimated_loc=data.get("estimated_loc", 0),
+            estimated_hours=data.get("estimated_hours", 0.0),
+            parallelizable=data.get("parallelizable", True),
+            testing_requirements=data.get("testing_requirements", []),
+        )
+
 
 @dataclass
 class ComponentPlan:
@@ -132,6 +161,25 @@ class ComponentPlan:
     description: str
     steps: list[str]  # Step IDs in order
     dependencies: list[str]  # Other component names this depends on
+
+    def to_dict(self) -> dict:
+        """Serialize to dictionary."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "steps": self.steps,
+            "dependencies": self.dependencies,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ComponentPlan":
+        """Deserialize from dictionary."""
+        return cls(
+            name=data["name"],
+            description=data["description"],
+            steps=data.get("steps", []),
+            dependencies=data.get("dependencies", []),
+        )
 
 
 @dataclass
@@ -154,6 +202,42 @@ class BuildPlan:
     def get_dependent_steps(self, step_id: str) -> list[str]:
         """Get IDs of steps that depend on the given step."""
         return [s.step_id for s in self.steps if step_id in s.dependencies]
+
+    def to_dict(self) -> dict:
+        """Serialize to dictionary for JSON storage."""
+        return {
+            "project_id": self.project_id,
+            "created_at": self.created_at.isoformat(),
+            "components": [c.to_dict() for c in self.components],
+            "steps": [s.to_dict() for s in self.steps],
+            "total_estimated_loc": self.total_estimated_loc,
+            "total_estimated_hours": self.total_estimated_hours,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "BuildPlan":
+        """Deserialize from dictionary."""
+        return cls(
+            project_id=data["project_id"],
+            created_at=datetime.fromisoformat(data["created_at"]),
+            components=[ComponentPlan.from_dict(c) for c in data.get("components", [])],
+            steps=[BuildStep.from_dict(s) for s in data.get("steps", [])],
+            total_estimated_loc=data.get("total_estimated_loc", 0),
+            total_estimated_hours=data.get("total_estimated_hours", 0.0),
+        )
+
+    def save(self, path: Path) -> None:
+        """Save build plan to JSON file."""
+        import json
+        with open(path, "w") as f:
+            json.dump(self.to_dict(), f, indent=2)
+
+    @classmethod
+    def load(cls, path: Path) -> "BuildPlan":
+        """Load build plan from JSON file."""
+        import json
+        with open(path, "r") as f:
+            return cls.from_dict(json.load(f))
 
 
 # =============================================================================

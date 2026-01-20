@@ -306,17 +306,29 @@ def render_home():
 
     st.divider()
 
-    # Get projects list
+    # Get active projects list
     client = get_client()
     projects = get_projects_list(archived=False)
 
-    if not projects:
+    # Get recoverable projects
+    recoverable = client.get_recoverable_projects()
+
+    if not projects and not recoverable:
         st.info("No active projects. Click 'New Project' to create one.")
         return
 
-    # Render project cards
-    for project in projects:
-        render_project_card(project)
+    # Render active project cards
+    if projects:
+        st.subheader("Active Projects")
+        for project in projects:
+            render_project_card(project)
+
+    # Render recoverable projects
+    if recoverable:
+        st.subheader("Recoverable Projects")
+        st.caption("These projects have saved build plans and can be resumed.")
+        for project in recoverable:
+            render_recoverable_project_card(project)
 
 
 def get_projects_list(archived: bool = False) -> list[dict]:
@@ -378,6 +390,51 @@ def render_project_card(project: dict):
                 st.session_state.current_project = project["id"]
                 st.session_state.project_page = "Dashboard"
                 st.rerun()
+
+        st.divider()
+
+
+def render_recoverable_project_card(project: dict):
+    """Render a card for a recoverable project."""
+    with st.container():
+        col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
+
+        with col1:
+            st.markdown(f"### 🔄 {project['project_id']}")
+            if project.get("error"):
+                st.caption(f"⚠️ {project['error'][:50]}...")
+            else:
+                st.caption("Build plan saved, can be resumed")
+
+        with col2:
+            phase = project.get("phase", "unknown")
+            phase_emoji = {
+                "planning": "📋",
+                "building": "🔨",
+                "reviewing": "🔍",
+                "paused": "⏸️",
+                "complete": "✅",
+                "failed": "❌",
+            }.get(phase, "❓")
+            st.metric("Last Phase", f"{phase_emoji} {phase}")
+
+        with col3:
+            completed = project.get("steps_completed", 0)
+            total = project.get("steps_total", 0)
+            st.metric("Progress", f"{completed}/{total}")
+
+        with col4:
+            if st.button("▶️ Resume", key=f"resume_{project['project_id']}", use_container_width=True):
+                client = get_client()
+                success, error = client.resume_project(project["project_id"])
+                if success:
+                    st.success("Resuming project...")
+                    st.session_state.current_project = project["project_id"]
+                    st.session_state.project_page = "Dashboard"
+                    time.sleep(1)
+                    st.rerun()
+                else:
+                    st.error(f"Failed to resume: {error}")
 
         st.divider()
 

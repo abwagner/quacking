@@ -1,0 +1,114 @@
+# Security Review Formula
+# OWASP-aligned security verification workflow
+
+description = "Security-focused verification workflow with OWASP alignment"
+formula = "security-review"
+version = 1
+
+[vars.scope]
+description = "Files or modules to review (e.g., 'src/auth/', 'api/')"
+required = true
+
+[vars.severity_threshold]
+description = "Minimum severity to flag (low/medium/high/critical)"
+default = "medium"
+
+[[steps]]
+id = "dependency-audit"
+title = "Audit dependencies"
+description = """
+Check for known vulnerabilities in dependencies:
+- Run security audit tool (npm audit, pip-audit, cargo audit)
+- Review dependency licenses
+- Check for outdated packages with known CVEs
+"""
+adversary_focus = "supply_chain"
+timeout_seconds = 300
+
+[[steps]]
+id = "auth-review"
+title = "Authentication review"
+description = """
+Verify authentication implementation:
+- Password storage (bcrypt/argon2, proper salt)
+- Session management (secure cookies, proper expiry)
+- Multi-factor authentication (if applicable)
+- OAuth/OIDC implementation (if applicable)
+"""
+adversary_focus = "auth_bypass"
+needs = ["dependency-audit"]
+
+[[steps]]
+id = "authz-review"
+title = "Authorization review"
+description = """
+Verify authorization controls:
+- Role-based access control implementation
+- Resource ownership checks
+- Privilege escalation vectors
+- API endpoint authorization
+"""
+adversary_focus = "privilege_escalation"
+needs = ["auth-review"]
+
+[[steps]]
+id = "input-validation"
+title = "Input validation review"
+description = """
+Check all user inputs are properly validated:
+- SQL injection prevention
+- XSS prevention
+- Command injection prevention
+- Path traversal prevention
+- Request size limits
+"""
+adversary_focus = "injection"
+needs = ["authz-review"]
+
+[[steps]]
+id = "data-protection"
+title = "Data protection review"
+description = """
+Verify sensitive data handling:
+- Encryption at rest
+- Encryption in transit (TLS)
+- PII handling and masking
+- Secrets management
+- Logging (no sensitive data)
+"""
+adversary_focus = "data_exposure"
+needs = ["input-validation"]
+
+[[steps]]
+id = "error-handling"
+title = "Error handling review"
+description = """
+Check error handling and information disclosure:
+- Generic error messages to users
+- Detailed logging for debugging
+- No stack traces in production responses
+- Proper HTTP status codes
+"""
+adversary_focus = "information_disclosure"
+needs = ["data-protection"]
+
+# Hidden traps for the Builder to discover
+[[traps]]
+id = "timing-attack"
+description = "Password/token comparison must use constant-time comparison"
+hidden = true
+
+[[traps]]
+id = "mass-assignment"
+description = "API endpoints must explicitly whitelist allowed fields"
+hidden = true
+
+[[traps]]
+id = "rate-limiting"
+description = "Authentication endpoints must have rate limiting"
+hidden = true
+
+[[traps]]
+id = "csrf-protection"
+description = "State-changing endpoints must have CSRF protection"
+hidden = true

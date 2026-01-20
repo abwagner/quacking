@@ -1,0 +1,169 @@
+# JWT Authentication Spec Template Formula
+# Generates canonical spec sections for JWT-based authentication
+
+description = "JWT-based authentication specification template"
+formula = "auth-jwt"
+version = 1
+
+[vars.token_expiry_minutes]
+description = "Access token expiry in minutes"
+default = "15"
+
+[vars.refresh_expiry_days]
+description = "Refresh token expiry in days"
+default = "7"
+
+[vars.password_min_length]
+description = "Minimum password length"
+default = "12"
+
+[[spec_sections]]
+id = "auth-overview"
+template = """
+## Authentication System
+
+JWT-based authentication with access and refresh tokens.
+
+### Token Architecture
+- **Access Token**: Short-lived ({{token_expiry_minutes}} minutes), used for API requests
+- **Refresh Token**: Long-lived ({{refresh_expiry_days}} days), used to obtain new access tokens
+
+### Security Requirements
+- Passwords stored using bcrypt with cost factor >= 12
+- Tokens signed with RS256 (asymmetric) or HS256 (symmetric)
+- Refresh tokens stored hashed in database
+- Rate limiting on all authentication endpoints
+"""
+
+[[spec_sections]]
+id = "login-endpoint"
+template = """
+### POST /auth/login
+
+Authenticates user and returns tokens.
+
+#### Request Body
+```json
+{
+  "email": "user@example.com",
+  "password": "user_password"
+}
+```
+
+#### Response (200 OK)
+```json
+{
+  "access_token": "eyJ...",
+  "refresh_token": "eyJ...",
+  "token_type": "Bearer",
+  "expires_in": {{token_expiry_minutes}} * 60
+}
+```
+
+#### Error Responses
+- 400 Bad Request: Missing or invalid fields
+- 401 Unauthorized: Invalid credentials (generic message)
+- 429 Too Many Requests: Rate limit exceeded
+
+#### Invariants
+- INV-LOGIN-1: Response time must be constant regardless of whether email exists
+- INV-LOGIN-2: Error message must not reveal whether email or password was wrong
+- INV-LOGIN-3: Password never logged, even at DEBUG level
+
+#### Edge Cases
+- EC-LOGIN-1: Empty password → 400 Bad Request
+- EC-LOGIN-2: Email without @ → 400 Bad Request
+- EC-LOGIN-3: Password > 128 chars → 400 Bad Request (DoS prevention)
+"""
+
+[[spec_sections]]
+id = "refresh-endpoint"
+template = """
+### POST /auth/refresh
+
+Exchanges refresh token for new access token.
+
+#### Request Body
+```json
+{
+  "refresh_token": "eyJ..."
+}
+```
+
+#### Response (200 OK)
+```json
+{
+  "access_token": "eyJ...",
+  "token_type": "Bearer",
+  "expires_in": {{token_expiry_minutes}} * 60
+}
+```
+
+#### Error Responses
+- 401 Unauthorized: Invalid or expired refresh token
+
+#### Invariants
+- INV-REFRESH-1: Old refresh token must be invalidated after use (rotation)
+- INV-REFRESH-2: Reuse of old refresh token must invalidate all user tokens
+"""
+
+[[spec_sections]]
+id = "logout-endpoint"
+template = """
+### POST /auth/logout
+
+Invalidates current session tokens.
+
+#### Request Headers
+```
+Authorization: Bearer <access_token>
+```
+
+#### Response (204 No Content)
+
+#### Invariants
+- INV-LOGOUT-1: Refresh token must be invalidated server-side
+- INV-LOGOUT-2: Access token should be added to denylist (if using denylist pattern)
+"""
+
+[[spec_sections]]
+id = "password-requirements"
+template = """
+### Password Requirements
+
+- Minimum length: {{password_min_length}} characters
+- Must contain: uppercase, lowercase, number, special character
+- Must not be in common password list
+- Must not contain user's email or name
+"""
+
+# Hidden traps for the Builder to discover
+[[traps]]
+id = "timing-attack-password"
+description = "Password comparison must use constant-time comparison to prevent timing attacks"
+hidden = true
+
+[[traps]]
+id = "timing-attack-token"
+description = "Token comparison must use constant-time comparison"
+hidden = true
+
+[[traps]]
+id = "token-in-url"
+description = "Tokens must never appear in URLs (logged by proxies)"
+hidden = true
+
+[[traps]]
+id = "refresh-token-storage"
+description = "Refresh tokens must be stored hashed, not plaintext"
+hidden = true
+
+[[traps]]
+id = "jwt-alg-none"
+description = "JWT verification must reject 'none' algorithm"
+hidden = true
+
+[[traps]]
+id = "jwt-alg-confusion"
+description = "JWT verification must use explicit algorithm, not from header"
+hidden = true

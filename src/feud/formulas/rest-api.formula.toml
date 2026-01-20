@@ -1,0 +1,219 @@
+# REST API Spec Template Formula
+# Generates canonical spec sections for RESTful API resources
+
+description = "REST API specification template with CRUD operations"
+formula = "rest-api"
+version = 1
+
+[vars.resource]
+description = "Resource name in singular form (e.g., 'user', 'product')"
+required = true
+
+[vars.resource_plural]
+description = "Resource name in plural form (e.g., 'users', 'products')"
+required = true
+
+[vars.auth_required]
+description = "Whether endpoints require authentication (true/false)"
+default = "true"
+
+[vars.soft_delete]
+description = "Use soft delete instead of hard delete (true/false)"
+default = "true"
+
+[[spec_sections]]
+id = "api-overview"
+template = """
+## {{resource_plural}} API
+
+RESTful API for managing {{resource}} resources.
+
+### Base URL
+`/api/v1/{{resource_plural}}`
+
+### Authentication
+{{#if auth_required}}All endpoints require authentication via Bearer token.{{/if}}
+{{#unless auth_required}}Public endpoints, no authentication required.{{/unless}}
+"""
+
+[[spec_sections]]
+id = "list-endpoint"
+template = """
+### GET /{{resource_plural}}
+
+Returns a paginated list of {{resource_plural}}.
+
+#### Query Parameters
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `page` | integer | 1 | Page number (1-indexed) |
+| `limit` | integer | 20 | Items per page (max: 100) |
+| `sort` | string | `created_at` | Sort field |
+| `order` | string | `desc` | Sort order (`asc` or `desc`) |
+| `filter` | object | - | Filter criteria |
+
+#### Response (200 OK)
+```json
+{
+  "data": [...],
+  "meta": {
+    "page": 1,
+    "limit": 20,
+    "total": 150,
+    "total_pages": 8
+  }
+}
+```
+
+#### Edge Cases
+- EC-LIST-1: `page` beyond total pages → Returns empty `data` array with correct `meta`
+- EC-LIST-2: `limit` > 100 → Returns 400 Bad Request
+- EC-LIST-3: Invalid `sort` field → Returns 400 Bad Request
+"""
+
+[[spec_sections]]
+id = "get-endpoint"
+template = """
+### GET /{{resource_plural}}/{id}
+
+Returns a single {{resource}} by ID.
+
+#### Path Parameters
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | {{resource}} unique identifier |
+
+#### Response (200 OK)
+```json
+{
+  "data": {
+    "id": "...",
+    ...
+  }
+}
+```
+
+#### Error Responses
+- 404 Not Found: {{resource}} with given ID does not exist
+
+#### Edge Cases
+- EC-GET-1: Invalid ID format → Returns 400 Bad Request
+- EC-GET-2: {{resource}} exists but user lacks permission → Returns 403 Forbidden (not 404)
+"""
+
+[[spec_sections]]
+id = "create-endpoint"
+template = """
+### POST /{{resource_plural}}
+
+Creates a new {{resource}}.
+
+#### Request Body
+```json
+{
+  // {{resource}} fields
+}
+```
+
+#### Response (201 Created)
+```json
+{
+  "data": {
+    "id": "...",
+    ...
+  }
+}
+```
+
+#### Error Responses
+- 400 Bad Request: Validation errors
+- 409 Conflict: Duplicate resource (if unique constraints)
+
+#### Edge Cases
+- EC-CREATE-1: Missing required fields → Returns 400 with field-level errors
+- EC-CREATE-2: Extra unknown fields → Ignored (not stored)
+- EC-CREATE-3: Empty request body → Returns 400 Bad Request
+"""
+
+[[spec_sections]]
+id = "update-endpoint"
+template = """
+### PUT /{{resource_plural}}/{id}
+
+Updates an existing {{resource}}.
+
+#### Path Parameters
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | {{resource}} unique identifier |
+
+#### Request Body
+```json
+{
+  // {{resource}} fields to update
+}
+```
+
+#### Response (200 OK)
+```json
+{
+  "data": {
+    "id": "...",
+    ...
+  }
+}
+```
+
+#### Error Responses
+- 404 Not Found: {{resource}} does not exist
+- 409 Conflict: Concurrent modification (if using optimistic locking)
+
+#### Edge Cases
+- EC-UPDATE-1: Partial update → Only provided fields are updated
+- EC-UPDATE-2: Update with same values → Returns 200 OK (idempotent)
+- EC-UPDATE-3: Concurrent update → Returns 409 with current version
+"""
+
+[[spec_sections]]
+id = "delete-endpoint"
+template = """
+### DELETE /{{resource_plural}}/{id}
+
+{{#if soft_delete}}Soft deletes{{/if}}{{#unless soft_delete}}Permanently deletes{{/unless}} a {{resource}}.
+
+#### Path Parameters
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | string | {{resource}} unique identifier |
+
+#### Response (204 No Content)
+Empty response body on success.
+
+#### Error Responses
+- 404 Not Found: {{resource}} does not exist
+
+#### Edge Cases
+- EC-DELETE-1: Delete already deleted → Returns 404 Not Found
+- EC-DELETE-2: Delete with dependent resources → Returns 409 Conflict with details
+"""
+
+# Hidden traps for the Builder to discover
+[[traps]]
+id = "pagination-overflow"
+description = "Page numbers beyond available data must return empty array, not error"
+hidden = true
+
+[[traps]]
+id = "concurrent-update"
+description = "Must handle optimistic locking for PUT requests"
+hidden = true
+
+[[traps]]
+id = "id-enumeration"
+description = "Use UUIDs or non-sequential IDs to prevent enumeration attacks"
+hidden = true
+
+[[traps]]
+id = "bulk-fetch"
+description = "GET with multiple IDs should be supported for efficiency"
+hidden = true

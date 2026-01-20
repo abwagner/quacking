@@ -1,1 +1,1 @@
-{"phase": "planning", "project_id": "feud", "project_name": "feud-benchmark", "started_at": "2026-01-20T10:31:10.446527", "steps_completed": 0, "steps_total": 0, "project_repo": "/Users/andrewwagner/Documents/GitHub/feud-benchmark", "orchestrator_repo": ".feud", "spec_file": ".feud/projects/feud/canonical_spec.md"}
+{"phase": "failed", "error": "Orchestration failed: Git command failed: git commit -m Build step"}

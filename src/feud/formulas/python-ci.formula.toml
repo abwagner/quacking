@@ -1,0 +1,53 @@
+# Python CI Formula
+# Standard CI/CD configuration for Python projects
+
+description = "Python project CI pipeline with ruff, mypy, and pytest"
+formula = "python-ci"
+version = 1
+
+[vars.src_dir]
+description = "Source directory (e.g., 'src/', 'app/')"
+default = "src/"
+
+[vars.test_dir]
+description = "Test directory (e.g., 'tests/')"
+default = "tests/"
+
+[vars.min_coverage]
+description = "Minimum test coverage percentage"
+default = "80"
+
+[ci]
+pre_commit_timeout_seconds = 60
+post_commit_timeout_seconds = 600
+
+[[ci.pre_commit_hooks]]
+name = "ruff-check"
+command = "ruff check {{src_dir}}"
+blocking = true
+timeout_seconds = 30
+
+[[ci.pre_commit_hooks]]
+name = "ruff-format"
+command = "ruff format --check {{src_dir}}"
+blocking = true
+timeout_seconds = 30
+
+[[ci.pre_commit_hooks]]
+name = "mypy"
+command = "mypy {{src_dir}}"
+blocking = true
+timeout_seconds = 60
+
+[[ci.post_commit_runners]]
+name = "pytest"
+command = "pytest {{test_dir}} --cov={{src_dir}} --cov-report=term --cov-fail-under={{min_coverage}} -q"
+blocking = true
+timeout_seconds = 300
+produces_coverage = true
+
+[[ci.post_commit_runners]]
+name = "security-scan"
+command = "pip-audit"
+blocking = false
+timeout_seconds = 120

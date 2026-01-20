@@ -986,6 +986,65 @@ async def _handle_daemon_message(data: dict, config: FeudConfig, daemon_state: d
             },
         }
 
+    elif action == "list_recoverable":
+        # List projects that can be recovered
+        recoverable = VDDOrchestrator.get_recoverable_projects(config.orchestrator_repo)
+        return {"type": "recoverable_projects", "data": recoverable}
+
+    elif action == "resume_project":
+        # Resume a project from saved build plan
+        if daemon_state.get("orchestrator_task"):
+            return {"type": "error", "message": "Orchestration already running"}
+
+        resume_project_id = data.get("project_id")
+        if not resume_project_id:
+            return {"type": "error", "message": "project_id required for resume"}
+
+        try:
+            # Update config with the project to resume
+            config.project_id = resume_project_id
+
+            # Store project name in daemon state
+            daemon_state["project_name"] = resume_project_id
+
+            async def resume_orchestration():
+                """Resume orchestration from saved build plan."""
+                console.print(f"[cyan]Resuming project: {resume_project_id}[/cyan]")
+
+                try:
+                    orch = VDDOrchestrator(
+                        config=config,
+                        project_name=resume_project_id,
+                        on_escalation=on_escalation,
+                        on_step_complete=on_step_complete,
+                    )
+                    daemon_state["orchestrator"] = orch
+
+                    result = await orch.resume_from_plan(
+                        on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
+                    )
+
+                    console.print(f"[green]Project resumed and completed: {result.status}[/green]")
+                    await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+
+                except Exception as e:
+                    import traceback
+                    console.print(f"[red]Resume failed:[/red] {e}")
+                    console.print(f"[red]{traceback.format_exc()}[/red]")
+                    await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+
+                finally:
+                    daemon_state["orchestrator"] = None
+                    daemon_state["orchestrator_task"] = None
+
+            task = asyncio.create_task(resume_orchestration())
+            daemon_state["orchestrator_task"] = task
+
+            return {"type": "ack", "action": "resume_project", "project_id": resume_project_id}
+
+        except Exception as e:
+            return {"type": "error", "message": str(e)}
+
     return {"type": "error", "message": f"Unknown action: {action}"}
 
 

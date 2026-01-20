@@ -1383,9 +1383,90 @@ The orchestrator employs proactive strategies to avoid overflow:
 - Remove resolved feedback from active context
 - Batch specification sections by relevance to current step
 
-#### 4.11.3 Checkpoint System
+#### 4.11.3 Write-Ahead Log (WAL) Persistence
 
-The orchestrator maintains checkpoints for state recovery.
+The orchestrator uses a Write-Ahead Log (WAL) pattern for crash recovery. This approach ensures that no work is lost if the orchestrator crashes mid-operation.
+
+**Design Rationale:**
+
+Unlike Gas Town's git worktree approach (which is optimized for parallel multi-agent coordination), Feud uses WAL for sequential crash recovery. This is simpler to implement and sufficient for Feud's single-Builder pipeline architecture.
+
+**Full Implementation:** See [`src/feud/core/persistence.py`](../src/feud/core/persistence.py)
+
+**WAL Entry Structure:**
+
+```python
+@dataclass
+class WALEntry:
+    id: str                    # Unique operation ID
+    operation: str             # Operation type (e.g., "builder_step", "review")
+    data: dict                 # Operation-specific data
+    status: str                # "pending", "complete", "failed"
+    timestamp: datetime        # When the operation started
+    agent_state: Optional[dict] # Serialized agent conversation history
+```
+
+**Supported Operations:**
+
+| Operation | Data Captured | Recovery Action |
+|-----------|--------------|-----------------|
+| `builder_step_start` | step_id, context, conversation | Restore Builder state, retry step |
+| `builder_step_complete` | step_id, result, files_changed | Skip to commit |
+| `commit_pending` | step_id, files, message | Retry commit |
+| `review_start` | step_id, commit_hash | Restart review |
+| `review_complete` | step_id, findings, verdict | Skip to feedback |
+| `escalation_pending` | escalation_id, context | Restore escalation state |
+
+**WAL Lifecycle:**
+
+```mermaid
+flowchart TB
+    subgraph Operation["Normal Operation"]
+        Start["Operation begins"]
+        Log["Write WAL entry<br/>(status: pending)"]
+        Execute["Execute operation"]
+        Complete["Write WAL entry<br/>(status: complete)"]
+        Compact["Periodic compaction"]
+    end
+
+    subgraph Recovery["Crash Recovery"]
+        Startup["Orchestrator starts"]
+        Scan["Scan WAL for<br/>pending entries"]
+        Restore["Restore agent state"]
+        Resume["Resume from<br/>pending operation"]
+    end
+
+    Start --> Log --> Execute --> Complete --> Compact
+    Startup --> Scan --> Restore --> Resume
+```
+
+**Recovery Procedure:**
+
+On startup, the orchestrator:
+1. Scans the WAL file for entries with `status: pending`
+2. For each pending entry, restores the agent state (conversation history)
+3. Resumes the operation from where it left off
+4. Marks the entry complete when done
+
+**Compaction:**
+
+To prevent unbounded WAL growth:
+- Completed entries older than 24 hours are removed
+- A compaction pass runs after every 100 operations
+- Manual compaction via `feud wal compact`
+
+**CLI Commands:**
+
+| Command | Description |
+|---------|-------------|
+| `feud resume` | Resume from last pending operation |
+| `feud resume --from <op-id>` | Resume from specific operation |
+| `feud wal list` | List WAL entries |
+| `feud wal compact` | Remove completed entries |
+
+#### 4.11.4 Checkpoint System
+
+The orchestrator also maintains periodic checkpoints for point-in-time recovery.
 
 **Full Implementation:** See [`pseudocode/error_recovery.py`](./pseudocode/error_recovery.py) - `Checkpoint` dataclass
 
@@ -1425,7 +1506,7 @@ flowchart TB
     Older --> Select
 ```
 
-#### 4.11.4 Git-Based Rollback
+#### 4.11.5 Git-Based Rollback
 
 Since each build step is bounded by a git commit, rollback is straightforward:
 
@@ -1456,7 +1537,7 @@ git reset --hard <checkpoint-orchestrator-commit>
 - Once code is merged to main/production, rollback requires human intervention
 - Rollback clears all pending escalations for affected steps
 
-#### 4.11.5 Deadlock Resolution
+#### 4.11.6 Deadlock Resolution
 
 When Builder and Adversary reach an impasse:
 
@@ -1479,7 +1560,7 @@ flowchart TB
     Defer --> Continue
 ```
 
-#### 4.11.6 Manual Intervention Commands
+#### 4.11.7 Manual Intervention Commands
 
 The CLI provides commands for manual recovery:
 
@@ -1820,6 +1901,102 @@ Checking Feud prerequisites...
 - Command history persisted to `~/.feud/history`
 - Tab completion for commands, step IDs, and file paths
 - Readline/libedit support for line editing
+
+### 4.15 Formulas and Skills
+
+Formulas are declarative, reusable workflow templates defined in TOML. They provide pre-built patterns for common VDD scenarios, similar to Claude skills but specialized for the Feud workflow.
+
+**Full Implementation:** See [`src/feud/core/formula.py`](../src/feud/core/formula.py)
+
+#### 4.15.1 Formula Structure
+
+Formulas are stored in `.feud/formulas/` as TOML files:
+
+```toml
+# .feud/formulas/security-review.formula.toml
+
+description = "Security-focused verification workflow"
+formula = "security-review"
+version = 1
+
+[vars.scope]
+description = "Files or modules to review"
+required = true
+
+[vars.severity_threshold]
+description = "Minimum severity to flag (low/medium/high/critical)"
+default = "medium"
+
+[[steps]]
+id = "dependency-audit"
+title = "Audit dependencies"
+description = "Check for known vulnerabilities in dependencies"
+adversary_focus = "supply_chain"
+
+[[steps]]
+id = "auth-review"
+title = "Authentication review"
+description = "Verify authentication implementation"
+adversary_focus = "auth_bypass"
+needs = ["dependency-audit"]
+
+[[traps]]
+id = "timing-attack"
+description = "Password comparison must be constant-time"
+hidden = true
+```
+
+#### 4.15.2 Formula Types
+
+| Type | Purpose | Example |
+|------|---------|---------|
+| **Verification Workflows** | Specialized adversarial review patterns | `security-review`, `performance-audit` |
+| **Spec Templates** | Canonical spec section templates | `rest-api`, `auth-system`, `database-schema` |
+| **CI Configurations** | Pre-built CI/CD pipelines | `python-ci`, `node-ci`, `rust-ci` |
+| **Project Scaffolds** | Complete project initialization | `fastapi-backend`, `react-frontend` |
+
+#### 4.15.3 Built-in Formulas
+
+Feud includes several built-in formulas:
+
+**Verification Workflows:**
+- `security-review` - OWASP-aligned security verification
+- `performance-audit` - Performance and scalability review
+- `api-contract` - API contract compliance verification
+
+**Spec Templates:**
+- `rest-api` - RESTful API specification with CRUD operations
+- `auth-jwt` - JWT-based authentication specification
+- `database-crud` - Database entity with full CRUD operations
+
+**CI Configurations:**
+- `python-ci` - Python project with ruff, mypy, pytest
+- `node-ci` - Node.js with ESLint, TypeScript, Jest
+- `rust-ci` - Rust with clippy, cargo test
+
+#### 4.15.4 Formula CLI Commands
+
+| Command | Description |
+|---------|-------------|
+| `feud formula list` | List available formulas |
+| `feud formula show <name>` | Display formula details |
+| `feud formula apply <name>` | Apply formula to current project |
+| `feud formula cook <name> --var key=value` | Execute formula with variables |
+| `feud formula create <name>` | Create new formula interactively |
+
+#### 4.15.5 Integration with Claude Skills
+
+Formulas complement Claude skills (`.claude/skills/`). While skills provide agent instructions, formulas provide structured workflow definitions:
+
+| Aspect | Claude Skills | Feud Formulas |
+|--------|--------------|---------------|
+| Format | Markdown instructions | TOML workflow definitions |
+| Purpose | Guide agent behavior | Define workflow structure |
+| Variables | None | Template variables with defaults |
+| Dependencies | None | Step dependencies (`needs`) |
+| Execution | Read by agent | Executed by orchestrator |
+
+**Recommended Pattern:** Use skills for agent-specific guidance and formulas for workflow orchestration.
 
 ---
 

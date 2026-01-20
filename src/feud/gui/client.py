@@ -389,6 +389,35 @@ class FeudDaemonClient:
         except Exception:
             return {}
 
+    def get_recoverable_projects(self) -> list[dict]:
+        """
+        Get list of projects that can be recovered.
+
+        Returns:
+            List of project dicts with recovery state
+        """
+        try:
+            response = self._send_request("list_recoverable")
+            return response.get("data", [])
+        except Exception:
+            return []
+
+    def resume_project(self, project_id: str) -> tuple[bool, Optional[str]]:
+        """
+        Resume a project from its saved build plan.
+
+        Args:
+            project_id: ID of the project to resume
+
+        Returns:
+            Tuple of (success, error_message)
+        """
+        try:
+            self._send_request("resume_project", project_id=project_id)
+            return True, None
+        except Exception as e:
+            return False, str(e)
+
     def pop_events(self) -> list[dict]:
         """
         Get queued events.

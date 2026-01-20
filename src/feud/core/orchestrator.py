@@ -317,6 +317,10 @@ class VDDOrchestrator:
         # Save builder spec
         self.context_mgr.save_builder_spec(plan_result.builder_spec)
 
+        # Save build plan for recovery
+        build_plan_path = self._get_project_dir() / "build_plan.json"
+        plan_result.build_plan.save(build_plan_path)
+
         # Initialize scheduler
         self.scheduler = WorkScheduler(
             plan_result.build_plan,
@@ -335,6 +339,12 @@ class VDDOrchestrator:
         )
 
         return plan_result
+
+    def _get_project_dir(self) -> Path:
+        """Get the project directory in the orchestrator repo."""
+        project_dir = self.orch_repo / "projects" / self.project_id
+        project_dir.mkdir(parents=True, exist_ok=True)
+        return project_dir
 
     async def _tick(self) -> None:
         """Single iteration of the orchestration loop."""
@@ -620,6 +630,174 @@ class VDDOrchestrator:
                 for agent_type, agent in summary.by_agent.items()
             },
         }
+
+    # =========================================================================
+    # RECOVERY
+    # =========================================================================
+
+    def can_recover(self) -> bool:
+        """Check if this project has a saved build plan that can be recovered."""
+        build_plan_path = self._get_project_dir() / "build_plan.json"
+        return build_plan_path.exists()
+
+    def load_build_plan(self) -> Optional[BuildPlan]:
+        """Load a previously saved build plan."""
+        build_plan_path = self._get_project_dir() / "build_plan.json"
+        if build_plan_path.exists():
+            return BuildPlan.load(build_plan_path)
+        return None
+
+    def get_recovery_state(self) -> dict:
+        """Get the state needed for recovery UI."""
+        project_dir = self._get_project_dir()
+        state_file = project_dir / "state.json"
+        build_plan_path = project_dir / "build_plan.json"
+
+        state = {
+            "project_id": self.project_id,
+            "project_name": self.project_name,
+            "has_build_plan": build_plan_path.exists(),
+            "phase": "unknown",
+            "error": None,
+            "steps_total": 0,
+            "steps_completed": 0,
+        }
+
+        # Load state file if it exists
+        if state_file.exists():
+            import json
+            try:
+                saved_state = json.loads(state_file.read_text())
+                state["phase"] = saved_state.get("phase", "unknown")
+                state["error"] = saved_state.get("error")
+                state["steps_completed"] = saved_state.get("steps_completed", 0)
+                state["steps_total"] = saved_state.get("steps_total", 0)
+            except json.JSONDecodeError:
+                pass
+
+        # Get step count from build plan if available
+        if state["has_build_plan"]:
+            try:
+                build_plan = BuildPlan.load(build_plan_path)
+                state["steps_total"] = len(build_plan.steps)
+            except Exception:
+                pass
+
+        return state
+
+    async def resume_from_plan(self, on_progress: Optional[Callable[[str], None]] = None) -> ProjectResult:
+        """
+        Resume orchestration from a saved build plan.
+
+        This loads the build plan and continues from where it left off.
+        """
+        self._on_progress = on_progress
+
+        def log(msg: str):
+            if self._on_progress:
+                self._on_progress(msg)
+
+        self._log = log
+
+        # Load the build plan
+        build_plan = self.load_build_plan()
+        if not build_plan:
+            raise OrchestratorError("No build plan found for recovery")
+
+        self.build_plan = build_plan
+        self.metrics.total_steps = len(build_plan.steps)
+
+        log(f"Resuming project with {len(build_plan.steps)} steps")
+
+        # Initialize scheduler with the loaded plan
+        self.scheduler = WorkScheduler(
+            build_plan,
+            self.config.batching,
+        )
+
+        # TODO: Restore step statuses from history/database
+        # For now, we start fresh but with the existing plan
+
+        self._phase = "building"
+        log("Entering build loop...")
+
+        try:
+            tick_count = 0
+            while not self.scheduler.all_complete():
+                if self._paused:
+                    self._phase = "paused"
+                    await asyncio.sleep(1)
+                    continue
+
+                tick_count += 1
+                if tick_count % 10 == 1:
+                    progress = self.scheduler.get_progress()
+                    log(f"Tick {tick_count}: {progress['reviewed']}/{progress['total']} complete")
+
+                await self._tick()
+
+            self._phase = "complete"
+            self.metrics.completed_at = datetime.now()
+
+            return ProjectResult(
+                status="complete",
+                metrics=self.metrics,
+                history=self.history_mgr.export_dag(),
+                findings=self._collect_all_findings(),
+            )
+
+        except Exception as e:
+            self._phase = "failed"
+            raise OrchestratorError(f"Orchestration failed: {e}")
+
+    @classmethod
+    def get_recoverable_projects(cls, orch_repo: Path) -> list[dict]:
+        """
+        Get list of projects that can be recovered.
+
+        Args:
+            orch_repo: Path to orchestrator repository
+
+        Returns:
+            List of project info dicts with recovery state
+        """
+        projects = []
+        projects_dir = orch_repo / "projects"
+
+        if not projects_dir.exists():
+            return projects
+
+        for project_dir in projects_dir.iterdir():
+            if not project_dir.is_dir():
+                continue
+
+            build_plan_path = project_dir / "build_plan.json"
+            state_file = project_dir / "state.json"
+
+            if not build_plan_path.exists():
+                continue  # No build plan, can't recover
+
+            project_info = {
+                "project_id": project_dir.name,
+                "has_build_plan": True,
+                "phase": "unknown",
+                "error": None,
+            }
+
+            if state_file.exists():
+                import json
+                try:
+                    state = json.loads(state_file.read_text())
+                    project_info["phase"] = state.get("phase", "unknown")
+                    project_info["error"] = state.get("error")
+                    project_info["steps_completed"] = state.get("steps_completed", 0)
+                    project_info["steps_total"] = state.get("steps_total", 0)
+                except json.JSONDecodeError:
+                    pass
+
+            projects.append(project_info)
+
+        return projects
 
     # =========================================================================
     # HELPERS
