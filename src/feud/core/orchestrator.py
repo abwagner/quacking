@@ -13,12 +13,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from feud.agents.base import AgentMetrics
 from feud.agents.builder import BuilderAgent, BuilderStepResult
 from feud.agents.code_adversary import CodeAdversaryAgent, CodeReviewResult
 from feud.agents.planning import PlanningAgent, PlanningResult
 from feud.agents.spec_adversary import SpecAdversaryAgent, SpecEvaluationResult
 from feud.agents.spec_manager import SpecManagerAgent, FeedbackGenerationResult
-from feud.core.batch_api import BatchAPIClient, BatchStatus
+from feud.core.batch_api import BatchAPIClient, BatchStatus, PendingBatchInfo
 from feud.core.ci_manager import CIManager
 from feud.core.config import FeudConfig
 from feud.core.context_manager import ContextManager, ContextStatus
@@ -293,9 +294,10 @@ class VDDOrchestrator:
                     continue
 
                 tick_count += 1
-                if tick_count % 10 == 1:  # Log every 10th tick
+                # Log every 300 ticks (~30 seconds since tick sleeps 0.1s)
+                if tick_count % 300 == 1:
                     progress = self.scheduler.get_progress()
-                    log(f"Tick {tick_count}: {progress['reviewed']}/{progress['total']} complete, builder_busy={self.scheduler.builder_busy}")
+                    log(f"Progress: {progress['reviewed']}/{progress['total']} steps complete")
 
                 await self._tick()
 
@@ -431,11 +433,51 @@ class VDDOrchestrator:
         # Get context
         context = self.context_mgr.get_builder_context(step)
 
-        # Execute step
-        result = await self.builder_agent.execute_step(context)
+        # Set step context on builder for batch recovery tracking
+        self.builder_agent.set_step_context(step_id, phase="analyze")
+
+        # Phase 1: Builder analyzes the step
+        log(f"Phase 1: Builder analyzing step...")
+        analysis = await self.builder_agent.analyze_step(context)
+        proposed_files = analysis.get("proposed_files", [])
+        complexity = analysis.get("complexity", "medium")
+        log(f"Analysis: {len(proposed_files)} files, complexity={complexity}")
+
+        # Record analysis metrics
+        if "metrics" in analysis:
+            self._record_agent_metrics(AgentMetrics(
+                agent_type="builder",
+                model=self.config.models.builder,
+                input_tokens=analysis["metrics"].get("input_tokens", 0),
+                output_tokens=analysis["metrics"].get("output_tokens", 0),
+                success=True,
+            ), step_id)
+
+        # Phase 2: Planner creates sub-tasks if needed
+        sub_tasks = []
+        if len(proposed_files) > 3 or complexity == "high":
+            self.planning_agent.set_step_context(step_id, phase="plan_subtasks")
+            log(f"Phase 2: Planner creating sub-tasks...")
+            sub_tasks, planner_metrics = await self.planning_agent.create_sub_tasks(
+                step, analysis, max_files_per_task=3
+            )
+            self.planning_agent.clear_step_context()
+            self._record_agent_metrics(planner_metrics, step_id)
+            if sub_tasks:
+                log(f"Created {len(sub_tasks)} sub-tasks")
+
+        # Phase 3: Builder executes (with or without sub-tasks)
+        self.builder_agent.set_step_context(step_id, phase="execute")
+        log(f"Phase 3: Builder executing {'with ' + str(len(sub_tasks)) + ' sub-tasks' if sub_tasks else 'directly'}...")
+        result = await self.builder_agent.execute_step(context, sub_tasks=sub_tasks if sub_tasks else None)
+
+        # Clear step context now that execution is done
+        self.builder_agent.clear_step_context()
 
         # Record builder metrics
         self._record_agent_metrics(result.metrics, step_id)
+
+        log(f"Execution result: success={result.success}, files={len(result.file_changes)}, error={result.error}")
 
         if result.success:
             # Apply file changes
@@ -449,6 +491,9 @@ class VDDOrchestrator:
 
             if not modified_files:
                 log("WARNING: No files to commit - builder produced no file changes")
+                log("This may indicate the response was truncated. Marking step as failed for retry.")
+                self.scheduler.on_ci_failed(step_id, "No files produced - response may have been truncated")
+                return
 
             # Create commit
             commit_hash = self.git_mgr.create_commit(
@@ -477,6 +522,7 @@ class VDDOrchestrator:
 
         else:
             # Builder failed
+            log(f"Builder failed: {result.error}")
             self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
 
     async def _process_spec_changes(
@@ -716,6 +762,60 @@ class VDDOrchestrator:
 
         return state
 
+    async def _recover_pending_batches(self, log: Callable[[str], None]) -> None:
+        """
+        Check for and recover any pending batches from a previous run.
+
+        This is called during resume to handle batches that were submitted
+        but not completed before the daemon stopped.
+        """
+        if not self._batch_client:
+            return
+
+        pending_batches = self._batch_client.get_pending_batches()
+        if not pending_batches:
+            return
+
+        log(f"Found {len(pending_batches)} pending batch(es) from previous run")
+
+        for pending in pending_batches:
+            log(f"  Checking batch {pending.api_batch_id} for step {pending.step_id} ({pending.phase})...")
+
+            try:
+                # Try to recover results from Anthropic
+                results = await self._batch_client.recover_batch(pending.api_batch_id)
+
+                if results is None:
+                    # Still processing - log and leave pending
+                    log(f"    Batch still processing on Anthropic's servers")
+                    log(f"    Will continue waiting (submitted {pending.submitted_at})")
+                else:
+                    # Batch completed! Log the recovery
+                    result = results.get(pending.custom_id)
+                    if result and result.success:
+                        log(f"    ✓ Batch completed! Recovered result for {pending.custom_id}")
+                        log(f"      Tokens: {result.input_tokens} in / {result.output_tokens} out")
+
+                        # Cache the recovered result so the step can use it
+                        self._batch_client.cache_recovered_result(
+                            pending.step_id,
+                            pending.phase,
+                            result,
+                        )
+                        log(f"    Cached result for {pending.step_id}/{pending.phase} - will be used when step runs")
+
+                        # Clear the pending batch since we recovered it
+                        self._batch_client.clear_pending_batch(pending.api_batch_id)
+                    else:
+                        error = result.error if result else "No result found"
+                        log(f"    ✗ Batch failed: {error}")
+                        self._batch_client.clear_pending_batch(pending.api_batch_id)
+
+            except Exception as e:
+                log(f"    ✗ Could not recover batch: {e}")
+                # Clear the pending batch to avoid repeated failures
+                self._batch_client.clear_pending_batch(pending.api_batch_id)
+
     async def resume_from_plan(self, on_progress: Optional[Callable[[str], None]] = None) -> ProjectResult:
         """
         Resume orchestration from a saved build plan.
@@ -746,6 +846,10 @@ class VDDOrchestrator:
             self.config.batching,
         )
 
+        # Check for pending batches from previous run
+        if self._batch_client:
+            await self._recover_pending_batches(log)
+
         # TODO: Restore step statuses from history/database
         # For now, we start fresh but with the existing plan
 
@@ -761,9 +865,10 @@ class VDDOrchestrator:
                     continue
 
                 tick_count += 1
-                if tick_count % 10 == 1:
+                # Log every 300 ticks (~30 seconds)
+                if tick_count % 300 == 1:
                     progress = self.scheduler.get_progress()
-                    log(f"Tick {tick_count}: {progress['reviewed']}/{progress['total']} complete")
+                    log(f"Progress: {progress['reviewed']}/{progress['total']} steps complete")
 
                 await self._tick()
 

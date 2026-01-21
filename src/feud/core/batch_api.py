@@ -19,6 +19,10 @@ from uuid import uuid4
 
 import anthropic
 
+from feud.core.logging import get_logger
+
+logger = get_logger(__name__)
+
 
 class BatchStatus(str, Enum):
     """Status of a batch."""
@@ -64,6 +68,23 @@ class Batch:
     created_at: datetime = field(default_factory=datetime.now)
     completed_at: Optional[datetime] = None
     error: Optional[str] = None
+
+
+@dataclass
+class PendingBatchInfo:
+    """
+    Information about a pending batch for recovery purposes.
+
+    Stored when a batch is submitted so it can be recovered if the daemon
+    restarts before the batch completes.
+    """
+    api_batch_id: str  # Anthropic's batch ID (e.g., 'msgbatch_...')
+    batch_id: str  # Our internal batch ID
+    step_id: str  # The step this batch is for
+    phase: str  # Phase: 'analyze', 'execute', 'review', etc.
+    agent_type: str  # Agent that submitted: 'builder', 'planner', 'adversary'
+    custom_id: str  # The custom_id used in the request
+    submitted_at: datetime = field(default_factory=datetime.now)
 
 
 class BatchAPIClient:
@@ -117,9 +138,17 @@ class BatchAPIClient:
         # Active batches
         self._batches: dict[str, Batch] = {}
 
-        # Load any persisted batches
+        # Pending batch tracking for recovery
+        self._pending_batches: dict[str, PendingBatchInfo] = {}
+
+        # Recovered results cache: (step_id, phase) -> BatchResult
+        # Used to avoid re-running batches that completed while daemon was down
+        self._recovered_results: dict[tuple[str, str], BatchResult] = {}
+
+        # Load any persisted batches and pending info
         if storage_dir:
             self._load_batches()
+            self._load_pending_batches()
 
     def add_request(
         self,
@@ -161,9 +190,19 @@ class BatchAPIClient:
         """Get the number of requests pending in the current batch."""
         return len(self._current_requests)
 
-    async def submit_batch(self) -> str:
+    async def submit_batch(
+        self,
+        step_id: Optional[str] = None,
+        phase: Optional[str] = None,
+        agent_type: Optional[str] = None,
+    ) -> str:
         """
         Submit the current batch of requests.
+
+        Args:
+            step_id: Optional step ID for recovery tracking
+            phase: Optional phase name ('analyze', 'execute', 'review')
+            agent_type: Optional agent type ('builder', 'planner', 'adversary')
 
         Returns:
             Batch ID for tracking
@@ -194,12 +233,29 @@ class BatchAPIClient:
                 }
             })
 
+        # Get custom_id from first request for tracking
+        custom_id = self._current_requests[0].custom_id if self._current_requests else ""
+
         try:
-            # Submit to Anthropic Batch API
-            response = self.client.batches.create(requests=api_requests)
+            # Submit to Anthropic Message Batches API
+            # Note: batches is under client.messages.batches
+            response = self.client.messages.batches.create(requests=api_requests)
 
             batch.api_batch_id = response.id
             batch.status = BatchStatus.SUBMITTED
+
+            # Track pending batch for recovery if step context provided
+            if step_id and phase and agent_type:
+                pending_info = PendingBatchInfo(
+                    api_batch_id=response.id,
+                    batch_id=batch_id,
+                    step_id=step_id,
+                    phase=phase,
+                    agent_type=agent_type,
+                    custom_id=custom_id,
+                )
+                self._pending_batches[response.id] = pending_info
+                self._save_pending_batch(pending_info)
 
         except Exception as e:
             batch.status = BatchStatus.FAILED
@@ -236,7 +292,7 @@ class BatchAPIClient:
 
         # Poll Anthropic API for status
         try:
-            response = self.client.batches.retrieve(batch.api_batch_id)
+            response = self.client.messages.batches.retrieve(batch.api_batch_id)
 
             if response.processing_status == "ended":
                 # Batch completed - fetch results
@@ -257,8 +313,8 @@ class BatchAPIClient:
     async def wait_for_results(
         self,
         batch_id: str,
-        poll_interval: float = 10.0,
-        timeout: float = 3600.0,
+        poll_interval: float = 30.0,
+        timeout: float = 86400.0,  # 24 hours (Anthropic batch limit)
         on_progress: Optional[Callable[[Batch], None]] = None,
     ) -> dict[str, BatchResult]:
         """
@@ -299,7 +355,7 @@ class BatchAPIClient:
         """Fetch results for a completed batch."""
         try:
             # Stream results from the API
-            results_stream = self.client.batches.results(batch.api_batch_id)
+            results_stream = self.client.messages.batches.results(batch.api_batch_id)
 
             for result in results_stream:
                 custom_id = result.custom_id
@@ -407,3 +463,256 @@ class BatchAPIClient:
             except Exception:
                 # Skip corrupted batch files
                 pass
+
+    async def recover_batch(self, api_batch_id: str) -> Optional[dict[str, BatchResult]]:
+        """
+        Recover results from an Anthropic batch by its API batch ID.
+
+        Use this to retrieve results when the daemon was offline when a batch completed,
+        or to check on a batch that may have finished.
+
+        Args:
+            api_batch_id: The Anthropic batch ID (e.g., 'msgbatch_...')
+
+        Returns:
+            Dict of results if batch is complete, None if still processing
+
+        Raises:
+            Exception if batch failed or expired
+        """
+        try:
+            # Get batch status from Anthropic
+            response = self.client.messages.batches.retrieve(api_batch_id)
+
+            if response.processing_status == "in_progress":
+                logger.info("batch_recovery_in_progress", api_batch_id=api_batch_id)
+                return None
+
+            if response.processing_status == "ended":
+                # Fetch results
+                logger.info("batch_recovery_complete", api_batch_id=api_batch_id)
+                results: dict[str, BatchResult] = {}
+
+                results_stream = self.client.messages.batches.results(api_batch_id)
+                for result in results_stream:
+                    custom_id = result.custom_id
+
+                    if result.result.type == "succeeded":
+                        message = result.result.message
+                        content = ""
+                        for block in message.content:
+                            if hasattr(block, "text"):
+                                content += block.text
+
+                        results[custom_id] = BatchResult(
+                            custom_id=custom_id,
+                            success=True,
+                            content=content,
+                            input_tokens=message.usage.input_tokens,
+                            output_tokens=message.usage.output_tokens,
+                            stop_reason=message.stop_reason,
+                        )
+                    else:
+                        results[custom_id] = BatchResult(
+                            custom_id=custom_id,
+                            success=False,
+                            error=str(result.result.error) if hasattr(result.result, "error") else "Unknown error",
+                        )
+
+                return results
+
+            # Handle failed/cancelled/expired status
+            raise Exception(f"Batch {api_batch_id} status: {response.processing_status}")
+
+        except anthropic.NotFoundError:
+            raise Exception(f"Batch {api_batch_id} not found (may have expired)")
+
+    def list_api_batches(self, limit: int = 20) -> list[dict]:
+        """
+        List recent batches from the Anthropic API.
+
+        Useful for finding batches that may have completed while the daemon was offline.
+
+        Args:
+            limit: Maximum number of batches to retrieve
+
+        Returns:
+            List of batch info dicts with id, status, created_at, etc.
+        """
+        batches = []
+        for batch in self.client.messages.batches.list(limit=limit):
+            batches.append({
+                "id": batch.id,
+                "processing_status": batch.processing_status,
+                "created_at": batch.created_at.isoformat() if batch.created_at else None,
+                "ended_at": batch.ended_at.isoformat() if batch.ended_at else None,
+                "request_counts": {
+                    "processing": batch.request_counts.processing,
+                    "succeeded": batch.request_counts.succeeded,
+                    "errored": batch.request_counts.errored,
+                    "canceled": batch.request_counts.canceled,
+                    "expired": batch.request_counts.expired,
+                } if batch.request_counts else None,
+            })
+        return batches
+
+    # =========================================================================
+    # PENDING BATCH TRACKING FOR RECOVERY
+    # =========================================================================
+
+    def _save_pending_batch(self, info: PendingBatchInfo) -> None:
+        """Persist pending batch info to disk."""
+        if not self.storage_dir:
+            return
+
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        pending_file = self.storage_dir / "pending_batches.json"
+
+        # Load existing pending batches
+        pending_data = {}
+        if pending_file.exists():
+            try:
+                with open(pending_file) as f:
+                    pending_data = json.load(f)
+            except Exception:
+                pending_data = {}
+
+        # Add/update this batch
+        pending_data[info.api_batch_id] = {
+            "api_batch_id": info.api_batch_id,
+            "batch_id": info.batch_id,
+            "step_id": info.step_id,
+            "phase": info.phase,
+            "agent_type": info.agent_type,
+            "custom_id": info.custom_id,
+            "submitted_at": info.submitted_at.isoformat(),
+        }
+
+        with open(pending_file, "w") as f:
+            json.dump(pending_data, f, indent=2)
+
+    def _load_pending_batches(self) -> None:
+        """Load pending batch info from disk."""
+        if not self.storage_dir:
+            return
+
+        pending_file = self.storage_dir / "pending_batches.json"
+        if not pending_file.exists():
+            return
+
+        try:
+            with open(pending_file) as f:
+                pending_data = json.load(f)
+
+            for api_batch_id, data in pending_data.items():
+                self._pending_batches[api_batch_id] = PendingBatchInfo(
+                    api_batch_id=data["api_batch_id"],
+                    batch_id=data["batch_id"],
+                    step_id=data["step_id"],
+                    phase=data["phase"],
+                    agent_type=data["agent_type"],
+                    custom_id=data["custom_id"],
+                    submitted_at=datetime.fromisoformat(data["submitted_at"]),
+                )
+        except Exception:
+            # Skip corrupted pending file
+            pass
+
+    def clear_pending_batch(self, api_batch_id: str) -> None:
+        """
+        Clear a pending batch after it has been recovered or completed.
+
+        Args:
+            api_batch_id: The Anthropic batch ID to clear
+        """
+        # Remove from memory
+        self._pending_batches.pop(api_batch_id, None)
+
+        # Remove from disk
+        if not self.storage_dir:
+            return
+
+        pending_file = self.storage_dir / "pending_batches.json"
+        if not pending_file.exists():
+            return
+
+        try:
+            with open(pending_file) as f:
+                pending_data = json.load(f)
+
+            pending_data.pop(api_batch_id, None)
+
+            with open(pending_file, "w") as f:
+                json.dump(pending_data, f, indent=2)
+        except Exception:
+            pass
+
+    def get_pending_batches(self) -> list[PendingBatchInfo]:
+        """
+        Get all pending batches that may need recovery.
+
+        Returns:
+            List of PendingBatchInfo for batches that haven't been completed
+        """
+        return list(self._pending_batches.values())
+
+    def get_pending_batch_for_step(self, step_id: str) -> Optional[PendingBatchInfo]:
+        """
+        Get pending batch info for a specific step.
+
+        Args:
+            step_id: The step ID to look up
+
+        Returns:
+            PendingBatchInfo if there's a pending batch for this step, None otherwise
+        """
+        for info in self._pending_batches.values():
+            if info.step_id == step_id:
+                return info
+        return None
+
+    def cache_recovered_result(
+        self,
+        step_id: str,
+        phase: str,
+        result: BatchResult,
+    ) -> None:
+        """
+        Cache a recovered batch result for later use.
+
+        When a batch completes while the daemon is down, we recover the result
+        and cache it here so the step doesn't need to be re-run.
+
+        Args:
+            step_id: The step this result is for
+            phase: The phase ('analyze', 'execute', etc.)
+            result: The recovered BatchResult
+        """
+        key = (step_id, phase)
+        self._recovered_results[key] = result
+        logger.info("batch_result_cached", step_id=step_id, phase=phase)
+
+    def get_recovered_result(
+        self,
+        step_id: Optional[str],
+        phase: Optional[str],
+    ) -> Optional[BatchResult]:
+        """
+        Get a cached recovered result if available.
+
+        Args:
+            step_id: The step ID
+            phase: The phase name
+
+        Returns:
+            BatchResult if we have a cached result, None otherwise
+        """
+        if not step_id or not phase:
+            return None
+        key = (step_id, phase)
+        return self._recovered_results.get(key)
+
+    def clear_recovered_result(self, step_id: str, phase: str) -> None:
+        """Clear a cached recovered result after it's been used."""
+        key = (step_id, phase)
+        self._recovered_results.pop(key, None)

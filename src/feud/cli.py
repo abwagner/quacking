@@ -22,10 +22,12 @@ from rich.tree import Tree
 
 from feud.core.config import FeudConfig, load_config
 from feud.core.escalation_handler import EscalationHandler
+from feud.core.logging import configure_logging, get_logger
 from feud.core.orchestrator import VDDOrchestrator, OrchestratorError
 
 
 console = Console()
+logger = get_logger(__name__)
 
 
 # ============================================================================
@@ -35,8 +37,10 @@ console = Console()
 @click.group()
 @click.version_option(version="0.1.0", prog_name="feud")
 @click.option("--config", "-c", type=click.Path(), help="Path to config file")
+@click.option("--log-level", "-l", type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"]), default="INFO", help="Log level")
+@click.option("--log-dir", type=click.Path(), help="Directory for log files (defaults to .feud/logs)")
 @click.pass_context
-def main(ctx: click.Context, config: Optional[str]) -> None:
+def main(ctx: click.Context, config: Optional[str], log_level: str, log_dir: Optional[str]) -> None:
     """
     Feud - Verification-Driven Development Framework.
 
@@ -44,6 +48,10 @@ def main(ctx: click.Context, config: Optional[str]) -> None:
     implementations match their specifications.
     """
     ctx.ensure_object(dict)
+
+    # Configure logging
+    log_path = Path(log_dir) if log_dir else Path.cwd() / ".feud" / "logs"
+    configure_logging(log_dir=log_path, level=log_level)
 
     if config:
         ctx.obj["config_path"] = Path(config)

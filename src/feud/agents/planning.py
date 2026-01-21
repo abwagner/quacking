@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from feud.agents.base import Agent, AgentError, AgentMetrics
+from feud.core.logging import get_logger
 from feud.core.models import (
     BuildPlan,
     BuildStep,
@@ -24,6 +25,8 @@ from feud.core.models import (
     HookConfig,
     RunnerConfig,
 )
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -299,3 +302,132 @@ Respond ONLY with the JSON object, no additional text."""
 
 """
         return header + "\n".join(result_lines)
+
+    async def create_sub_tasks(
+        self,
+        step: BuildStep,
+        builder_analysis: dict,
+        max_files_per_task: int = 3,
+    ) -> tuple[list[dict], AgentMetrics]:
+        """
+        Create sub-tasks from Builder's step analysis.
+
+        Takes the Builder's proposed approach and chunks it into
+        manageable sub-tasks that can be executed without hitting
+        token limits.
+
+        Args:
+            step: The build step being chunked
+            builder_analysis: Analysis from Builder.analyze_step()
+            max_files_per_task: Maximum files per sub-task
+
+        Returns:
+            Tuple of (sub_tasks list, metrics)
+        """
+        proposed_files = builder_analysis.get("proposed_files", [])
+        complexity = builder_analysis.get("complexity", "medium")
+
+        # For low complexity or few files, no chunking needed
+        if complexity == "low" or len(proposed_files) <= max_files_per_task:
+            logger.debug(
+                "planner_no_chunking_needed",
+                step_id=step.step_id,
+                file_count=len(proposed_files),
+                complexity=complexity,
+            )
+            return [], AgentMetrics(agent_type="planning", model=self.model)
+
+        logger.info("planner_creating_subtasks", step_id=step.step_id, file_count=len(proposed_files))
+
+        prompt = self._build_sub_task_prompt(step, builder_analysis, max_files_per_task)
+        response, metrics = await self.invoke(prompt)
+
+        try:
+            data = self._parse_json_response(response)
+            sub_tasks = data.get("sub_tasks", [])
+            logger.info("planner_subtasks_created", step_id=step.step_id, subtask_count=len(sub_tasks))
+            return sub_tasks, metrics
+        except AgentError:
+            # Fallback: simple chunking by file count
+            logger.warning("planner_fallback_chunking", step_id=step.step_id)
+            sub_tasks = self._simple_chunk_files(proposed_files, max_files_per_task, step.step_id)
+            return sub_tasks, metrics
+
+    def _build_sub_task_prompt(
+        self,
+        step: BuildStep,
+        builder_analysis: dict,
+        max_files_per_task: int,
+    ) -> str:
+        """Build prompt for sub-task creation."""
+        proposed_files = builder_analysis.get("proposed_files", [])
+        dependencies = builder_analysis.get("dependencies", {})
+
+        prompt_parts = [
+            f"# Create Sub-Tasks for Step: {step.step_id}",
+            "",
+            f"## Step Description",
+            step.description,
+            "",
+            f"## Builder's Understanding",
+            builder_analysis.get("understanding", ""),
+            "",
+            f"## Proposed Files ({len(proposed_files)} total)",
+        ]
+
+        for f in proposed_files:
+            path = f.get("path", "")
+            desc = f.get("description", "")
+            lines = f.get("estimated_lines", "?")
+            prompt_parts.append(f"- `{path}`: {desc} (~{lines} lines)")
+
+        if dependencies:
+            prompt_parts.extend([
+                "",
+                "## File Dependencies",
+                json.dumps(dependencies, indent=2),
+            ])
+
+        prompt_parts.extend([
+            "",
+            f"## Instructions",
+            f"Chunk these files into sub-tasks with at most {max_files_per_task} files each.",
+            "",
+            "Respond with JSON containing:",
+            "- `sub_tasks`: Array of sub-tasks, each with:",
+            "  - `id`: Sub-task identifier (e.g., 'sub-1')",
+            "  - `description`: What this sub-task accomplishes",
+            "  - `files`: Array of file objects, each with `path`, `action`, `description`",
+            "  - `depends_on`: Array of sub-task IDs this depends on",
+            "",
+            "Example file object format:",
+            '  {"path": "backend/main.py", "action": "create", "description": "FastAPI app entry"}',
+            "",
+            "Guidelines:",
+            "- Group related files together (e.g., model + its tests)",
+            "- Respect dependencies (base classes before derived)",
+            "- Keep sub-tasks independently testable when possible",
+            "- Order sub-tasks by dependency (independent ones first)",
+            "",
+            "Respond ONLY with the JSON object.",
+        ])
+
+        return "\n".join(prompt_parts)
+
+    def _simple_chunk_files(
+        self,
+        proposed_files: list[dict],
+        max_files_per_task: int,
+        step_id: str,
+    ) -> list[dict]:
+        """Simple fallback chunking by file count."""
+        sub_tasks = []
+        for i in range(0, len(proposed_files), max_files_per_task):
+            chunk = proposed_files[i:i + max_files_per_task]
+            sub_tasks.append({
+                "id": f"{step_id}-sub-{len(sub_tasks)+1}",
+                "description": f"Files {i+1}-{i+len(chunk)}",
+                "files": chunk,
+                "depends_on": [sub_tasks[-1]["id"]] if sub_tasks else [],
+            })
+        return sub_tasks

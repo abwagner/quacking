@@ -15,7 +15,7 @@ Feud implements a novel development methodology where:
 5. A **Spec Manager** transforms findings into feedback without revealing canonical secrets, and manages Builder Spec updates throughout the process
 6. The loop continues until all steps pass adversarial review
 
-This adversarial approach catches issues that traditional development misses—the Builder must *discover* correct behavior through testing, not by reading the answer key.
+This adversarial approach imitates the separation of roles in mature development processes, with the goal of improving both correctness and cost efficiency.
 
 ## Installation
 

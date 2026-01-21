@@ -18,6 +18,9 @@ from typing import Any, Optional
 import anthropic
 
 from feud.core.config import get_model_pricing, calculate_cost, CLAUDE_OPUS_4_5
+from feud.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class AgentError(Exception):
@@ -102,6 +105,29 @@ class Agent(ABC):
 
         # Pending batch requests (custom_id -> callback data)
         self._pending_batch_requests: dict[str, dict] = {}
+
+        # Current step context for batch recovery tracking
+        self._current_step_id: Optional[str] = None
+        self._current_phase: Optional[str] = None
+
+    def set_step_context(self, step_id: Optional[str], phase: Optional[str] = None) -> None:
+        """
+        Set the current step context for batch recovery tracking.
+
+        Call this before invoking the agent so batch submissions can be tracked
+        for recovery if the daemon restarts.
+
+        Args:
+            step_id: The step ID being processed
+            phase: The phase name ('analyze', 'execute', 'review', etc.)
+        """
+        self._current_step_id = step_id
+        self._current_phase = phase
+
+    def clear_step_context(self) -> None:
+        """Clear the step context after processing is complete."""
+        self._current_step_id = None
+        self._current_phase = None
 
     @abstractmethod
     def _default_system_prompt(self) -> str:
@@ -281,7 +307,12 @@ class Agent(ABC):
             )
             raise AgentError(f"Batch request failed: {result.error}")
 
-    async def invoke(self, user_message: str) -> tuple[str, AgentMetrics]:
+    async def invoke(
+        self,
+        user_message: str,
+        step_id: Optional[str] = None,
+        phase: Optional[str] = None,
+    ) -> tuple[str, AgentMetrics]:
         """
         Invoke the agent with a user message.
 
@@ -292,13 +323,19 @@ class Agent(ABC):
 
         Args:
             user_message: The user's message
+            step_id: Optional step ID for batch recovery tracking (uses set_step_context if not provided)
+            phase: Optional phase name for batch recovery (uses set_step_context if not provided)
 
         Returns:
             Tuple of (response_text, metrics)
         """
+        # Use step context from instance if not provided
+        effective_step_id = step_id or self._current_step_id
+        effective_phase = phase or self._current_phase
+
         # Use batch mode if enabled
         if self.use_batch_api:
-            return await self._invoke_via_batch(user_message)
+            return await self._invoke_via_batch(user_message, step_id=effective_step_id, phase=effective_phase)
 
         return await self._invoke_streaming(user_message)
 
@@ -345,11 +382,21 @@ class Agent(ABC):
 
             raise AgentError(str(e))
 
-    async def _invoke_via_batch(self, user_message: str) -> tuple[str, AgentMetrics]:
+    async def _invoke_via_batch(
+        self,
+        user_message: str,
+        step_id: Optional[str] = None,
+        phase: Optional[str] = None,
+    ) -> tuple[str, AgentMetrics]:
         """
         Invoke using the Batch API for 50% cost savings.
 
         Submits a single-request batch and polls for completion.
+
+        Args:
+            user_message: The user's message
+            step_id: Optional step ID for batch recovery tracking
+            phase: Optional phase name for batch recovery
         """
         import uuid
 
@@ -357,6 +404,29 @@ class Agent(ABC):
             raise AgentError("Batch client not configured but batch mode is enabled")
 
         start_time = datetime.now()
+
+        # Check if we have a cached recovered result for this step/phase
+        cached_result = self.batch_client.get_recovered_result(step_id, phase)
+        if cached_result:
+            logger.info("batch_using_cached_result", step_id=step_id, phase=phase, agent_type=self.agent_type)
+
+            # Clear the cache since we're using it
+            self.batch_client.clear_recovered_result(step_id, phase)
+
+            # Process the cached result (need a custom_id for process_batch_result)
+            custom_id = f"{self.agent_type}-recovered"
+
+            # Add user message to history before processing result
+            self.messages.append(Message(role="user", content=user_message))
+
+            # Process the result
+            response, metrics = self.process_batch_result(custom_id, cached_result)
+
+            # Batch API has 50% discount
+            metrics.cost = metrics.cost * 0.5
+
+            return response, metrics
+
         custom_id = f"{self.agent_type}-{uuid.uuid4().hex[:8]}"
 
         # Note: Don't add user message here - queue_for_batch adds it to the
@@ -367,15 +437,26 @@ class Agent(ABC):
         self.queue_for_batch(custom_id, user_message)
 
         try:
-            # Submit the batch
-            batch_id = await self.batch_client.submit_batch()
+            # Submit the batch with step context for recovery
+            logger.info("batch_submitting", agent_type=self.agent_type, step_id=step_id, phase=phase)
+            batch_id = await self.batch_client.submit_batch(
+                step_id=step_id,
+                phase=phase,
+                agent_type=self.agent_type,
+            )
+            logger.info("batch_submitted", batch_id=batch_id, agent_type=self.agent_type)
 
-            # Wait for results (single request should complete quickly)
+            # Wait for results
+            def on_progress(batch):
+                logger.info("batch_status", batch_id=batch_id, status=batch.status.value)
+
             results = await self.batch_client.wait_for_results(
                 batch_id,
-                poll_interval=5.0,  # Poll every 5 seconds
-                timeout=600.0,  # 10 minute timeout
+                poll_interval=30.0,  # Poll every 30 seconds
+                timeout=86400.0,  # 24 hour timeout (batches can take up to 24h)
+                on_progress=on_progress,
             )
+            logger.info("batch_results_received", batch_id=batch_id, agent_type=self.agent_type)
 
             # Get our result
             result = results.get(custom_id)
@@ -387,6 +468,11 @@ class Agent(ABC):
 
             # Batch API has 50% discount
             metrics.cost = metrics.cost * 0.5
+
+            # Clear pending batch tracking since we completed successfully
+            batch_obj = self.batch_client._batches.get(batch_id)
+            if batch_obj and batch_obj.api_batch_id:
+                self.batch_client.clear_pending_batch(batch_obj.api_batch_id)
 
             return response, metrics
 

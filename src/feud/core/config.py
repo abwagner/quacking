@@ -140,7 +140,7 @@ class PlanningAgentConfig:
 @dataclass
 class BuilderAgentConfig:
     """Configuration for the Builder Agent."""
-    max_tokens_per_step: int = 16000  # Opus 4 max is 32000
+    max_tokens_per_step: int = 16000  # Per-chunk limit; complex steps use multiple chunks
     temperature: float = 0.7
     max_retries: int = 3
 
