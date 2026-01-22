@@ -311,7 +311,7 @@ class TestOrchestrationFlow:
 
         # Setup builder mock
         mock_builder = MagicMock()
-        async def mock_execute_step(context):
+        async def mock_execute_step(context, sub_tasks=None):
             step_id = context.current_step.step_id
             data = create_mock_builder_response(step_id)
             from feud.agents.builder import BuilderOutput
@@ -344,6 +344,14 @@ class TestOrchestrationFlow:
                 success=True,
             )
         mock_builder.execute_step = mock_execute_step
+        # Mock analyze_step for chunked workflow
+        async def mock_analyze_step(context):
+            return {
+                "understanding": "Mock analysis",
+                "proposed_files": [],
+                "complexity": "low",
+            }
+        mock_builder.analyze_step = mock_analyze_step
         # Create a proper mock for apply_file_changes that works as instance method
         def mock_apply_file_changes(changes, project_path):
             for change in changes:
@@ -496,6 +504,11 @@ class TestOrchestrationFlow:
             ),
             success=True,
         ))
+        mock_builder.analyze_step = AsyncMock(return_value={
+            "understanding": "Mock analysis",
+            "proposed_files": [],
+            "complexity": "low",
+        })
 
         def apply_changes(changes, path):
             for c in changes:
@@ -693,6 +706,11 @@ class TestErrorRecovery:
             success=False,
             error="API error",
         ))
+        mock_builder.analyze_step = AsyncMock(return_value={
+            "understanding": "Mock analysis",
+            "proposed_files": [],
+            "complexity": "low",
+        })
         orchestrator._builder_agent = mock_builder
 
         plan_result = await orchestrator._run_planning(sample_spec)

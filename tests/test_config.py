@@ -9,9 +9,9 @@ from feud.core.config import (
     ModelConfig,
     BatchingConfig,
     load_config,
-    CLAUDE_OPUS_4,
-    CLAUDE_SONNET_4,
-    CLAUDE_HAIKU_4,
+    CLAUDE_OPUS_4_5,
+    CLAUDE_SONNET_4_5,
+    CLAUDE_HAIKU_4_5,
 )
 
 
@@ -29,16 +29,16 @@ class TestFeudConfig:
 
         assert config.project_id == "test-project"
         # Default models per config.py ModelConfig
-        assert config.models.planning == CLAUDE_OPUS_4
-        assert config.models.builder == CLAUDE_OPUS_4
-        assert config.models.adversary == CLAUDE_SONNET_4
+        assert config.models.planning == CLAUDE_OPUS_4_5
+        assert config.models.builder == CLAUDE_OPUS_4_5
+        assert config.models.adversary == CLAUDE_SONNET_4_5
 
     def test_custom_models(self):
         models = ModelConfig(
-            planning=CLAUDE_SONNET_4,
-            builder=CLAUDE_HAIKU_4,
-            adversary=CLAUDE_SONNET_4,
-            spec_manager=CLAUDE_HAIKU_4,
+            planning=CLAUDE_SONNET_4_5,
+            builder=CLAUDE_HAIKU_4_5,
+            adversary=CLAUDE_SONNET_4_5,
+            spec_manager=CLAUDE_HAIKU_4_5,
         )
 
         config = FeudConfig(
@@ -50,8 +50,8 @@ class TestFeudConfig:
             models=models,
         )
 
-        assert config.models.planning == CLAUDE_SONNET_4
-        assert config.models.builder == CLAUDE_HAIKU_4
+        assert config.models.planning == CLAUDE_SONNET_4_5
+        assert config.models.builder == CLAUDE_HAIKU_4_5
 
     def test_batching_config(self):
         batching = BatchingConfig(
@@ -82,7 +82,7 @@ class TestFeudConfig:
         )
 
         # Check default batching values
-        assert config.batching.max_batch_size == 3
+        assert config.batching.max_batch_size == 5
         assert config.batching.batch_timeout_seconds == 300
         assert config.batching.critical_path_bypass is True
 

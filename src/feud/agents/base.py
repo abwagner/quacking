@@ -147,6 +147,24 @@ class Agent(ABC):
             for m in self.messages
         ]
 
+    def get_conversation_history(self) -> list[dict]:
+        """
+        Get the conversation history for persistence/recovery.
+
+        Returns:
+            List of message dicts with role and content
+        """
+        return self._format_messages()
+
+    def restore_conversation_history(self, history: list[dict]) -> None:
+        """
+        Restore conversation history from persistence.
+
+        Args:
+            history: List of message dicts with role and content
+        """
+        self.messages = [Message(role=m["role"], content=m["content"]) for m in history]
+
     def _calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """Calculate the cost of an API call."""
         return calculate_cost(self.model, input_tokens, output_tokens)
@@ -488,6 +506,148 @@ class Agent(ABC):
             )
 
             raise AgentError(f"Batch invocation failed: {e}")
+
+    async def invoke_batch_parallel(
+        self,
+        requests: list[tuple[str, str]],  # List of (identifier, prompt)
+        step_id: Optional[str] = None,
+        phase: Optional[str] = None,
+    ) -> dict[str, tuple[str, AgentMetrics]]:
+        """
+        Invoke multiple requests in parallel using the Batch API.
+
+        This is more cost-efficient than sequential invokes when generating
+        multiple independent outputs (e.g., multiple files in a sub-task).
+
+        Args:
+            requests: List of (identifier, prompt) tuples
+            step_id: Optional step ID for batch recovery tracking
+            phase: Optional phase name for batch recovery
+
+        Returns:
+            Dict mapping identifier to (response_text, metrics)
+
+        Raises:
+            AgentError: If batch mode is not enabled or batch fails
+        """
+        import uuid
+
+        if not self.batch_client:
+            raise AgentError("Batch client not configured - cannot use parallel batching")
+
+        if not requests:
+            return {}
+
+        # If only one request, use regular invoke
+        if len(requests) == 1:
+            identifier, prompt = requests[0]
+            response, metrics = await self.invoke(prompt, step_id=step_id, phase=phase)
+            return {identifier: (response, metrics)}
+
+        start_time = datetime.now()
+
+        # Generate custom IDs and queue all requests
+        custom_id_map = {}  # custom_id -> identifier
+        for identifier, prompt in requests:
+            custom_id = f"{self.agent_type}-{identifier}-{uuid.uuid4().hex[:6]}"
+            custom_id_map[custom_id] = identifier
+
+            # Build messages for this request (without modifying conversation history)
+            messages = self._format_messages() + [{"role": "user", "content": prompt}]
+
+            self.batch_client.add_request(
+                custom_id=custom_id,
+                model=self.model,
+                system=self.system_prompt,
+                messages=messages,
+                max_tokens=self.max_tokens,
+                temperature=self.temperature,
+                metadata={
+                    "agent_type": self.agent_type,
+                    "identifier": identifier,
+                },
+            )
+
+        try:
+            # Submit the batch
+            logger.info(
+                "batch_parallel_submitting",
+                agent_type=self.agent_type,
+                request_count=len(requests),
+                step_id=step_id,
+                phase=phase,
+            )
+            batch_id = await self.batch_client.submit_batch(
+                step_id=step_id,
+                phase=f"{phase}_parallel" if phase else "parallel",
+                agent_type=self.agent_type,
+            )
+            logger.info("batch_parallel_submitted", batch_id=batch_id, request_count=len(requests))
+
+            # Wait for results
+            def on_progress(batch):
+                logger.debug("batch_parallel_status", batch_id=batch_id, status=batch.status.value)
+
+            results = await self.batch_client.wait_for_results(
+                batch_id,
+                poll_interval=30.0,
+                timeout=86400.0,  # 24 hour timeout
+                on_progress=on_progress,
+            )
+            logger.info("batch_parallel_results_received", batch_id=batch_id, result_count=len(results))
+
+            # Process results and map back to identifiers
+            output = {}
+            total_input_tokens = 0
+            total_output_tokens = 0
+
+            for custom_id, result in results.items():
+                identifier = custom_id_map.get(custom_id)
+                if not identifier:
+                    continue
+
+                if result.success:
+                    total_input_tokens += result.input_tokens
+                    total_output_tokens += result.output_tokens
+
+                    # Create per-request metrics (with 50% batch discount)
+                    metrics = AgentMetrics(
+                        agent_type=self.agent_type,
+                        model=self.model,
+                        input_tokens=result.input_tokens,
+                        output_tokens=result.output_tokens,
+                        duration_seconds=0,
+                        cost=self._calculate_cost(result.input_tokens, result.output_tokens) * 0.5,
+                        success=True,
+                    )
+                    output[identifier] = (result.content, metrics)
+                else:
+                    # Include failed results with error
+                    metrics = AgentMetrics(
+                        agent_type=self.agent_type,
+                        model=self.model,
+                        success=False,
+                        error=result.error,
+                    )
+                    output[identifier] = ("", metrics)
+                    logger.warning("batch_parallel_request_failed", identifier=identifier, error=result.error)
+
+            # Update agent totals
+            self.total_input_tokens += total_input_tokens
+            self.total_output_tokens += total_output_tokens
+            self.invocation_count += len(requests)
+
+            # Clear pending batch tracking
+            batch_obj = self.batch_client._batches.get(batch_id)
+            if batch_obj and batch_obj.api_batch_id:
+                self.batch_client.clear_pending_batch(batch_obj.api_batch_id)
+
+            return output
+
+        except Exception as e:
+            duration = (datetime.now() - start_time).total_seconds()
+            logger.error("batch_parallel_failed", error=str(e), request_count=len(requests))
+            raise AgentError(f"Batch parallel invocation failed: {e}")
 
     def reset_conversation(self) -> None:
         """Reset the conversation history (for persistent agents)."""

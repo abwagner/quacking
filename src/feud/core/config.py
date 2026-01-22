@@ -159,9 +159,18 @@ class AdversaryConfig:
 
 @dataclass
 class BatchingConfig:
-    """Configuration for adversary review batching."""
+    """
+    Configuration for adversary review batching.
+
+    Batching combines multiple code reviews into a single API call,
+    sharing the canonical spec and system prompt across reviews.
+    This reduces API costs significantly for batched items.
+
+    Default max_batch_size of 5 balances cost savings with context limits.
+    Can be increased to 7 for projects with smaller diffs per step.
+    """
     # Core parameters
-    max_batch_size: int = 3
+    max_batch_size: int = 5  # Increased from 3 for better cost efficiency
     batch_timeout_seconds: int = 300
     min_batch_for_savings: int = 2
 
@@ -171,7 +180,7 @@ class BatchingConfig:
     high_complexity_loc_threshold: int = 500
     different_component_bypass: bool = False
 
-    # Context limits
+    # Context limits (150K tokens supports ~5-7 reviews with typical diffs)
     max_batch_context_tokens: int = 150000
 
 

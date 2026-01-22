@@ -307,7 +307,7 @@ class TestBatchingBypass:
         """Verify batching configuration defaults."""
         config = BatchingConfig()
 
-        assert config.max_batch_size == 3
+        assert config.max_batch_size == 5
         assert config.batch_timeout_seconds == 300
         assert config.critical_path_bypass is True
         assert config.high_complexity_bypass is True

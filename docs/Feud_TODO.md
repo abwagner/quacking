@@ -2,7 +2,7 @@
 
 **Last Updated:** January 21, 2026
 ---
-DO NOT UNDER ANY CIRCUMSTANCES USE THIS IS A CHECKLIST
+DO NOT UNDER ANY CIRCUMSTANCES USE THIS AS A CHECKLIST
 DO NOT ADD CHECKBOXES
 DO NOT LEAVE COMPLETED TASKS ON THIS LIST
 ---
@@ -17,21 +17,9 @@ These will be determined after running the benchmark project:
 
 ## In Progress
 
-### WAL Persistence System
-- Integrate WAL with orchestrator
-- Add `feud resume` CLI command
-- Add `feud wal list` and `feud wal compact` CLI commands
-
 ### Formulas / Skills System
 - Implement `feud formula` CLI commands
 - Integrate formulas with Planning Agent
-
-### Cost Optimization: Caching and Batching
-- **Builder Agent Caching** - Cache system prompts and spec sections (80-90% hit rate, ~$3 savings per project)
-- **Code Adversary Caching** - Cache canonical spec and system prompts (100% hit rate, ~$0.88 savings per project)
-- **Enhanced Review Batching** - Increase batch size to 5-7 when safe, optimize batch composition (~$1.50 savings)
-- **Sub-task Batching** - Batch file generation within Builder steps (evaluate complexity vs ~$2-3 savings)
-- See `Feud_Caching_Batching_Analysis.md` for detailed analysis
 
 ## GUI Improvements
 
@@ -41,68 +29,6 @@ These will be determined after running the benchmark project:
 
 ## Missing Test Coverage
 
-### Unit Tests - Core Modules
-
-#### `batch_api.py` - No tests
-- `BatchAPIClient` class needs unit tests for:
-  - `add_request()` - validates request building and batch size limits
-  - `submit_batch()` - mock API submission and error handling
-  - `get_batch_status()` - status polling logic
-  - `wait_for_results()` - timeout handling, polling interval
-  - `recover_batch()` - batch recovery from API batch ID
-  - `_save_batch()` / `_load_batches()` - persistence round-trip
-  - `_save_pending_batch()` / `_load_pending_batches()` - pending batch tracking
-
-#### `persistence.py` (WAL) - No tests
-- `WriteAheadLog` class needs unit tests for:
-  - `begin_operation()` / `complete_operation()` / `fail_operation()` - state transitions
-  - `get_pending_operations()` - recovery identification
-  - `compact()` - old entry removal while preserving pending
-  - File corruption handling (malformed JSON lines)
-- `PersistentOrchestrator` class needs unit tests for:
-  - Builder step tracking (`begin_builder_step()` / `complete_builder_step()`)
-  - Review tracking (`begin_review()` / `complete_review()`)
-  - Escalation tracking
-  - Recovery state retrieval (`get_builder_state_for_recovery()`)
-
-#### `formula.py` - No tests
-- `Formula` class needs unit tests for:
-  - `load()` - TOML parsing, field mapping, error handling
-  - `validate_variables()` - required variable checking
-  - `render()` - variable substitution with `{{var}}` patterns
-  - `to_build_plan_steps()` - conversion to BuildPlan format
-- `FormulaManager` class needs unit tests for:
-  - `list_formulas()` - discovery from project/user/builtin directories
-  - `get_formula()` - priority ordering (project > user > builtin)
-  - `cook()` - load + validate + render workflow
-  - `apply_ci_config()` - CI configuration merging
-
-#### `git_manager.py` - No tests
-- `GitManager` class needs unit tests for:
-  - `init_repo()` - repository initialization
-  - Basic operations: `commit()`, `add()`, `get_current_commit()`
-  - Diff operations: `get_diff()`, `get_diff_stat()`
-  - File operations: `get_file_at_commit()`, `list_files_in_commit()`
-  - Error handling for non-repo paths, missing commits
-
-#### `ci_manager.py` - No tests
-- `CIManager` class needs unit tests for:
-  - `run_pre_commit_hooks()` - hook execution, blocking behavior
-  - `run_post_commit_runners()` - runner execution, coverage parsing
-  - `_run_command()` - timeout handling, error capture
-  - `_parse_coverage()` - coverage report parsing
-  - `_parse_pytest_output()` - test result parsing
-
-#### `context_manager.py` - Limited tests (only in integration tests)
-- `ContextManager` class needs dedicated unit tests for:
-  - `_verify_isolation()` - Unix permission checking
-  - `save_canonical_spec()` / `get_canonical_spec()` - persistence
-  - `save_builder_spec()` / `get_builder_spec()` - persistence
-  - `get_builder_context()` - context assembly for Builder
-  - `get_code_adversary_context()` - context assembly for Code Adversary
-  - `get_spec_adversary_context()` - context assembly for Spec Adversary
-  - Context token limit warnings
-
 ### Unit Tests - Agents
 
 #### `agents/base.py` - No tests
@@ -111,6 +37,7 @@ These will be determined after running the benchmark project:
   - `queue_for_batch()` - batch request queueing
   - `process_batch_result()` - result processing, metrics tracking
   - `_invoke_via_batch()` - batch mode execution flow
+  - `invoke_batch_parallel()` - parallel batch execution for multiple prompts
   - `_parse_json_response()` - JSON extraction from markdown blocks
   - `_extract_code_blocks()` - code block parsing
   - `checkpoint_state()` / `restore_state()` - state serialization (PersistentAgent)
@@ -118,7 +45,7 @@ These will be determined after running the benchmark project:
 #### `agents/builder.py` - No tests
 - `BuilderAgent` class needs unit tests for:
   - `execute_step()` - step execution with/without sub-tasks
-  - `_execute_sub_tasks()` - sub-task orchestration
+  - `_execute_sub_tasks()` - sub-task orchestration with parallel batching
   - `_execute_simple_step()` - direct step execution
   - `_parse_builder_response()` - response parsing
   - `apply_file_changes()` - file creation/modification
@@ -196,7 +123,6 @@ These will be determined after running the benchmark project:
 #### WAL Recovery Integration
 - Orchestrator crash during Builder step
 - Recovery from pending WAL operations
-- WAL compaction during active orchestration
 
 #### Formula Integration
 - Formula loading and rendering in Planning Agent

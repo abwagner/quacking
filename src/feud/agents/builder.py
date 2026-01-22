@@ -210,7 +210,12 @@ When you receive feedback:
         context: BuilderContext,
         sub_tasks: list[dict],
     ) -> BuilderStepResult:
-        """Execute a list of sub-tasks created by the Planner."""
+        """
+        Execute a list of sub-tasks created by the Planner.
+
+        Uses parallel batching when batch mode is enabled and there are
+        multiple files to generate, providing significant cost savings.
+        """
         step = context.current_step
         all_file_changes = []
         total_metrics = AgentMetrics(
@@ -224,15 +229,21 @@ When you receive feedback:
             files = sub_task.get("files", [])
             description = sub_task.get("description", "")
 
-            # Normalize files to list of paths for logging
-            file_paths = []
+            # Normalize files to list of dicts for consistent processing
+            normalized_files = []
             for f in files:
                 if isinstance(f, str):
-                    file_paths.append(f)
+                    normalized_files.append({"path": f, "description": "", "action": "create"})
                 elif isinstance(f, dict):
-                    file_paths.append(f.get("path", str(f)))
+                    normalized_files.append({
+                        "path": f.get("path", ""),
+                        "description": f.get("description", ""),
+                        "action": f.get("action", "create"),
+                    })
                 else:
-                    file_paths.append(str(f))
+                    normalized_files.append({"path": str(f), "description": "", "action": "create"})
+
+            file_paths = [f["path"] for f in normalized_files]
 
             logger.info(
                 "builder_executing_subtask",
@@ -240,37 +251,80 @@ When you receive feedback:
                 total_subtasks=len(sub_tasks),
                 subtask_id=sub_task_id,
                 files=file_paths,
+                batch_mode=self.use_batch_api,
             )
 
-            # Generate content for each file in this sub-task
-            for file_info in files:
-                if isinstance(file_info, str):
-                    file_path = file_info
-                    file_desc = ""
-                elif isinstance(file_info, dict):
-                    file_path = file_info.get("path", "")
-                    file_desc = file_info.get("description", "")
-                else:
-                    file_path = str(file_info)
-                    file_desc = ""
+            # Use parallel batching if batch mode is enabled and multiple files
+            if self.use_batch_api and self.batch_client and len(normalized_files) > 1:
+                # Build prompts for all files in this sub-task
+                batch_requests = []
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context, file_info["path"], file_info["description"],
+                        {"files": files, "sub_task": description}
+                    )
+                    batch_requests.append((file_info["path"], prompt))
 
-                prompt = self._build_file_content_prompt(
-                    context, file_path, file_desc,
-                    {"files": files, "sub_task": description}
+                logger.info(
+                    "builder_batch_parallel_files",
+                    file_count=len(batch_requests),
+                    step_id=step.step_id,
+                    subtask_id=sub_task_id,
                 )
-                response, metrics = await self.invoke(prompt)
 
-                # Accumulate metrics
-                total_metrics.input_tokens += metrics.input_tokens
-                total_metrics.output_tokens += metrics.output_tokens
-                total_metrics.duration_seconds += metrics.duration_seconds
-                total_metrics.cost += metrics.cost
+                # Execute in parallel
+                results = await self.invoke_batch_parallel(
+                    batch_requests,
+                    step_id=step.step_id,
+                    phase=f"subtask_{sub_task_id}",
+                )
 
-                content = self._parse_file_content_response(response, file_path)
-                if content:
-                    action = file_info.get("action", "create") if isinstance(file_info, dict) else "create"
-                    all_file_changes.append(FileChange(path=file_path, action=action, content=content))
-                    logger.debug("builder_generated_file", file_path=file_path, content_length=len(content))
+                # Process results
+                for file_info in normalized_files:
+                    file_path = file_info["path"]
+                    if file_path in results:
+                        response, metrics = results[file_path]
+
+                        # Accumulate metrics
+                        total_metrics.input_tokens += metrics.input_tokens
+                        total_metrics.output_tokens += metrics.output_tokens
+                        total_metrics.duration_seconds += metrics.duration_seconds
+                        total_metrics.cost += metrics.cost
+
+                        if metrics.success:
+                            content = self._parse_file_content_response(response, file_path)
+                            if content:
+                                all_file_changes.append(FileChange(
+                                    path=file_path,
+                                    action=file_info["action"],
+                                    content=content,
+                                ))
+                                logger.debug("builder_generated_file", file_path=file_path, content_length=len(content))
+                        else:
+                            logger.warning("builder_file_generation_failed", file_path=file_path, error=metrics.error)
+            else:
+                # Sequential execution (original behavior)
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context, file_info["path"], file_info["description"],
+                        {"files": files, "sub_task": description}
+                    )
+                    response, metrics = await self.invoke(prompt)
+
+                    # Accumulate metrics
+                    total_metrics.input_tokens += metrics.input_tokens
+                    total_metrics.output_tokens += metrics.output_tokens
+                    total_metrics.duration_seconds += metrics.duration_seconds
+                    total_metrics.cost += metrics.cost
+
+                    content = self._parse_file_content_response(response, file_info["path"])
+                    if content:
+                        all_file_changes.append(FileChange(
+                            path=file_info["path"],
+                            action=file_info["action"],
+                            content=content,
+                        ))
+                        logger.debug("builder_generated_file", file_path=file_info["path"], content_length=len(content))
 
         return self._build_chunked_result(
             step.step_id,

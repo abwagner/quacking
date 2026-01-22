@@ -15,7 +15,7 @@ import json
 import os
 import uuid
 from dataclasses import dataclass, field, asdict
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -59,9 +59,6 @@ class WriteAheadLog:
     
     On startup, pending operations are identified for recovery.
     """
-    
-    DEFAULT_COMPACTION_AGE_HOURS = 24
-    DEFAULT_COMPACTION_THRESHOLD = 100
     
     def __init__(self, wal_path: Path):
         """
@@ -113,12 +110,7 @@ class WriteAheadLog:
         
         self._append_entry(entry)
         self._operation_count += 1
-        
-        # Auto-compact periodically
-        if self._operation_count >= self.DEFAULT_COMPACTION_THRESHOLD:
-            self.compact()
-            self._operation_count = 0
-        
+
         return op_id
     
     def complete_operation(self, op_id: str, result: Optional[dict] = None) -> None:
@@ -250,68 +242,6 @@ class WriteAheadLog:
         
         # Return newest first, limited
         return entries[-limit:][::-1]
-    
-    def compact(self, max_age_hours: int = DEFAULT_COMPACTION_AGE_HOURS) -> int:
-        """
-        Remove old completed entries from the WAL.
-        
-        Keeps:
-        - All pending entries (regardless of age)
-        - Completed/failed entries newer than max_age_hours
-        
-        Args:
-            max_age_hours: Maximum age in hours for completed entries
-            
-        Returns:
-            Number of entries removed
-        """
-        if not self.wal_path.exists():
-            return 0
-        
-        cutoff = datetime.now() - timedelta(hours=max_age_hours)
-        entries_to_keep: list[str] = []
-        removed_count = 0
-        
-        # Track which operations are still pending
-        pending_ids: set[str] = set()
-        
-        with open(self.wal_path, "r") as f:
-            lines = f.readlines()
-        
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-                
-            try:
-                entry = WALEntry.from_json(line)
-                entry_time = datetime.fromisoformat(entry.timestamp)
-                
-                # Always keep pending entries
-                if entry.status == "pending":
-                    pending_ids.add(entry.id)
-                    entries_to_keep.append(line)
-                # Keep completion/failure entries for pending operations
-                elif entry.id in pending_ids:
-                    if entry.status in ("complete", "failed"):
-                        pending_ids.discard(entry.id)
-                    entries_to_keep.append(line)
-                # Keep recent completed/failed entries
-                elif entry_time > cutoff:
-                    entries_to_keep.append(line)
-                else:
-                    removed_count += 1
-                    
-            except (json.JSONDecodeError, ValueError):
-                # Remove corrupt entries
-                removed_count += 1
-        
-        # Rewrite the WAL with kept entries
-        with open(self.wal_path, "w") as f:
-            for line in entries_to_keep:
-                f.write(line + "\n")
-        
-        return removed_count
     
     def _append_entry(self, entry: WALEntry) -> None:
         """Append an entry to the WAL file with fsync for durability."""

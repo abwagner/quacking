@@ -407,13 +407,17 @@ def pause(ctx: click.Context) -> None:
 
 
 @main.command()
+@click.option("--recover", "-r", is_flag=True, help="Recover from WAL (crash recovery)")
 @click.pass_context
-def resume(ctx: click.Context) -> None:
+def resume(ctx: click.Context, recover: bool) -> None:
     """
-    Resume a paused orchestration.
+    Resume a paused or crashed orchestration.
 
-    Continues the build process from where it was paused.
+    Without --recover: Continues from a paused state.
+    With --recover: Attempts to recover from a crash using the WAL.
     """
+    from feud.core.persistence import PersistentOrchestrator
+
     config_path = ctx.obj.get("config_path")
 
     try:
@@ -422,14 +426,69 @@ def resume(ctx: click.Context) -> None:
         console.print("[red]No Feud project found.[/red]")
         sys.exit(1)
 
-    # Remove pause signal
-    signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+    if recover:
+        # WAL-based crash recovery
+        feud_dir = Path.cwd() / ".feud"
+        if not feud_dir.exists():
+            feud_dir = config.project_repo / config.project_id / ".feud"
 
-    if signal_file.exists():
-        signal_file.unlink()
-        console.print("[green]Resume signal sent.[/green] Orchestrator will continue.")
+        if not feud_dir.exists():
+            console.print("[yellow]No .feud directory found.[/yellow]")
+            sys.exit(1)
+
+        persistence = PersistentOrchestrator(feud_dir)
+
+        if not persistence.should_recover():
+            console.print("[green]No pending operations to recover.[/green]")
+            console.print("All previous operations completed successfully.")
+            return
+
+        pending = persistence.get_recovery_operations()
+        console.print(f"[yellow]Found {len(pending)} pending operation(s) to recover:[/yellow]\n")
+
+        table = Table(show_header=True, header_style="bold")
+        table.add_column("ID", style="cyan")
+        table.add_column("Operation")
+        table.add_column("Timestamp")
+        table.add_column("Details")
+
+        for entry in pending:
+            details = ""
+            if entry.data.get("step_id"):
+                details = f"step={entry.data['step_id']}"
+            if entry.agent_state:
+                details += f" (has agent state)"
+
+            table.add_row(
+                entry.id,
+                entry.operation,
+                entry.timestamp[:19],
+                details,
+            )
+
+        console.print(table)
+
+        console.print("\n[bold]Recovery options:[/bold]")
+        console.print("  1. Run 'feud daemon' to restart - pending operations will be re-executed")
+        console.print("  2. Run 'feud wal compact' to clear old entries and start fresh")
+
+        # Check if there's a build plan to resume from
+        build_plan_path = feud_dir / "build_plan.json"
+        if build_plan_path.exists():
+            console.print("\n[green]Build plan found.[/green] You can resume with 'feud daemon'")
+        else:
+            console.print("\n[yellow]No build plan found.[/yellow] You may need to start fresh with 'feud run'")
+
     else:
-        console.print("[yellow]Orchestration is not paused.[/yellow]")
+        # Standard pause/resume
+        signal_file = config.orchestrator_repo / "projects" / config.project_id / "pause_signal"
+
+        if signal_file.exists():
+            signal_file.unlink()
+            console.print("[green]Resume signal sent.[/green] Orchestrator will continue.")
+        else:
+            console.print("[yellow]Orchestration is not paused.[/yellow]")
+            console.print("\n[dim]Hint: Use --recover to check for crashed operations[/dim]")
 
 
 # ============================================================================
@@ -514,6 +573,108 @@ def escalations(
 
         console.print(f"\nResolve with: feud escalations --resolve {esc.id} --decision <N>")
         console.print()
+
+
+# ============================================================================
+# wal command group
+# ============================================================================
+
+@main.group()
+def wal() -> None:
+    """
+    Manage the Write-Ahead Log (WAL) for crash recovery.
+
+    The WAL tracks in-progress operations so they can be recovered
+    if the orchestrator crashes.
+    """
+    pass
+
+
+@wal.command("list")
+@click.option("--limit", "-n", type=int, default=20, help="Maximum entries to show")
+@click.option("--pending", "-p", is_flag=True, help="Show only pending (incomplete) operations")
+@click.pass_context
+def wal_list(ctx: click.Context, limit: int, pending: bool) -> None:
+    """
+    List recent WAL entries.
+
+    Shows operations that have been logged to the WAL, including
+    pending operations that may need recovery.
+    """
+    from feud.core.persistence import WriteAheadLog
+
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red]")
+        sys.exit(1)
+
+    # Find the .feud directory (could be in project repo)
+    feud_dir = Path.cwd() / ".feud"
+    if not feud_dir.exists():
+        feud_dir = config.project_repo / config.project_id / ".feud"
+
+    if not feud_dir.exists():
+        console.print("[yellow]No .feud directory found.[/yellow]")
+        sys.exit(1)
+
+    wal_path = feud_dir / "wal.jsonl"
+    if not wal_path.exists():
+        console.print("[yellow]No WAL file found.[/yellow] No operations have been logged yet.")
+        return
+
+    wal = WriteAheadLog(wal_path)
+
+    if pending:
+        entries = wal.get_pending_operations()
+        if not entries:
+            console.print("[green]No pending operations.[/green] All operations completed successfully.")
+            return
+        console.print(f"[yellow]Found {len(entries)} pending operation(s) that may need recovery:[/yellow]\n")
+    else:
+        entries = wal.list_entries(limit=limit)
+        if not entries:
+            console.print("[yellow]No WAL entries found.[/yellow]")
+            return
+        console.print(f"[bold]Recent WAL entries (newest first):[/bold]\n")
+
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("ID", style="cyan")
+    table.add_column("Operation")
+    table.add_column("Status")
+    table.add_column("Timestamp")
+    table.add_column("Details")
+
+    for entry in entries:
+        status_color = {
+            "pending": "yellow",
+            "complete": "green",
+            "failed": "red",
+        }.get(entry.status, "white")
+
+        # Extract key details
+        details = ""
+        if entry.data.get("step_id"):
+            details = f"step={entry.data['step_id']}"
+        elif entry.data.get("escalation_id"):
+            details = f"escalation={entry.data['escalation_id']}"
+        if entry.result and entry.result.get("error"):
+            details += f" error={entry.result['error'][:30]}..."
+
+        table.add_row(
+            entry.id,
+            entry.operation,
+            f"[{status_color}]{entry.status}[/{status_color}]",
+            entry.timestamp[:19],  # Trim microseconds
+            details,
+        )
+
+    console.print(table)
+
+    if pending:
+        console.print("\n[dim]To recover, run: feud resume --recover[/dim]")
 
 
 # ============================================================================

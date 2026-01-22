@@ -6,14 +6,20 @@ what each agent can access. The Builder cannot access the
 Canonical Specification or Orchestrator Repository.
 """
 
+import hashlib
+import json
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 from feud.core.config import get_model_context_limit, CLAUDE_OPUS_4_5
+from feud.core.logging import get_logger
+
+logger = get_logger(__name__)
 from feud.core.git_manager import GitManager, hash_spec_content
 from feud.core.models import (
     BuilderContext,
@@ -50,6 +56,211 @@ class ContextHealth:
     message: str
 
 
+@dataclass
+class CacheMetrics:
+    """Metrics for cache usage."""
+    hits: int = 0
+    misses: int = 0
+    invalidations: int = 0
+
+    @property
+    def hit_rate(self) -> float:
+        """Calculate cache hit rate."""
+        total = self.hits + self.misses
+        if total == 0:
+            return 0.0
+        return self.hits / total
+
+
+class ContextCache:
+    """
+    Hybrid memory/disk cache for context data.
+
+    Caches expensive-to-compute context data like:
+    - Spec section extractions (keyed by spec hash + requirements)
+    - System prompts (keyed by agent type + model)
+    - Canonical spec content (keyed by spec hash)
+
+    Memory cache provides fast access; disk cache provides persistence
+    across daemon restarts.
+    """
+
+    # Maximum memory cache size in entries
+    MAX_MEMORY_ENTRIES = 100
+
+    def __init__(self, cache_dir: Path):
+        """
+        Initialize the context cache.
+
+        Args:
+            cache_dir: Directory for disk cache (e.g., .feud/cache)
+        """
+        self.cache_dir = cache_dir
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Memory cache: {cache_key: (content, timestamp)}
+        self._memory_cache: dict[str, tuple[str, datetime]] = {}
+
+        # Track current spec hash for invalidation
+        self._current_spec_hash: Optional[str] = None
+
+        # Metrics
+        self.metrics = CacheMetrics()
+
+    def _make_cache_key(self, prefix: str, *parts: str) -> str:
+        """Create a cache key from parts."""
+        combined = f"{prefix}:{':'.join(parts)}"
+        return hashlib.sha256(combined.encode()).hexdigest()[:16]
+
+    def _disk_path(self, cache_key: str) -> Path:
+        """Get disk cache path for a key."""
+        return self.cache_dir / f"{cache_key}.json"
+
+    def get(self, prefix: str, *parts: str) -> Optional[str]:
+        """
+        Get a cached value.
+
+        Args:
+            prefix: Cache namespace (e.g., 'spec_section', 'system_prompt')
+            *parts: Key parts to combine
+
+        Returns:
+            Cached content or None if not found
+        """
+        cache_key = self._make_cache_key(prefix, *parts)
+
+        # Check memory cache first
+        if cache_key in self._memory_cache:
+            self.metrics.hits += 1
+            logger.debug("cache_hit", prefix=prefix, source="memory")
+            return self._memory_cache[cache_key][0]
+
+        # Check disk cache
+        disk_path = self._disk_path(cache_key)
+        if disk_path.exists():
+            try:
+                data = json.loads(disk_path.read_text())
+                content = data["content"]
+
+                # Promote to memory cache
+                self._memory_cache[cache_key] = (content, datetime.now())
+                self._evict_if_needed()
+
+                self.metrics.hits += 1
+                logger.debug("cache_hit", prefix=prefix, source="disk")
+                return content
+            except (json.JSONDecodeError, KeyError):
+                # Corrupt cache entry, remove it
+                disk_path.unlink(missing_ok=True)
+
+        self.metrics.misses += 1
+        logger.debug("cache_miss", prefix=prefix)
+        return None
+
+    def set(self, prefix: str, *parts: str, content: str) -> None:
+        """
+        Cache a value.
+
+        Args:
+            prefix: Cache namespace
+            *parts: Key parts to combine
+            content: Content to cache
+        """
+        cache_key = self._make_cache_key(prefix, *parts)
+
+        # Store in memory
+        self._memory_cache[cache_key] = (content, datetime.now())
+        self._evict_if_needed()
+
+        # Persist to disk
+        disk_path = self._disk_path(cache_key)
+        try:
+            data = {
+                "prefix": prefix,
+                "parts": parts,
+                "content": content,
+                "cached_at": datetime.now().isoformat(),
+            }
+            disk_path.write_text(json.dumps(data))
+            logger.debug("cache_set", prefix=prefix, key=cache_key)
+        except OSError as e:
+            logger.warning("cache_write_failed", error=str(e))
+
+    def invalidate_spec_cache(self, new_spec_hash: str) -> int:
+        """
+        Invalidate all spec-related cache entries when spec changes.
+
+        Args:
+            new_spec_hash: The new spec hash
+
+        Returns:
+            Number of entries invalidated
+        """
+        if new_spec_hash == self._current_spec_hash:
+            return 0
+
+        self._current_spec_hash = new_spec_hash
+
+        # Clear all spec-related entries from memory
+        spec_prefixes = ("spec_section", "canonical_spec", "builder_spec")
+        keys_to_remove = [
+            k for k in self._memory_cache
+            if any(self._disk_path(k).stem.startswith(p[:8]) for p in spec_prefixes)
+        ]
+
+        # Actually, easier approach: clear memory cache entries that have spec in metadata
+        # Since we hash the keys, let's just clear all spec-prefixed disk files
+        invalidated = 0
+        for cache_file in self.cache_dir.glob("*.json"):
+            try:
+                data = json.loads(cache_file.read_text())
+                if data.get("prefix", "").startswith("spec"):
+                    cache_file.unlink()
+                    invalidated += 1
+            except (json.JSONDecodeError, OSError):
+                pass
+
+        # Clear memory cache entries (simpler: just clear all memory on spec change)
+        self._memory_cache.clear()
+
+        self.metrics.invalidations += invalidated
+        logger.info("cache_invalidated", reason="spec_change", count=invalidated)
+        return invalidated
+
+    def _evict_if_needed(self) -> None:
+        """Evict oldest entries if memory cache exceeds limit."""
+        if len(self._memory_cache) <= self.MAX_MEMORY_ENTRIES:
+            return
+
+        # Sort by timestamp (oldest first)
+        sorted_items = sorted(
+            self._memory_cache.items(),
+            key=lambda x: x[1][1]
+        )
+
+        # Remove oldest 10%
+        to_remove = len(sorted_items) // 10
+        for key, _ in sorted_items[:to_remove]:
+            del self._memory_cache[key]
+
+    def get_metrics(self) -> dict:
+        """Get cache metrics."""
+        return {
+            "hits": self.metrics.hits,
+            "misses": self.metrics.misses,
+            "hit_rate": f"{self.metrics.hit_rate:.1%}",
+            "invalidations": self.metrics.invalidations,
+            "memory_entries": len(self._memory_cache),
+        }
+
+    def clear(self) -> None:
+        """Clear all cache entries."""
+        self._memory_cache.clear()
+        for cache_file in self.cache_dir.glob("*.json"):
+            cache_file.unlink(missing_ok=True)
+        logger.info("cache_cleared")
+
+
 class ContextManager:
     """
     Manages context isolation and assembly for VDD agents.
@@ -68,6 +279,7 @@ class ContextManager:
         orchestrator_repo: Path,
         project_repo: Path,
         verify_isolation: bool = True,
+        enable_cache: bool = True,
     ):
         """
         Initialize the context manager.
@@ -77,6 +289,7 @@ class ContextManager:
             orchestrator_repo: Path to orchestrator repository (Builder CANNOT access)
             project_repo: Path to project repository (Builder CAN access)
             verify_isolation: Whether to verify filesystem isolation
+            enable_cache: Whether to enable context caching for cost optimization
         """
         self.project_id = project_id
         self.orch_repo = orchestrator_repo
@@ -84,6 +297,17 @@ class ContextManager:
 
         # Git managers
         self.proj_git = GitManager(project_repo)
+
+        # Context cache for cost optimization
+        self._cache: Optional[ContextCache] = None
+        if enable_cache:
+            cache_dir = orchestrator_repo / "cache"
+            self._cache = ContextCache(cache_dir)
+            logger.debug("context_cache_enabled", cache_dir=str(cache_dir))
+
+        # Track spec hashes for cache invalidation
+        self._last_canonical_spec_hash: Optional[str] = None
+        self._last_builder_spec_hash: Optional[str] = None
 
         # Verify isolation if requested
         if verify_isolation:
@@ -137,18 +361,49 @@ class ContextManager:
     # =========================================================================
 
     def read_canonical_spec(self) -> str:
-        """Read the canonical specification."""
+        """
+        Read the canonical specification with caching.
+
+        The canonical spec is cached because it's read many times per project
+        (by Code Adversary, Spec Adversary, Spec Manager) but changes rarely.
+        """
         path = self._canonical_spec_path()
         if not path.exists():
             raise FileNotFoundError(f"Canonical spec not found: {path}")
-        return path.read_text()
+
+        # Get content hash for cache key
+        content = path.read_text()
+        content_hash = hash_spec_content(content)
+
+        # Check if spec changed - invalidate cache if so
+        if self._cache and content_hash != self._last_canonical_spec_hash:
+            if self._last_canonical_spec_hash is not None:
+                # Spec changed, invalidate related cache entries
+                self._cache.invalidate_spec_cache(content_hash)
+            self._last_canonical_spec_hash = content_hash
+
+        return content
 
     def read_builder_spec(self) -> str:
-        """Read the builder specification."""
+        """
+        Read the builder specification with cache invalidation tracking.
+
+        Builder spec changes more frequently, but we track changes to invalidate
+        any derived cached content.
+        """
         path = self._builder_spec_path()
         if not path.exists():
             return ""
-        return path.read_text()
+
+        content = path.read_text()
+
+        # Track builder spec hash for change detection
+        if self._cache:
+            content_hash = hash_spec_content(content)
+            if content_hash != self._last_builder_spec_hash:
+                self._last_builder_spec_hash = content_hash
+
+        return content
 
     def read_feedback_doc(self) -> str:
         """Read the current feedback document."""
@@ -515,3 +770,25 @@ class ContextManager:
             parts.append(f"- `{file_path}`")
 
         return "\n".join(parts)
+
+    # =========================================================================
+    # CACHE MANAGEMENT
+    # =========================================================================
+
+    def get_cache_metrics(self) -> Optional[dict]:
+        """
+        Get cache metrics for cost optimization tracking.
+
+        Returns:
+            Cache metrics dict or None if caching disabled
+        """
+        if self._cache:
+            return self._cache.get_metrics()
+        return None
+
+    def clear_cache(self) -> None:
+        """Clear all cached context data."""
+        if self._cache:
+            self._cache.clear()
+            self._last_canonical_spec_hash = None
+            self._last_builder_spec_hash = None

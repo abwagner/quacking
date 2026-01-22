@@ -26,6 +26,8 @@ from feud.core.context_manager import ContextManager, ContextStatus
 from feud.core.escalation_handler import EscalationHandler
 from feud.core.git_manager import GitManager
 from feud.core.history_manager import HistoryManager
+from feud.core.logging import get_logger
+from feud.core.persistence import PersistentOrchestrator, WALEntry
 from feud.core.models import (
     BuildPlan,
     BuildStep,
@@ -141,6 +143,10 @@ class VDDOrchestrator:
         self.escalation_handler = EscalationHandler(
             self.feud_data_dir / "escalations"
         )
+
+        # WAL persistence for crash recovery
+        self.persistence = PersistentOrchestrator(self.feud_data_dir)
+        self._logger = get_logger(__name__)
 
         # Scheduler (initialized after planning)
         self.scheduler: Optional[WorkScheduler] = None
@@ -433,6 +439,14 @@ class VDDOrchestrator:
         # Get context
         context = self.context_mgr.get_builder_context(step)
 
+        # WAL: Log operation start for crash recovery
+        wal_op_id = self.persistence.begin_builder_step(
+            step_id=step_id,
+            context={"step_description": step.description, "requirements": step.requirements},
+            conversation=self.builder_agent.get_conversation_history(),
+        )
+        self._logger.debug("wal_builder_step_start", step_id=step_id, wal_op_id=wal_op_id)
+
         # Set step context on builder for batch recovery tracking
         self.builder_agent.set_step_context(step_id, phase="analyze")
 
@@ -492,6 +506,7 @@ class VDDOrchestrator:
             if not modified_files:
                 log("WARNING: No files to commit - builder produced no file changes")
                 log("This may indicate the response was truncated. Marking step as failed for retry.")
+                self.persistence.wal.fail_operation(wal_op_id, "No files produced - response may have been truncated")
                 self.scheduler.on_ci_failed(step_id, "No files produced - response may have been truncated")
                 return
 
@@ -516,6 +531,10 @@ class VDDOrchestrator:
                 len(result.output.spec_changes),
             )
 
+            # WAL: Mark step as complete
+            self.persistence.complete_builder_step(wal_op_id, modified_files, commit_hash)
+            self._logger.debug("wal_builder_step_complete", step_id=step_id, wal_op_id=wal_op_id, commit_hash=commit_hash)
+
             # Handle spec change proposals
             if result.output.spec_changes:
                 await self._process_spec_changes(step_id, result.output.spec_changes)
@@ -523,6 +542,7 @@ class VDDOrchestrator:
         else:
             # Builder failed
             log(f"Builder failed: {result.error}")
+            self.persistence.wal.fail_operation(wal_op_id, result.error or "Unknown error")
             self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
 
     async def _process_spec_changes(
@@ -555,6 +575,10 @@ class VDDOrchestrator:
 
     async def _run_review(self, step_id: str, commit_hash: str) -> None:
         """Run adversarial review on a committed step."""
+        # WAL: Log review start for crash recovery
+        wal_op_id = self.persistence.begin_review(step_id, commit_hash)
+        self._logger.debug("wal_review_start", step_id=step_id, commit_hash=commit_hash, wal_op_id=wal_op_id)
+
         # Get CI results
         build_item = self.scheduler.get_build_item(step_id)
         ci_results = build_item.ci_results or CIResults(
@@ -616,6 +640,14 @@ class VDDOrchestrator:
         # Callback
         if self.on_step_complete:
             self.on_step_complete(step_id, feedback_result.output.verdict)
+
+        # WAL: Mark review as complete
+        self.persistence.complete_review(
+            wal_op_id,
+            findings_count=len(review_result.output.findings),
+            verdict=feedback_result.output.verdict,
+        )
+        self._logger.debug("wal_review_complete", step_id=step_id, wal_op_id=wal_op_id, verdict=feedback_result.output.verdict)
 
     async def _process_batch(self, batch) -> None:
         """Process a batch of reviews."""
@@ -689,7 +721,7 @@ class VDDOrchestrator:
     def get_persisted_metrics(self) -> dict:
         """Get metrics from the persistent database."""
         summary = self.metrics_tracker.get_summary()
-        return {
+        result = {
             "project_name": self.project_name,
             "total_input_tokens": summary.total_input_tokens,
             "total_output_tokens": summary.total_output_tokens,
@@ -707,6 +739,13 @@ class VDDOrchestrator:
                 for agent_type, agent in summary.by_agent.items()
             },
         }
+
+        # Add cache metrics if available
+        cache_metrics = self.context_manager.get_cache_metrics()
+        if cache_metrics:
+            result["cache"] = cache_metrics
+
+        return result
 
     # =========================================================================
     # RECOVERY

@@ -1,0 +1,646 @@
+"""Tests for base Agent classes."""
+
+import json
+import pytest
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from feud.agents.base import (
+    Agent,
+    AgentError,
+    AgentMetrics,
+    Message,
+    EphemeralAgent,
+    PersistentAgent,
+)
+
+
+class TestAgentError:
+    """Tests for AgentError exception."""
+
+    def test_basic_error(self):
+        error = AgentError("Something went wrong")
+        assert str(error) == "Something went wrong"
+
+    def test_error_inheritance(self):
+        error = AgentError("Test")
+        assert isinstance(error, Exception)
+
+
+class TestAgentMetrics:
+    """Tests for AgentMetrics dataclass."""
+
+    def test_create_metrics(self):
+        metrics = AgentMetrics(
+            agent_type="builder",
+            model="claude-opus-4-5-20251101",
+            input_tokens=100,
+            output_tokens=50,
+            duration_seconds=1.5,
+            cost=0.01,
+            success=True,
+        )
+
+        assert metrics.agent_type == "builder"
+        assert metrics.model == "claude-opus-4-5-20251101"
+        assert metrics.input_tokens == 100
+        assert metrics.output_tokens == 50
+        assert metrics.duration_seconds == 1.5
+        assert metrics.success is True
+        assert metrics.error is None
+
+    def test_metrics_defaults(self):
+        metrics = AgentMetrics(
+            agent_type="test",
+            model="test-model",
+        )
+
+        assert metrics.input_tokens == 0
+        assert metrics.output_tokens == 0
+        assert metrics.duration_seconds == 0.0
+        assert metrics.cost == 0.0
+        assert metrics.success is True
+
+    def test_failed_metrics(self):
+        metrics = AgentMetrics(
+            agent_type="builder",
+            model="test-model",
+            success=False,
+            error="API connection failed",
+        )
+
+        assert metrics.success is False
+        assert metrics.error == "API connection failed"
+
+
+class TestMessage:
+    """Tests for Message dataclass."""
+
+    def test_create_user_message(self):
+        msg = Message(role="user", content="Hello")
+        assert msg.role == "user"
+        assert msg.content == "Hello"
+
+    def test_create_assistant_message(self):
+        msg = Message(role="assistant", content="Hi there!")
+        assert msg.role == "assistant"
+        assert msg.content == "Hi there!"
+
+
+# Concrete test agent for testing abstract Agent class
+class ConcreteTestAgent(Agent):
+    """Concrete agent for testing."""
+
+    @property
+    def agent_type(self) -> str:
+        return "test_agent"
+
+    def _default_system_prompt(self) -> str:
+        return "You are a test agent."
+
+
+class TestAgentClass:
+    """Tests for Agent base class."""
+
+    @pytest.fixture
+    def agent(self):
+        """Create a test agent with mocked client."""
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            agent = ConcreteTestAgent(
+                model="claude-opus-4-5-20251101",
+                api_key="test-key",
+                max_tokens=1000,
+                temperature=0.5,
+            )
+            yield agent
+
+    def test_init_sets_attributes(self, agent):
+        """Test that init sets all attributes correctly."""
+        assert agent.model == "claude-opus-4-5-20251101"
+        assert agent.max_tokens == 1000
+        assert agent.temperature == 0.5
+        assert agent.system_prompt == "You are a test agent."
+        assert agent.messages == []
+        assert agent.total_input_tokens == 0
+        assert agent.total_output_tokens == 0
+
+    def test_init_with_custom_system_prompt(self):
+        """Test init with custom system prompt."""
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            agent = ConcreteTestAgent(
+                model="test-model",
+                system_prompt="Custom prompt",
+            )
+            assert agent.system_prompt == "Custom prompt"
+
+    def test_agent_type_property(self, agent):
+        """Test agent_type property."""
+        assert agent.agent_type == "test_agent"
+
+    def test_set_step_context(self, agent):
+        """Test setting step context."""
+        agent.set_step_context("step-1", "execute")
+
+        assert agent._current_step_id == "step-1"
+        assert agent._current_phase == "execute"
+
+    def test_clear_step_context(self, agent):
+        """Test clearing step context."""
+        agent.set_step_context("step-1", "execute")
+        agent.clear_step_context()
+
+        assert agent._current_step_id is None
+        assert agent._current_phase is None
+
+
+class TestAgentMessageHandling:
+    """Tests for message handling methods."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(model="test-model")
+
+    def test_format_messages_empty(self, agent):
+        """Test formatting empty messages."""
+        formatted = agent._format_messages()
+        assert formatted == []
+
+    def test_format_messages_with_history(self, agent):
+        """Test formatting messages with history."""
+        agent.messages = [
+            Message(role="user", content="Hello"),
+            Message(role="assistant", content="Hi"),
+            Message(role="user", content="How are you?"),
+        ]
+
+        formatted = agent._format_messages()
+
+        assert len(formatted) == 3
+        assert formatted[0] == {"role": "user", "content": "Hello"}
+        assert formatted[1] == {"role": "assistant", "content": "Hi"}
+        assert formatted[2] == {"role": "user", "content": "How are you?"}
+
+    def test_get_conversation_history(self, agent):
+        """Test getting conversation history."""
+        agent.messages = [
+            Message(role="user", content="Test"),
+            Message(role="assistant", content="Response"),
+        ]
+
+        history = agent.get_conversation_history()
+
+        assert len(history) == 2
+        assert history[0]["role"] == "user"
+        assert history[1]["content"] == "Response"
+
+    def test_restore_conversation_history(self, agent):
+        """Test restoring conversation history."""
+        history = [
+            {"role": "user", "content": "Restored message"},
+            {"role": "assistant", "content": "Restored response"},
+        ]
+
+        agent.restore_conversation_history(history)
+
+        assert len(agent.messages) == 2
+        assert agent.messages[0].role == "user"
+        assert agent.messages[0].content == "Restored message"
+
+    def test_reset_conversation(self, agent):
+        """Test resetting conversation."""
+        agent.messages = [Message(role="user", content="Test")]
+        agent.reset_conversation()
+
+        assert agent.messages == []
+
+    def test_get_conversation_summary_empty(self, agent):
+        """Test summary of empty conversation."""
+        summary = agent.get_conversation_summary()
+        assert summary == ""
+
+    def test_get_conversation_summary(self, agent):
+        """Test getting conversation summary."""
+        agent.messages = [
+            Message(role="user", content="Hello"),
+            Message(role="assistant", content="Hi there!"),
+        ]
+
+        summary = agent.get_conversation_summary()
+
+        assert "User: Hello" in summary
+        assert "Assistant: Hi there!" in summary
+
+    def test_get_conversation_summary_truncates_long(self, agent):
+        """Test that long messages are truncated in summary."""
+        long_content = "A" * 300
+        agent.messages = [Message(role="user", content=long_content)]
+
+        summary = agent.get_conversation_summary()
+
+        assert "..." in summary
+        assert len(summary) < len(long_content) + 20
+
+
+class TestAgentCostCalculation:
+    """Tests for cost calculation methods."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(model="claude-opus-4-5-20251101")
+
+    def test_calculate_cost(self, agent):
+        """Test cost calculation."""
+        cost = agent._calculate_cost(1000, 500)
+        assert cost > 0
+
+    def test_get_total_cost_zero(self, agent):
+        """Test total cost with no usage."""
+        cost = agent.get_total_cost()
+        assert cost == 0.0
+
+    def test_get_total_cost_with_usage(self, agent):
+        """Test total cost after usage."""
+        agent.total_input_tokens = 1000
+        agent.total_output_tokens = 500
+
+        cost = agent.get_total_cost()
+        assert cost > 0
+
+
+class TestAgentMetricsSummary:
+    """Tests for metrics summary."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(model="claude-opus-4-5-20251101")
+
+    def test_get_metrics_summary(self, agent):
+        """Test getting metrics summary."""
+        agent.total_input_tokens = 100
+        agent.total_output_tokens = 50
+        agent.invocation_count = 2
+        agent.messages = [Message(role="user", content="Test")]
+
+        summary = agent.get_metrics_summary()
+
+        assert summary["agent_type"] == "test_agent"
+        assert summary["model"] == "claude-opus-4-5-20251101"
+        assert summary["invocations"] == 2
+        assert summary["total_input_tokens"] == 100
+        assert summary["total_output_tokens"] == 50
+        assert summary["messages"] == 1
+        assert "total_cost" in summary
+
+
+class TestAgentAPICall:
+    """Tests for API call methods."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic") as mock_anthropic:
+            agent = ConcreteTestAgent(model="test-model")
+            yield agent, mock_anthropic
+
+    @pytest.mark.asyncio
+    async def test_call_api_success(self, agent):
+        """Test successful API call."""
+        agent_obj, _ = agent
+
+        # Create mock stream
+        mock_stream = AsyncMock()
+        mock_stream.text_stream = self._async_generator(["Hello", " World"])
+        mock_final = MagicMock()
+        mock_final.usage.input_tokens = 10
+        mock_final.usage.output_tokens = 5
+        mock_stream.get_final_message = AsyncMock(return_value=mock_final)
+
+        agent_obj.client.messages.stream = MagicMock(return_value=mock_stream)
+        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
+        mock_stream.__aexit__ = AsyncMock(return_value=None)
+
+        response, in_tokens, out_tokens = await agent_obj._call_api([{"role": "user", "content": "Hi"}])
+
+        assert response == "Hello World"
+        assert in_tokens == 10
+        assert out_tokens == 5
+        assert agent_obj.total_input_tokens == 10
+        assert agent_obj.total_output_tokens == 5
+
+    @staticmethod
+    async def _async_generator(items):
+        for item in items:
+            yield item
+
+
+class TestAgentJSONParsing:
+    """Tests for JSON response parsing."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(model="test-model")
+
+    def test_parse_json_response_plain(self, agent):
+        """Test parsing plain JSON."""
+        response = '{"key": "value", "number": 42}'
+        result = agent._parse_json_response(response)
+
+        assert result["key"] == "value"
+        assert result["number"] == 42
+
+    def test_parse_json_response_with_markdown(self, agent):
+        """Test parsing JSON wrapped in markdown code block."""
+        response = '```json\n{"key": "value"}\n```'
+        result = agent._parse_json_response(response)
+
+        assert result["key"] == "value"
+
+    def test_parse_json_response_with_generic_markdown(self, agent):
+        """Test parsing JSON wrapped in generic code block."""
+        response = '```\n{"key": "value"}\n```'
+        result = agent._parse_json_response(response)
+
+        assert result["key"] == "value"
+
+    def test_parse_json_response_invalid(self, agent):
+        """Test parsing invalid JSON raises error."""
+        response = "not valid json"
+
+        with pytest.raises(AgentError, match="Failed to parse JSON"):
+            agent._parse_json_response(response)
+
+    def test_parse_json_response_with_whitespace(self, agent):
+        """Test parsing JSON with extra whitespace."""
+        response = '  \n  {"key": "value"}  \n  '
+        result = agent._parse_json_response(response)
+
+        assert result["key"] == "value"
+
+
+class TestAgentCodeBlockExtraction:
+    """Tests for code block extraction."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(model="test-model")
+
+    def test_extract_code_blocks_single(self, agent):
+        """Test extracting a single code block."""
+        response = "Here's some code:\n```python\nprint('hello')\n```"
+        blocks = agent._extract_code_blocks(response)
+
+        assert len(blocks) == 1
+        assert blocks[0][0] == "python"
+        assert blocks[0][1] == "print('hello')"
+
+    def test_extract_code_blocks_multiple(self, agent):
+        """Test extracting multiple code blocks."""
+        response = """
+```python
+def foo():
+    pass
+```
+
+And some JavaScript:
+
+```javascript
+console.log('test');
+```
+"""
+        blocks = agent._extract_code_blocks(response)
+
+        assert len(blocks) == 2
+        assert blocks[0][0] == "python"
+        assert blocks[1][0] == "javascript"
+
+    def test_extract_code_blocks_no_language(self, agent):
+        """Test extracting code block without language."""
+        response = "```\nsome code\n```"
+        blocks = agent._extract_code_blocks(response)
+
+        assert len(blocks) == 1
+        assert blocks[0][0] == "text"  # Default language
+
+    def test_extract_code_blocks_none(self, agent):
+        """Test extracting from text with no code blocks."""
+        response = "Just plain text without any code."
+        blocks = agent._extract_code_blocks(response)
+
+        assert blocks == []
+
+
+class TestAgentBatchHandling:
+    """Tests for batch API handling."""
+
+    @pytest.fixture
+    def batch_client(self):
+        """Create a mock batch client."""
+        client = MagicMock()
+        client.add_request = MagicMock()
+        client.get_recovered_result = MagicMock(return_value=None)
+        return client
+
+    @pytest.fixture
+    def agent(self, batch_client):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            agent = ConcreteTestAgent(
+                model="test-model",
+                batch_client=batch_client,
+                use_batch_api=True,
+            )
+            yield agent
+
+    def test_queue_for_batch(self, agent, batch_client):
+        """Test queueing request for batch."""
+        agent.queue_for_batch("req-1", "Hello world", {"extra": "data"})
+
+        batch_client.add_request.assert_called_once()
+        call_args = batch_client.add_request.call_args
+
+        assert call_args.kwargs["custom_id"] == "req-1"
+        assert call_args.kwargs["model"] == "test-model"
+        assert "agent_type" in call_args.kwargs["metadata"]
+        assert "req-1" in agent._pending_batch_requests
+
+    def test_queue_for_batch_no_client(self):
+        """Test that queue_for_batch raises without batch client."""
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            agent = ConcreteTestAgent(model="test-model")  # No batch client
+
+        with pytest.raises(AgentError, match="Batch client not configured"):
+            agent.queue_for_batch("req-1", "Hello")
+
+    def test_process_batch_result_success(self, agent):
+        """Test processing successful batch result."""
+        # Setup pending request
+        agent._pending_batch_requests["req-1"] = {"user_message": "Hello"}
+
+        # Create mock result
+        result = MagicMock()
+        result.success = True
+        result.content = "Response content"
+        result.input_tokens = 100
+        result.output_tokens = 50
+
+        response, metrics = agent.process_batch_result("req-1", result)
+
+        assert response == "Response content"
+        assert metrics.success is True
+        assert metrics.input_tokens == 100
+        assert metrics.output_tokens == 50
+        assert agent.total_input_tokens == 100
+        assert agent.invocation_count == 1
+        assert "req-1" not in agent._pending_batch_requests
+
+    def test_process_batch_result_failure(self, agent):
+        """Test processing failed batch result."""
+        result = MagicMock()
+        result.success = False
+        result.error = "Rate limit exceeded"
+
+        with pytest.raises(AgentError, match="Batch request failed"):
+            agent.process_batch_result("req-1", result)
+
+
+class TestAgentPromptLoading:
+    """Tests for prompt loading."""
+
+    def test_load_prompt_from_file_success(self, tmp_path):
+        """Test loading prompt from file."""
+        prompt_file = tmp_path / "prompt.txt"
+        prompt_file.write_text("System prompt content")
+
+        prompt = Agent.load_prompt_from_file(prompt_file)
+
+        assert prompt == "System prompt content"
+
+    def test_load_prompt_from_file_not_found(self, tmp_path):
+        """Test loading non-existent prompt file."""
+        with pytest.raises(AgentError, match="Prompt file not found"):
+            Agent.load_prompt_from_file(tmp_path / "nonexistent.txt")
+
+
+# Concrete test ephemeral agent
+class ConcreteEphemeralAgent(EphemeralAgent):
+    """Concrete ephemeral agent for testing."""
+
+    @property
+    def agent_type(self) -> str:
+        return "test_ephemeral"
+
+    def _default_system_prompt(self) -> str:
+        return "You are a test ephemeral agent."
+
+
+class TestEphemeralAgentClass:
+    """Tests for EphemeralAgent class."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteEphemeralAgent(model="test-model")
+
+    @pytest.mark.asyncio
+    async def test_invoke_clears_history(self, agent):
+        """Test that ephemeral agent clears history before invoke."""
+        # Add some messages
+        agent.messages = [Message(role="user", content="Old message")]
+
+        # Mock the streaming invoke
+        agent._invoke_streaming = AsyncMock(
+            return_value=("Response", AgentMetrics(agent_type="test", model="test"))
+        )
+
+        await agent.invoke("New message")
+
+        # Messages should have been cleared before invoke
+        # (but then new messages added during invoke)
+        agent._invoke_streaming.assert_called_once_with("New message")
+
+    @pytest.mark.asyncio
+    async def test_evaluate_not_implemented(self, agent):
+        """Test that evaluate raises NotImplementedError."""
+        with pytest.raises(NotImplementedError):
+            await agent.evaluate(None)
+
+
+# Concrete test persistent agent
+class ConcretePersistentAgent(PersistentAgent):
+    """Concrete persistent agent for testing."""
+
+    @property
+    def agent_type(self) -> str:
+        return "test_persistent"
+
+    def _default_system_prompt(self) -> str:
+        return "You are a test persistent agent."
+
+
+class TestPersistentAgentClass:
+    """Tests for PersistentAgent class."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcretePersistentAgent(model="test-model")
+
+    def test_init_sets_step_count(self, agent):
+        """Test that init sets step_count."""
+        assert agent.step_count == 0
+
+    def test_checkpoint_state(self, agent):
+        """Test creating a state checkpoint."""
+        agent.messages = [
+            Message(role="user", content="Hello"),
+            Message(role="assistant", content="Hi"),
+        ]
+        agent.step_count = 5
+        agent.total_input_tokens = 100
+        agent.total_output_tokens = 50
+
+        checkpoint = agent.checkpoint_state()
+
+        assert len(checkpoint["messages"]) == 2
+        assert checkpoint["messages"][0]["role"] == "user"
+        assert checkpoint["step_count"] == 5
+        assert checkpoint["total_input_tokens"] == 100
+        assert checkpoint["total_output_tokens"] == 50
+
+    def test_restore_state(self, agent):
+        """Test restoring state from checkpoint."""
+        checkpoint = {
+            "messages": [
+                {"role": "user", "content": "Restored"},
+                {"role": "assistant", "content": "Response"},
+            ],
+            "step_count": 3,
+            "total_input_tokens": 200,
+            "total_output_tokens": 100,
+        }
+
+        agent.restore_state(checkpoint)
+
+        assert len(agent.messages) == 2
+        assert agent.messages[0].content == "Restored"
+        assert agent.step_count == 3
+        assert agent.total_input_tokens == 200
+        assert agent.total_output_tokens == 100
+
+    def test_restore_state_partial(self, agent):
+        """Test restoring partial state."""
+        checkpoint = {"messages": []}
+
+        agent.restore_state(checkpoint)
+
+        assert agent.messages == []
+        assert agent.step_count == 0  # Default when not in checkpoint
+
+    @pytest.mark.asyncio
+    async def test_execute_step_not_implemented(self, agent):
+        """Test that execute_step raises NotImplementedError."""
+        with pytest.raises(NotImplementedError):
+            await agent.execute_step(None)
