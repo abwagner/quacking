@@ -645,3 +645,137 @@ class TestSimpleChunkFiles:
 
         assert len(sub_tasks) == 1
         assert len(sub_tasks[0]["files"]) == 2
+
+
+class TestSuggestFormulas:
+    """Tests for formula auto-suggestion."""
+
+    @pytest.fixture
+    def agent(self):
+        return PlanningAgent(model="test-model", api_key="test-key")
+
+    @pytest.fixture
+    def feud_dir(self, tmp_path):
+        """Create a temp feud dir with formula paths."""
+        feud_dir = tmp_path / ".feud"
+        feud_dir.mkdir()
+        (feud_dir / "formulas").mkdir()
+        return feud_dir
+
+    def test_suggest_python_formula(self, agent, feud_dir):
+        """Spec mentioning Python keywords should suggest python-ci."""
+        spec = """
+        # My Python Project
+
+        This project uses Python and pytest for testing.
+        We use ruff for linting and mypy for type checking.
+        """
+
+        suggestions = agent.suggest_formulas(spec, feud_dir)
+
+        assert len(suggestions) > 0
+        assert suggestions[0].name == "python-ci"
+        assert suggestions[0].score > 0.3
+
+    def test_suggest_node_formula(self, agent, feud_dir):
+        """Spec mentioning Node keywords should suggest node-ci."""
+        spec = """
+        # My Node.js Project
+
+        This is a TypeScript application using npm.
+        We use jest for testing and eslint for linting.
+        """
+
+        suggestions = agent.suggest_formulas(spec, feud_dir)
+
+        assert len(suggestions) > 0
+        assert suggestions[0].name == "node-ci"
+        assert suggestions[0].score > 0.3
+
+    def test_suggest_auth_formula(self, agent, feud_dir):
+        """Spec mentioning auth keywords should suggest auth-jwt."""
+        spec = """
+        # Authentication Service
+
+        This service handles JWT authentication and login.
+        Users authenticate with username and password.
+        Tokens are issued and validated.
+        """
+
+        suggestions = agent.suggest_formulas(spec, feud_dir)
+
+        assert len(suggestions) > 0
+        # auth-jwt should be in top suggestions
+        auth_suggestions = [s for s in suggestions if s.name == "auth-jwt"]
+        assert len(auth_suggestions) > 0
+        assert auth_suggestions[0].score > 0.3
+
+    def test_suggest_rest_api_formula(self, agent, feud_dir):
+        """Spec mentioning REST API keywords should suggest rest-api."""
+        spec = """
+        # REST API Service
+
+        ## Endpoints
+
+        - GET /users - List all users
+        - POST /users - Create a user
+        - GET /users/{id} - Get user by ID
+
+        All endpoints return JSON responses.
+        """
+
+        suggestions = agent.suggest_formulas(spec, feud_dir)
+
+        assert len(suggestions) > 0
+        # rest-api should be in top suggestions
+        rest_suggestions = [s for s in suggestions if s.name == "rest-api"]
+        assert len(rest_suggestions) > 0
+        assert rest_suggestions[0].score > 0.3
+
+    def test_suggest_no_matches(self, agent, feud_dir):
+        """Spec with no relevant keywords should return empty suggestions."""
+        spec = """
+        # Abstract Document
+
+        This document discusses philosophy and art.
+        No technical content here.
+        """
+
+        suggestions = agent.suggest_formulas(spec, feud_dir)
+
+        # Should have no high-confidence suggestions
+        high_confidence = [s for s in suggestions if s.score >= 0.3]
+        assert len(high_confidence) == 0
+
+    def test_auto_select_high_confidence(self, agent, feud_dir):
+        """High confidence suggestions should auto-select."""
+        spec = """
+        # Python API
+
+        A FastAPI application with pytest tests.
+        Uses ruff and mypy for code quality.
+        Pydantic models for validation.
+        """
+
+        formula, suggestions = agent._get_auto_formula(
+            spec, feud_dir, confidence_threshold=0.3
+        )
+
+        assert formula is not None
+        assert formula.name == "python-ci"
+        assert len(suggestions) > 0
+
+    def test_no_auto_select_low_confidence(self, agent, feud_dir):
+        """Low confidence should not auto-select."""
+        spec = """
+        # Generic Project
+
+        This is a simple project with basic functionality.
+        """
+
+        formula, suggestions = agent._get_auto_formula(
+            spec, feud_dir, confidence_threshold=0.5
+        )
+
+        # Should not auto-select due to low confidence
+        assert formula is None

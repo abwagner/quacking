@@ -15,12 +15,6 @@ These will be determined after running the benchmark project:
 - **Effectiveness KPI Targets** - Section 9.2
 - **Batching Configuration** - Section 10.4
 
-## In Progress
-
-### Formulas / Skills System
-- Implement `feud formula` CLI commands
-- Integrate formulas with Planning Agent
-
 ## GUI Improvements
 
 - **Folder picker Browse button** - Currently using AppleScript dialog; needs testing and may need alternative approach
@@ -39,10 +33,6 @@ These will be determined after running the benchmark project:
 #### WAL Recovery Integration
 - Orchestrator crash during Builder step
 - Recovery from pending WAL operations
-
-#### Formula Integration
-- Formula loading and rendering in Planning Agent
-- CI configuration from formulas applied correctly
 
 #### Multi-step Build Flow
 - Current integration test covers basic 2-step flow; needs:
@@ -70,10 +60,6 @@ These will be determined after running the benchmark project:
 #### REG-012: WAL Durability
 - Verify fsync called on WAL writes
 - Verify WAL survives process kill (SIGKILL)
-
-#### REG-013: Formula Variable Substitution
-- Verify `{{var}}` patterns replaced correctly
-- Verify missing required variables raise error
 
 #### REG-014: Git Manager Error Handling
 - Verify non-repo path raises GitError

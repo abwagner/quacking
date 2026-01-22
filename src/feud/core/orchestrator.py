@@ -338,10 +338,17 @@ class VDDOrchestrator:
         # Save canonical spec
         self.context_mgr.save_canonical_spec(canonical_spec)
 
-        # Run planning
+        # Prepare formula parameters if configured
+        formula_name = self.config.formula.name if self.config.formula else None
+        formula_variables = self.config.formula.variables if self.config.formula else None
+
+        # Run planning (with optional formula template)
         plan_result = await self.planning_agent.create_plan(
             canonical_spec,
             project_context={"project_id": self.project_id},
+            formula_name=formula_name,
+            formula_variables=formula_variables,
+            feud_dir=self.feud_data_dir,
         )
 
         # Record metrics to database

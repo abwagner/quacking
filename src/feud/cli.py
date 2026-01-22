@@ -22,6 +22,7 @@ from rich.tree import Tree
 
 from feud.core.config import FeudConfig, load_config
 from feud.core.escalation_handler import EscalationHandler
+from feud.core.formula import FormulaManager, FormulaError
 from feud.core.logging import configure_logging, get_logger
 from feud.core.orchestrator import VDDOrchestrator, OrchestratorError
 
@@ -675,6 +676,389 @@ def wal_list(ctx: click.Context, limit: int, pending: bool) -> None:
 
     if pending:
         console.print("\n[dim]To recover, run: feud resume --recover[/dim]")
+
+
+# ============================================================================
+# formula command group
+# ============================================================================
+
+@main.group()
+def formula() -> None:
+    """
+    Manage formulas (reusable workflow templates).
+
+    Formulas provide pre-built patterns for VDD scenarios:
+    - CI configurations (Python, Node.js, Rust)
+    - Spec templates (REST API, authentication)
+    - Verification workflows (security review, performance audit)
+    """
+    pass
+
+
+@formula.command("list")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+@click.pass_context
+def formula_list(ctx: click.Context, as_json: bool) -> None:
+    """
+    List available formulas.
+
+    Shows formulas from project, user, and builtin sources.
+    Project formulas override user formulas, which override builtins.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    # Try to load config for project-level formulas
+    feud_dir = Path.cwd() / ".feud"
+    if config_path and config_path.exists():
+        try:
+            config = load_config(config_path)
+            feud_dir = config.orchestrator_repo
+        except Exception:
+            pass
+
+    manager = FormulaManager(feud_dir)
+    formulas = manager.list_formulas()
+
+    if as_json:
+        print(json.dumps(formulas, indent=2))
+        return
+
+    if not formulas:
+        console.print("[yellow]No formulas found.[/yellow]")
+        console.print("\nBuiltin formulas should be available. Check your installation.")
+        return
+
+    table = Table(title="Available Formulas")
+    table.add_column("Name", style="cyan")
+    table.add_column("Description")
+    table.add_column("Source", style="dim")
+
+    source_styles = {
+        "project": "green",
+        "user": "yellow",
+        "builtin": "dim",
+    }
+
+    for f in formulas:
+        source = f.get("source", "unknown")
+        style = source_styles.get(source, "white")
+        table.add_row(
+            f.get("name", ""),
+            f.get("description", "")[:60] + ("..." if len(f.get("description", "")) > 60 else ""),
+            f"[{style}]{source}[/{style}]",
+        )
+
+    console.print(table)
+    console.print(f"\n[dim]Use 'feud formula show <name>' for details[/dim]")
+
+
+@formula.command("show")
+@click.argument("name")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+@click.pass_context
+def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
+    """
+    Show details of a formula.
+
+    Displays steps, variables, CI hooks, and other configuration.
+    """
+    config_path = ctx.obj.get("config_path")
+
+    feud_dir = Path.cwd() / ".feud"
+    if config_path and config_path.exists():
+        try:
+            config = load_config(config_path)
+            feud_dir = config.orchestrator_repo
+        except Exception:
+            pass
+
+    manager = FormulaManager(feud_dir)
+
+    try:
+        f = manager.get_formula(name)
+    except FormulaError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        console.print("\nUse 'feud formula list' to see available formulas.")
+        sys.exit(1)
+
+    if as_json:
+        data = {
+            "name": f.name,
+            "description": f.description,
+            "version": f.version,
+            "variables": {
+                name: {
+                    "description": v.description,
+                    "required": v.required,
+                    "default": v.default,
+                }
+                for name, v in f.variables.items()
+            },
+            "steps": [
+                {
+                    "id": s.id,
+                    "title": s.title,
+                    "description": s.description,
+                    "needs": s.needs,
+                    "adversary_focus": s.adversary_focus,
+                }
+                for s in f.steps
+            ],
+            "ci_hooks": [
+                {"name": h.name, "command": h.command, "blocking": h.blocking}
+                for h in f.ci_hooks
+            ],
+            "ci_runners": [
+                {"name": r.name, "command": r.command, "blocking": r.blocking}
+                for r in f.ci_runners
+            ],
+            "traps": [{"id": t.id, "description": t.description} for t in f.traps],
+        }
+        print(json.dumps(data, indent=2))
+        return
+
+    # Header
+    console.print(Panel(
+        f"[bold]{f.name}[/bold] (v{f.version})\n\n{f.description}",
+        title="Formula",
+    ))
+
+    # Variables
+    if f.variables:
+        var_table = Table(title="Variables")
+        var_table.add_column("Name", style="cyan")
+        var_table.add_column("Description")
+        var_table.add_column("Required")
+        var_table.add_column("Default", style="dim")
+
+        for var_name, var in f.variables.items():
+            var_table.add_row(
+                f"{{{{{var_name}}}}}",
+                var.description,
+                "[red]yes[/red]" if var.required else "no",
+                var.default or "-",
+            )
+        console.print(var_table)
+
+    # Steps
+    if f.steps:
+        step_tree = Tree("[bold]Workflow Steps[/bold]")
+        for step in f.steps:
+            step_label = f"[cyan]{step.id}[/cyan]: {step.title}"
+            if step.needs:
+                step_label += f" [dim](needs: {', '.join(step.needs)})[/dim]"
+            step_node = step_tree.add(step_label)
+            if step.description:
+                step_node.add(f"[dim]{step.description[:80]}...[/dim]" if len(step.description) > 80 else f"[dim]{step.description}[/dim]")
+            if step.adversary_focus:
+                step_node.add(f"[yellow]Adversary focus: {step.adversary_focus}[/yellow]")
+        console.print(step_tree)
+
+    # CI Hooks
+    if f.ci_hooks:
+        hook_table = Table(title="Pre-commit Hooks")
+        hook_table.add_column("Name", style="cyan")
+        hook_table.add_column("Command")
+        hook_table.add_column("Blocking")
+
+        for hook in f.ci_hooks:
+            hook_table.add_row(
+                hook.name,
+                hook.command,
+                "[red]yes[/red]" if hook.blocking else "no",
+            )
+        console.print(hook_table)
+
+    # CI Runners
+    if f.ci_runners:
+        runner_table = Table(title="Post-commit Runners")
+        runner_table.add_column("Name", style="cyan")
+        runner_table.add_column("Command")
+        runner_table.add_column("Blocking")
+        runner_table.add_column("Coverage")
+
+        for runner in f.ci_runners:
+            runner_table.add_row(
+                runner.name,
+                runner.command,
+                "[red]yes[/red]" if runner.blocking else "no",
+                "[green]yes[/green]" if runner.produces_coverage else "no",
+            )
+        console.print(runner_table)
+
+    # Traps
+    if f.traps:
+        console.print(f"\n[yellow]Traps ({len(f.traps)}):[/yellow] Hidden requirements for adversary verification")
+        for trap in f.traps[:3]:
+            console.print(f"  - {trap.id}: {trap.description[:60]}...")
+        if len(f.traps) > 3:
+            console.print(f"  [dim]...and {len(f.traps) - 3} more[/dim]")
+
+    # Spec template preview
+    if f.spec_template:
+        console.print(f"\n[bold]Spec Template:[/bold] {len(f.spec_template)} chars")
+        console.print("[dim]Use 'feud formula cook' to render with variables[/dim]")
+
+
+@formula.command("cook")
+@click.argument("name")
+@click.option("--var", "-v", multiple=True, help="Variable in key=value format")
+@click.option("--output", "-o", type=click.Path(), help="Write rendered spec to file")
+@click.pass_context
+def formula_cook(ctx: click.Context, name: str, var: tuple, output: Optional[str]) -> None:
+    """
+    Render a formula with variable substitution.
+
+    Variables are provided as key=value pairs:
+
+        feud formula cook rest-api -v resource=users -v plural=users
+    """
+    config_path = ctx.obj.get("config_path")
+
+    feud_dir = Path.cwd() / ".feud"
+    if config_path and config_path.exists():
+        try:
+            config = load_config(config_path)
+            feud_dir = config.orchestrator_repo
+        except Exception:
+            pass
+
+    manager = FormulaManager(feud_dir)
+
+    # Parse variables
+    variables = {}
+    for v in var:
+        if "=" not in v:
+            console.print(f"[red]Error:[/red] Invalid variable format: {v}")
+            console.print("Use: --var key=value")
+            sys.exit(1)
+        key, value = v.split("=", 1)
+        variables[key] = value
+
+    try:
+        rendered = manager.cook(name, variables)
+    except FormulaError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        sys.exit(1)
+
+    # Output spec template if available
+    if rendered.spec_template:
+        if output:
+            Path(output).write_text(rendered.spec_template)
+            console.print(f"[green]✓[/green] Wrote rendered spec to {output}")
+        else:
+            console.print(Panel(rendered.spec_template, title="Rendered Spec Template"))
+
+    # Show rendered steps
+    if rendered.steps:
+        console.print("\n[bold]Rendered Steps:[/bold]")
+        for step in rendered.steps:
+            console.print(f"  [cyan]{step.id}[/cyan]: {step.title}")
+            if step.description:
+                console.print(f"    {step.description[:100]}...")
+
+    # Show CI commands (rendered)
+    if rendered.ci_hooks or rendered.ci_runners:
+        console.print("\n[bold]Rendered CI Commands:[/bold]")
+        for hook in rendered.ci_hooks:
+            console.print(f"  [yellow]pre-commit:[/yellow] {hook.command}")
+        for runner in rendered.ci_runners:
+            console.print(f"  [green]post-commit:[/green] {runner.command}")
+
+
+@formula.command("apply")
+@click.argument("name")
+@click.option("--var", "-v", multiple=True, help="Variable in key=value format")
+@click.option("--spec-output", "-s", type=click.Path(), help="Write rendered spec to file")
+@click.pass_context
+def formula_apply(ctx: click.Context, name: str, var: tuple, spec_output: Optional[str]) -> None:
+    """
+    Apply a formula's CI configuration to the current project.
+
+    This adds the formula's pre-commit hooks and post-commit runners
+    to your project's .feud/config.toml.
+
+        feud formula apply python-ci -v src_dir=myapp/ -v min_coverage=90
+    """
+    config_path = ctx.obj.get("config_path")
+
+    try:
+        config = load_config(config_path)
+    except Exception:
+        console.print("[red]No Feud project found.[/red] Run 'feud init' first.")
+        sys.exit(1)
+
+    manager = FormulaManager(config.orchestrator_repo)
+
+    # Parse variables
+    variables = {}
+    for v in var:
+        if "=" not in v:
+            console.print(f"[red]Error:[/red] Invalid variable format: {v}")
+            console.print("Use: --var key=value")
+            sys.exit(1)
+        key, value = v.split("=", 1)
+        variables[key] = value
+
+    try:
+        rendered = manager.cook(name, variables)
+    except FormulaError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        sys.exit(1)
+
+    # Apply CI config
+    config = manager.apply_ci_config(rendered, config)
+
+    # Save updated config
+    import toml
+    config_data = {
+        "project": {
+            "id": config.project_id,
+            "name": config.project_name or config.project_id,
+        },
+        "paths": {
+            "orchestrator_repo": str(config.orchestrator_repo),
+            "project_repo": str(config.project_repo),
+        },
+        "ci": {
+            "pre_commit_hooks": [
+                {
+                    "name": h.name,
+                    "command": h.command,
+                    "blocking": h.blocking,
+                    "timeout_seconds": h.timeout_seconds,
+                }
+                for h in config.ci.pre_commit_hooks
+            ],
+            "post_commit_runners": [
+                {
+                    "name": r.name,
+                    "command": r.command,
+                    "blocking": r.blocking,
+                    "timeout_seconds": r.timeout_seconds,
+                    "produces_coverage": r.produces_coverage,
+                }
+                for r in config.ci.post_commit_runners
+            ],
+        },
+    }
+
+    config_path.write_text(toml.dumps(config_data))
+    console.print(f"[green]✓[/green] Applied {name} formula to {config_path}")
+
+    # Show what was added
+    console.print("\n[bold]Added CI configuration:[/bold]")
+    for hook in rendered.ci_hooks:
+        console.print(f"  [yellow]pre-commit:[/yellow] {hook.name}")
+    for runner in rendered.ci_runners:
+        console.print(f"  [green]post-commit:[/green] {runner.name}")
+
+    # Optionally write spec template
+    if spec_output and rendered.spec_template:
+        Path(spec_output).write_text(rendered.spec_template)
+        console.print(f"\n[green]✓[/green] Wrote rendered spec to {spec_output}")
+    elif rendered.spec_template and not spec_output:
+        console.print(f"\n[dim]Tip: Use --spec-output to save the rendered spec template[/dim]")
 
 
 # ============================================================================

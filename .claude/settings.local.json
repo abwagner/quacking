@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv sync:*)",
+      "Bash(uv run feud formula --help:*)",
+      "Bash(uv pip install:*)",
+      "Bash(uv run:*)",
+      "Bash(python3:*)",
+      "Bash(.venv/bin/feud formula show:*)",
+      "Bash(uv pip list:*)",
+      "Bash(.venv/bin/python:*)",
+      "Bash(ls:*)",
+      "Bash(find:*)",
+      "Bash(uv venv:*)",
+      "Bash(.venv/bin/feud formula cook:*)",
+      "Bash(.venv/bin/feud formula apply:*)"
+    ]
+  }
+}

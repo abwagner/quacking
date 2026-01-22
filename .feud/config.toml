@@ -1,6 +1,3 @@
-# Feud Configuration
-# See documentation for all options
-
 [project]
 id = "feud"
 name = "feud"
@@ -9,22 +6,36 @@ name = "feud"
 orchestrator_repo = ".feud"
 project_repo = "."
 
-# Models use defaults from config.py (CLAUDE_OPUS_4_5, CLAUDE_SONNET_4_5)
-# Uncomment to override:
-# [models]
-# planning = "claude-opus-4-5-20251101"
-# builder = "claude-sonnet-4-5-20250929"
-# adversary = "claude-sonnet-4-5-20250929"
-# spec_manager = "claude-sonnet-4-5-20250929"
+[ci]
+[[ci.pre_commit_hooks]]
+name = "ruff-check"
+command = "ruff check src/feud/"
+blocking = true
+timeout_seconds = 30
 
-[builder]
-max_tokens_per_step = 4000
-temperature = 0.3
+[[ci.pre_commit_hooks]]
+name = "ruff-format"
+command = "ruff format --check src/feud/"
+blocking = true
+timeout_seconds = 30
 
-[adversary]
-temperature = 0.2
+[[ci.pre_commit_hooks]]
+name = "mypy"
+command = "mypy src/feud/"
+blocking = true
+timeout_seconds = 60
 
-[batching]
-enabled = true
-max_batch_size = 5
+[[ci.post_commit_runners]]
+name = "pytest"
+command = "pytest tests/ --cov=src/feud/ --cov-report=term --cov-fail-under=80 -q"
+blocking = true
 timeout_seconds = 300
+produces_coverage = true
+
+[[ci.post_commit_runners]]
+name = "security-scan"
+command = "pip-audit"
+blocking = false
+timeout_seconds = 120
+produces_coverage = false
+

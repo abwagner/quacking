@@ -232,6 +232,20 @@ class CISettings:
 
 
 # =============================================================================
+# FORMULA CONFIGURATION
+# =============================================================================
+
+
+@dataclass
+class FormulaConfig:
+    """Configuration for formula usage in planning."""
+    # Formula to use as template for build plan
+    name: Optional[str] = None
+    # Variables to pass to the formula
+    variables: dict[str, str] = field(default_factory=dict)
+
+
+# =============================================================================
 # CONTEXT MANAGEMENT
 # =============================================================================
 
@@ -293,6 +307,9 @@ class FeudConfig:
 
     # CI/CD
     ci: CISettings = field(default_factory=CISettings)
+
+    # Formula
+    formula: FormulaConfig = field(default_factory=FormulaConfig)
 
     # Context management
     context: ContextConfig = field(default_factory=ContextConfig)
@@ -462,6 +479,14 @@ class FeudConfig:
             config.notifications = NotificationConfig(
                 webhook_url=n.get("webhook_url"),
                 notify_on=n.get("notify_on", config.notifications.notify_on),
+            )
+
+        # Formula configuration
+        if "formula" in data:
+            f = data["formula"]
+            config.formula = FormulaConfig(
+                name=f.get("name"),
+                variables=f.get("variables", {}),
             )
 
         return config

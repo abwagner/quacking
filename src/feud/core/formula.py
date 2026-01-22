@@ -254,7 +254,28 @@ class Formula:
         rendered_spec = None
         if self.spec_template:
             rendered_spec = substitute(self.spec_template)
-        
+
+        # Render CI hooks
+        rendered_hooks = []
+        for hook in self.ci_hooks:
+            rendered_hooks.append(FormulaCIHook(
+                name=hook.name,
+                command=substitute(hook.command),
+                blocking=hook.blocking,
+                timeout_seconds=hook.timeout_seconds,
+            ))
+
+        # Render CI runners
+        rendered_runners = []
+        for runner in self.ci_runners:
+            rendered_runners.append(FormulaCIRunner(
+                name=runner.name,
+                command=substitute(runner.command),
+                blocking=runner.blocking,
+                timeout_seconds=runner.timeout_seconds,
+                produces_coverage=runner.produces_coverage,
+            ))
+
         return Formula(
             name=self.name,
             description=substitute(self.description),
@@ -262,8 +283,8 @@ class Formula:
             variables=self.variables,
             steps=rendered_steps,
             traps=rendered_traps,
-            ci_hooks=self.ci_hooks,
-            ci_runners=self.ci_runners,
+            ci_hooks=rendered_hooks,
+            ci_runners=rendered_runners,
             spec_template=rendered_spec,
         )
     
