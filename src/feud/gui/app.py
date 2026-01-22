@@ -11,6 +11,13 @@ from typing import Optional
 
 import streamlit as st
 
+from feud.core.auth import (
+    get_api_key,
+    get_api_key_source,
+    validate_api_key,
+    save_api_key,
+    is_authenticated,
+)
 from feud.gui.client import FeudDaemonClient, DaemonStatus
 from feud.skills.spec_writing import SpecWriterSkill, SpecWriterPhase
 
@@ -246,7 +253,7 @@ def render_sidebar():
 
     # Global navigation - always visible
     current_page = st.session_state.get("global_page", "All Projects")
-    pages = ["All Projects", "All Escalations", "All Metrics"]
+    pages = ["All Projects", "All Escalations", "All Metrics", "Settings"]
     page_index = pages.index(current_page) if current_page in pages else 0
 
     page = st.sidebar.radio(
@@ -1351,12 +1358,161 @@ def render_archived_project_card(project: dict):
 
 
 # =============================================================================
+# API KEY SETUP
+# =============================================================================
+
+def check_api_key() -> tuple[bool, Optional[str], Optional[str]]:
+    """
+    Check if API key is configured and valid.
+
+    Returns:
+        Tuple of (is_valid, api_key, error_message)
+    """
+    api_key = get_api_key()
+
+    if not api_key:
+        return False, None, "No API key configured"
+
+    # Only validate if we haven't validated recently (cache in session)
+    cache_key = f"api_key_valid_{api_key[:10]}"
+    if cache_key in st.session_state:
+        return st.session_state[cache_key], api_key, None
+
+    # Validate the key
+    is_valid, error = validate_api_key(api_key)
+    st.session_state[cache_key] = is_valid
+
+    if not is_valid:
+        return False, api_key, error
+
+    return True, api_key, None
+
+
+def render_api_key_setup():
+    """Render the API key setup page."""
+    st.title("🔑 API Key Setup")
+
+    st.markdown("""
+    Feud requires an Anthropic API key to communicate with Claude.
+
+    You can get an API key from the [Anthropic Console](https://console.anthropic.com/).
+    """)
+
+    # Check current status
+    current_key = get_api_key()
+    source = get_api_key_source()
+
+    if current_key:
+        masked_key = f"{current_key[:7]}...{current_key[-4:]}"
+        if source:
+            st.info(f"Current key: `{masked_key}` (from {source})")
+        else:
+            st.info(f"Current key: `{masked_key}`")
+
+        # Show validation status
+        is_valid, error = validate_api_key(current_key)
+        if is_valid:
+            st.success("✓ API key is valid")
+            if st.button("Continue to Dashboard →", type="primary"):
+                st.session_state.api_key_setup_complete = True
+                st.rerun()
+            st.divider()
+            st.markdown("**Enter a new key to replace:**")
+        else:
+            st.error(f"✗ API key is invalid: {error}")
+            st.markdown("**Enter a valid API key:**")
+    else:
+        st.warning("No API key found. Please enter your Anthropic API key below.")
+
+    # Input form
+    with st.form("api_key_form"):
+        new_key = st.text_input(
+            "Anthropic API Key",
+            type="password",
+            placeholder="sk-ant-...",
+            help="Your API key from console.anthropic.com",
+        )
+
+        save_location = st.radio(
+            "Save location",
+            options=["user", "project"],
+            format_func=lambda x: "User (~/.feud/credentials) - available for all projects" if x == "user" else "Project (.feud/.env) - only this project",
+            index=0,
+            help="Where to save the API key for future use",
+        )
+
+        submitted = st.form_submit_button("Save & Validate", type="primary")
+
+        if submitted and new_key:
+            with st.spinner("Validating API key..."):
+                is_valid, error = validate_api_key(new_key)
+
+            if is_valid:
+                # Save the key
+                success, save_error = save_api_key(new_key, save_location)
+                if success:
+                    st.success("✓ API key saved successfully!")
+                    # Clear validation cache
+                    for key in list(st.session_state.keys()):
+                        if key.startswith("api_key_valid_"):
+                            del st.session_state[key]
+                    st.session_state.api_key_setup_complete = True
+                    time.sleep(1)
+                    st.rerun()
+                else:
+                    st.error(f"Failed to save API key: {save_error}")
+                    st.info("You can still use the key for this session by setting the ANTHROPIC_API_KEY environment variable.")
+            else:
+                st.error(f"Invalid API key: {error}")
+
+    # Help text
+    st.divider()
+    with st.expander("Where does Feud look for API keys?"):
+        st.markdown("""
+        Feud checks for API keys in this order:
+
+        1. **Environment variable**: `ANTHROPIC_API_KEY`
+        2. **Project .env file**: `.feud/.env` in the current directory
+        3. **User .env file**: `~/.feud/.env`
+        4. **User credentials file**: `~/.feud/credentials`
+
+        The first key found is used. Environment variables take highest priority.
+        """)
+
+
+# =============================================================================
 # SETTINGS PAGE
 # =============================================================================
 
 def render_settings():
     """Render settings page."""
     st.title("⚙️ Settings")
+
+    # API Key section
+    st.subheader("🔑 API Key")
+    api_key = get_api_key()
+    source = get_api_key_source()
+
+    if api_key:
+        masked_key = f"{api_key[:7]}...{api_key[-4:]}"
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            st.success(f"Configured: `{masked_key}`")
+            if source:
+                st.caption(f"Source: {source}")
+        with col2:
+            if st.button("Change Key"):
+                st.session_state.api_key_setup_complete = False
+                st.session_state.global_page = "API Setup"
+                st.rerun()
+    else:
+        st.error("No API key configured")
+        if st.button("Configure API Key", type="primary"):
+            st.session_state.api_key_setup_complete = False
+            st.session_state.global_page = "API Setup"
+            st.rerun()
+
+    st.divider()
 
     client = get_client()
     config = client.get_config()
@@ -1466,6 +1622,21 @@ def main():
     if "global_page" not in st.session_state:
         st.session_state.global_page = "All Projects"
 
+    # Check API key on startup (unless explicitly skipped)
+    if not st.session_state.get("api_key_setup_complete"):
+        is_valid, api_key, error = check_api_key()
+        if not is_valid:
+            # Show API key setup page
+            render_api_key_setup()
+            return
+        else:
+            st.session_state.api_key_setup_complete = True
+
+    # Handle explicit navigation to API Setup
+    if st.session_state.get("global_page") == "API Setup":
+        render_api_key_setup()
+        return
+
     # Render sidebar and get status
     status = render_sidebar()
 
@@ -1496,6 +1667,8 @@ def main():
             render_all_escalations()
         elif page == "All Metrics":
             render_all_metrics()
+        elif page == "Settings":
+            render_settings()
 
     # Auto-refresh
     if st.session_state.get("auto_refresh", False):
