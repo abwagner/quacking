@@ -3,7 +3,7 @@ name = "feud"
 version = "0.1.0"
 description = "Verification-Driven Development (VDD) Framework - A multi-agent orchestration system for high-integrity software engineering"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 license = { text = "MIT" }
 authors = [
     { name = "Feud Contributors" }
@@ -13,8 +13,8 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Quality Assurance",
 ]
 
@@ -63,7 +63,7 @@ packages = ["src/feud"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py313"
 # Exclude non-source directories
 exclude = [
     "docs/pseudocode",  # Documentation pseudocode
@@ -103,7 +103,7 @@ ignore = [
 "src/feud/agents/*" = ["F841"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.13"
 strict = true
 warn_return_any = true
 warn_unused_ignores = true

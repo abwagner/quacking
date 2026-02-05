@@ -26,14 +26,6 @@ These will be determined after running the benchmark project:
 
 ### Integration Tests - Missing Scenarios
 
-#### Multi-step Build Flow
-
-- Current integration test covers basic 2-step flow; needs:
-  - Steps with multiple dependencies (diamond pattern)
-  - Parallel step execution (when dependencies allow)
-  - Step failure and retry flow
-  - Maximum retry limit handling
-
 #### Escalation Flow Integration
 
 - Escalation blocking build progress
