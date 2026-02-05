@@ -22,22 +22,6 @@ These will be determined after running the benchmark project:
 - **Show folder location on project page** - Display where the project repo is located
 - **Add GitHub link on project page** - Allow linking to remote repository
 
-## Missing Test Coverage
-
-### Integration Tests - Missing Scenarios
-
-#### Escalation Flow Integration
-
-- Escalation blocking build progress
-- Escalation resolution continuing build
-- Multiple simultaneous escalations
-
-#### CLI-to-Daemon Integration
-
-- `feud run` starting daemon and orchestration
-- `feud status` querying running daemon
-- `feud escalations` resolving blocking escalation
-
 ## Deferred / Future Work
 
 - **Multi-Project Orchestration** - Focus on single-project for now
