@@ -9,8 +9,10 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import structlog
+from structlog.typing import Processor
 
 
 def configure_logging(
@@ -30,7 +32,7 @@ def configure_logging(
     timestamper = structlog.processors.TimeStamper(fmt="%Y-%m-%d %H:%M:%S")
 
     # Shared processors for all outputs
-    shared_processors = [
+    shared_processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
@@ -40,6 +42,7 @@ def configure_logging(
         structlog.processors.UnicodeDecoder(),
     ]
 
+    renderer: Any
     if json_logs:
         # JSON output for production/log aggregation
         renderer = structlog.processors.JSONRenderer()
@@ -119,11 +122,12 @@ def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     Returns:
         Configured structlog logger
     """
-    return structlog.get_logger(name)
+    logger: structlog.stdlib.BoundLogger = structlog.get_logger(name)
+    return logger
 
 
 # Convenience function to add context to all subsequent log calls
-def bind_context(**kwargs) -> None:
+def bind_context(**kwargs: Any) -> None:
     """
     Bind context variables that will be included in all subsequent log calls.
 

@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from feud.agents.base import Agent, AgentError, AgentMetrics
 from feud.core.formula import Formula, FormulaError, FormulaManager
@@ -294,7 +295,7 @@ You must respond with valid JSON containing:
     async def create_plan(
         self,
         canonical_spec: str,
-        project_context: dict | None = None,
+        project_context: dict[str, Any] | None = None,
         formula_name: str | None = None,
         formula_variables: dict[str, str] | None = None,
         feud_dir: Path | None = None,
@@ -485,7 +486,7 @@ Respond ONLY with the JSON object, no additional text."""
 
     def _parse_planning_result(
         self,
-        data: dict,
+        data: dict[str, Any],
         metrics: AgentMetrics,
         formula: Formula | None = None,
         suggested_formula: str | None = None,
@@ -685,9 +686,9 @@ Respond ONLY with the JSON object, no additional text."""
     async def create_sub_tasks(
         self,
         step: BuildStep,
-        builder_analysis: dict,
+        builder_analysis: dict[str, Any],
         max_files_per_task: int = 3,
-    ) -> tuple[list[dict], AgentMetrics]:
+    ) -> tuple[list[dict[str, Any]], AgentMetrics]:
         """
         Create sub-tasks from Builder's step analysis.
 
@@ -739,7 +740,7 @@ Respond ONLY with the JSON object, no additional text."""
     def _build_sub_task_prompt(
         self,
         step: BuildStep,
-        builder_analysis: dict,
+        builder_analysis: dict[str, Any],
         max_files_per_task: int,
     ) -> str:
         """Build prompt for sub-task creation."""
@@ -803,12 +804,12 @@ Respond ONLY with the JSON object, no additional text."""
 
     def _simple_chunk_files(
         self,
-        proposed_files: list[dict],
+        proposed_files: list[dict[str, Any]],
         max_files_per_task: int,
         step_id: str,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Simple fallback chunking by file count."""
-        sub_tasks = []
+        sub_tasks: list[dict[str, Any]] = []
         for i in range(0, len(proposed_files), max_files_per_task):
             chunk = proposed_files[i : i + max_files_per_task]
             sub_tasks.append(

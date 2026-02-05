@@ -5,6 +5,7 @@ Provides approximate token counting for context window management.
 """
 
 import re
+from typing import Any
 
 # Approximate characters per token for different content types
 CHARS_PER_TOKEN_CODE = 3.5
@@ -105,7 +106,7 @@ def truncate_to_tokens(
         return truncated + "\n... [truncated]"
 
 
-def estimate_message_tokens(messages: list[dict]) -> int:
+def estimate_message_tokens(messages: list[dict[str, Any]]) -> int:
     """
     Estimate tokens for a list of messages.
 

@@ -134,8 +134,8 @@ def validate_api_key(api_key: str) -> tuple[bool, str | None]:
 
         client = anthropic.Anthropic(api_key=api_key)
         # Make a minimal API call to validate the key
-        # Using count_tokens is lightweight and doesn't cost anything
-        client.count_tokens(
+        # Using messages.count_tokens is lightweight and doesn't cost anything
+        client.messages.count_tokens(
             model="claude-sonnet-4-20250514",
             messages=[{"role": "user", "content": "test"}],
         )

@@ -9,6 +9,7 @@ reviews should be batched for cost efficiency.
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from feud.core.config import BatchingConfig
 from feud.core.models import (
@@ -416,7 +417,7 @@ class WorkScheduler:
         """Check if all steps are complete."""
         return all(item.status == StepStatus.REVIEWED for item in self.build_queue)
 
-    def get_progress(self) -> dict:
+    def get_progress(self) -> dict[str, int | float]:
         """Get progress summary."""
         total = len(self.build_queue)
         pending = sum(1 for i in self.build_queue if i.status == StepStatus.PENDING)
@@ -466,7 +467,7 @@ class WorkScheduler:
 
         return blocked
 
-    def get_step_timeline(self, step_id: str) -> dict:
+    def get_step_timeline(self, step_id: str) -> dict[str, Any]:
         """Get timing information for a step."""
         build_item = self.get_build_item(step_id)
 

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from feud.core.config import CLAUDE_OPUS_4_5, get_model_context_limit
 from feud.core.logging import get_logger
@@ -143,7 +144,7 @@ class ContextCache:
         if disk_path.exists():
             try:
                 data = json.loads(disk_path.read_text())
-                content = data["content"]
+                content: str = data["content"]
 
                 # Promote to memory cache
                 self._memory_cache[cache_key] = (content, datetime.now())
@@ -244,7 +245,7 @@ class ContextCache:
         for key, _ in sorted_items[:to_remove]:
             del self._memory_cache[key]
 
-    def get_metrics(self) -> dict:
+    def get_metrics(self) -> dict[str, Any]:
         """Get cache metrics."""
         return {
             "hits": self.metrics.hits,
@@ -633,7 +634,7 @@ class ContextManager:
 
     def check_context_health(
         self,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         model: str = CLAUDE_OPUS_4_5,
         warning_threshold: float = 0.8,
         critical_threshold: float = 0.9,
@@ -677,9 +678,9 @@ class ContextManager:
 
     def summarize_steps(
         self,
-        step_histories: list[dict],
+        step_histories: list[dict[str, Any]],
         keep_recent: int = 3,
-    ) -> tuple[str, list[dict]]:
+    ) -> tuple[str, list[dict[str, Any]]]:
         """
         Summarize older step histories to reduce context size.
 
@@ -777,7 +778,7 @@ class ContextManager:
     # CACHE MANAGEMENT
     # =========================================================================
 
-    def get_cache_metrics(self) -> dict | None:
+    def get_cache_metrics(self) -> dict[str, Any] | None:
         """
         Get cache metrics for cost optimization tracking.
 

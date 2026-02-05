@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from feud.core.logging import get_logger
 
@@ -74,7 +75,7 @@ class PendingRequest:
     resolved_by: str | None = None  # "cli", "gui", "auto"
     rejection_reason: str | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         return {
             "id": self.id,
@@ -120,7 +121,7 @@ class RequestHistoryEntry:
     error: str | None = None
     approval_id: str | None = None  # Links to the approval that allowed this
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         return {
             "id": self.id,
@@ -195,7 +196,7 @@ class ApprovalManager:
     def estimate_tokens(
         self,
         system_prompt: str,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         model: str,
         max_tokens: int = 4096,
     ) -> TokenEstimate:
@@ -261,7 +262,7 @@ class ApprovalManager:
         agent_type: str,
         model: str,
         system_prompt: str,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         token_estimate: TokenEstimate,
         step_id: str | None = None,
         phase: str | None = None,
@@ -420,7 +421,7 @@ class ApprovalManager:
         """Get a specific pending request."""
         return self._pending.get(request_id)
 
-    def restore_pending(self, pending_data: dict) -> None:
+    def restore_pending(self, pending_data: dict[str, Any]) -> None:
         """
         Restore a pending approval request from saved state (WAL recovery).
 
@@ -532,7 +533,7 @@ class ApprovalManager:
         """Get recent request history."""
         return self._history[:limit]
 
-    def get_stats(self) -> dict:
+    def get_stats(self) -> dict[str, Any]:
         """Get aggregate statistics."""
         return {
             "total_requests": self._total_requests,
@@ -544,7 +545,7 @@ class ApprovalManager:
             "history_count": len(self._history),
         }
 
-    def get_token_trend(self, last_n: int = 20) -> list[dict]:
+    def get_token_trend(self, last_n: int = 20) -> list[dict[str, Any]]:
         """
         Get token count trend for the last N requests.
 

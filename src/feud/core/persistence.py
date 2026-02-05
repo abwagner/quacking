@@ -17,6 +17,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 
 class PersistenceError(Exception):
@@ -31,11 +32,11 @@ class WALEntry:
 
     id: str
     operation: str
-    data: dict
+    data: dict[str, Any]
     status: str  # "pending", "complete", "failed"
     timestamp: str
-    agent_state: dict | None = None
-    result: dict | None = None
+    agent_state: dict[str, Any] | None = None
+    result: dict[str, Any] | None = None
 
     def to_json(self) -> str:
         """Serialize entry to JSON line."""
@@ -81,8 +82,8 @@ class WriteAheadLog:
     def begin_operation(
         self,
         operation: str,
-        data: dict,
-        agent_state: dict | None = None,
+        data: dict[str, Any],
+        agent_state: dict[str, Any] | None = None,
     ) -> str:
         """
         Log the start of an operation.
@@ -114,7 +115,7 @@ class WriteAheadLog:
 
         return op_id
 
-    def complete_operation(self, op_id: str, result: dict | None = None) -> None:
+    def complete_operation(self, op_id: str, result: dict[str, Any] | None = None) -> None:
         """
         Mark an operation as successfully completed.
 
@@ -291,8 +292,8 @@ class PersistentOrchestrator:
     def begin_builder_step(
         self,
         step_id: str,
-        context: dict,
-        conversation: list[dict],
+        context: dict[str, Any],
+        conversation: list[dict[str, Any]],
     ) -> str:
         """
         Log the start of a Builder step.
@@ -439,7 +440,7 @@ class PersistentOrchestrator:
         """
         return len(self.wal.get_pending_operations()) > 0
 
-    def get_builder_state_for_recovery(self, op_id: str) -> dict | None:
+    def get_builder_state_for_recovery(self, op_id: str) -> dict[str, Any] | None:
         """
         Get the Builder's conversation state for recovery.
 
@@ -458,7 +459,7 @@ class PersistentOrchestrator:
     # APPROVAL OPERATIONS
     # =========================================================================
 
-    def begin_approval(self, approval_data: dict) -> str:
+    def begin_approval(self, approval_data: dict[str, Any]) -> str:
         """
         Log a pending approval request.
 
@@ -491,7 +492,7 @@ class PersistentOrchestrator:
             },
         )
 
-    def get_pending_approvals(self) -> list[dict]:
+    def get_pending_approvals(self) -> list[dict[str, Any]]:
         """
         Get all pending approval requests from WAL.
 

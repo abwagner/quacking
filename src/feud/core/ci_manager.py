@@ -12,6 +12,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from feud.core.config import CISettings
 
 from feud.core.models import (
     CIConfig,
@@ -370,7 +374,7 @@ class CIManager:
 
     def _parse_security_output(self, scanner: str, output: str) -> SecurityScanResults:
         """Parse security scanner output."""
-        findings = []
+        findings: list[dict[str, Any]] = []
         severity_counts: dict[str, int] = {}
 
         # Simple parsing - count severity keywords
@@ -428,7 +432,7 @@ class CIManager:
         return cls(project_path, config)
 
     @classmethod
-    def from_feud_config(cls, project_path: Path, ci_settings) -> "CIManager":
+    def from_feud_config(cls, project_path: Path, ci_settings: "CISettings") -> "CIManager":
         """
         Create CIManager from FeudConfig's CISettings.
 
@@ -478,7 +482,7 @@ class CIManager:
         return cls(project_path, config)
 
     @classmethod
-    def _parse_json_config(cls, data: dict) -> CIConfig:
+    def _parse_json_config(cls, data: dict[str, Any]) -> CIConfig:
         """Parse CI configuration from JSON data."""
         hooks = [
             HookConfig(
@@ -514,7 +518,7 @@ class CIManager:
             coverage_requirements=coverage,
         )
 
-    def generate_config_template(self) -> dict:
+    def generate_config_template(self) -> dict[str, Any]:
         """Generate a template CI configuration."""
         return {
             "pre_commit_hooks": [

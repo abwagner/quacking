@@ -361,7 +361,7 @@ class FeudConfig:
     anthropic_api_key: str = field(default_factory=str)
     use_batch_api: bool = False  # Set True for Anthropic's Batch API (50% cost savings, async)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Load API key after initialization."""
         if not self.anthropic_api_key:
             self._load_api_key()

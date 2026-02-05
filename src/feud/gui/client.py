@@ -7,7 +7,9 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from queue import Queue
+from typing import Any
 
+from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 
@@ -37,7 +39,7 @@ class Escalation:
     step_id: str
     question: str
     context: str = ""
-    options: list[dict] = field(default_factory=list)
+    options: list[dict[str, Any]] = field(default_factory=list)
     created_at: str | None = None
 
 
@@ -55,7 +57,7 @@ class StepProgress:
     completed_at: str | None = None
     # Enhanced tracking
     current_activity: str | None = None  # What the builder is currently doing
-    sub_tasks: list[dict] = field(default_factory=list)  # Sub-tasks within this step
+    sub_tasks: list[dict[str, Any]] = field(default_factory=list)  # Sub-tasks within this step
     estimated_loc: int = 0
     testing_requirements: list[str] = field(default_factory=list)
     files_changed: list[str] = field(default_factory=list)
@@ -69,7 +71,7 @@ class Metrics:
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cost: float = 0.0
-    by_agent: dict = field(default_factory=dict)
+    by_agent: dict[str, Any] = field(default_factory=dict)
 
 
 class FeudDaemonClient:
@@ -88,10 +90,10 @@ class FeudDaemonClient:
             url: WebSocket URL of the daemon
         """
         self.url = url
-        self._ws = None
+        self._ws: ClientConnection | None = None
         self._request_id = 0
-        self._event_queue: Queue = Queue()
-        self._event_callbacks: list[Callable] = []
+        self._event_queue: Queue[dict[str, Any]] = Queue()
+        self._event_callbacks: list[Callable[..., Any]] = []
         self._listener_thread: threading.Thread | None = None
         self._running = False
 
@@ -123,7 +125,7 @@ class FeudDaemonClient:
         """Check if connected to daemon."""
         return self._ws is not None
 
-    def _send_request(self, action: str, timeout: float = 5.0, **params) -> dict:
+    def _send_request(self, action: str, timeout: float = 5.0, **params: Any) -> dict[str, Any]:
         """
         Send a request to the daemon and wait for response.
 
@@ -153,7 +155,7 @@ class FeudDaemonClient:
             except TimeoutError:
                 raise TimeoutError(f"Timeout waiting for response to '{action}'")
 
-            response = json.loads(response_text)
+            response: dict[str, Any] = json.loads(response_text)
 
             # Check if this is our response
             if response.get("request_id") == request_id:
@@ -282,7 +284,7 @@ class FeudDaemonClient:
             True if resolved successfully
         """
         try:
-            params = {
+            params: dict[str, Any] = {
                 "escalation_id": escalation_id,
                 "decision": decision,
             }
@@ -314,7 +316,7 @@ class FeudDaemonClient:
         except Exception:
             return Metrics()
 
-    def get_history(self, limit: int = 50) -> dict:
+    def get_history(self, limit: int = 50) -> dict[str, Any]:
         """
         Get build history DAG.
 
@@ -326,7 +328,8 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("history", limit=limit)
-            return response.get("data", {"nodes": [], "edges": []})
+            data: dict[str, Any] = response.get("data", {"nodes": [], "edges": []})
+            return data
         except Exception:
             return {"nodes": [], "edges": []}
 
@@ -376,7 +379,7 @@ class FeudDaemonClient:
             Tuple of (success, error_message)
         """
         try:
-            params = {}
+            params: dict[str, Any] = {}
             if spec_path:
                 params["spec_path"] = spec_path
             if spec_content:
@@ -391,7 +394,7 @@ class FeudDaemonClient:
         except Exception as e:
             return False, str(e)
 
-    def get_config(self) -> dict:
+    def get_config(self) -> dict[str, Any]:
         """
         Get current configuration.
 
@@ -400,11 +403,12 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("config")
-            return response.get("data", {})
+            data: dict[str, Any] = response.get("data", {})
+            return data
         except Exception:
             return {}
 
-    def get_recoverable_projects(self) -> list[dict]:
+    def get_recoverable_projects(self) -> list[dict[str, Any]]:
         """
         Get list of projects that can be recovered.
 
@@ -413,7 +417,8 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("list_recoverable")
-            return response.get("data", [])
+            data: list[dict[str, Any]] = response.get("data", [])
+            return data
         except Exception:
             return []
 
@@ -464,7 +469,7 @@ class FeudDaemonClient:
         except Exception as e:
             return False, str(e)
 
-    def get_project_info(self) -> dict:
+    def get_project_info(self) -> dict[str, Any]:
         """
         Get detailed info about the currently loaded project.
 
@@ -473,11 +478,12 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("project_info")
-            return response.get("data", {})
+            data: dict[str, Any] = response.get("data", {})
+            return data
         except Exception:
             return {}
 
-    def pop_events(self) -> list[dict]:
+    def pop_events(self) -> list[dict[str, Any]]:
         """
         Get queued events.
 
@@ -493,7 +499,7 @@ class FeudDaemonClient:
     # Approval System Methods
     # =========================================================================
 
-    def get_pending_approvals(self) -> list[dict]:
+    def get_pending_approvals(self) -> list[dict[str, Any]]:
         """
         Get list of pending approval requests.
 
@@ -502,7 +508,8 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("approval_pending")
-            return response.get("data", [])
+            data: list[dict[str, Any]] = response.get("data", [])
+            return data
         except Exception:
             return []
 
@@ -539,7 +546,7 @@ class FeudDaemonClient:
         except Exception:
             return False
 
-    def get_approval_history(self, limit: int = 50) -> dict:
+    def get_approval_history(self, limit: int = 50) -> dict[str, Any]:
         """
         Get request history and statistics.
 
@@ -551,11 +558,12 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("approval_history", limit=limit)
-            return response.get("data", {"history": [], "stats": {}, "trend": []})
+            data: dict[str, Any] = response.get("data", {"history": [], "stats": {}, "trend": []})
+            return data
         except Exception:
             return {"history": [], "stats": {}, "trend": []}
 
-    def get_approval_config(self) -> dict:
+    def get_approval_config(self) -> dict[str, Any]:
         """
         Get current approval configuration.
 
@@ -564,7 +572,8 @@ class FeudDaemonClient:
         """
         try:
             response = self._send_request("approval_config")
-            return response.get("data", {"mode": "always", "threshold": 10000})
+            data: dict[str, Any] = response.get("data", {"mode": "always", "threshold": 10000})
+            return data
         except Exception:
             return {"mode": "always", "threshold": 10000}
 
@@ -580,7 +589,7 @@ class FeudDaemonClient:
             True if updated successfully
         """
         try:
-            params = {}
+            params: dict[str, Any] = {}
             if mode is not None:
                 params["mode"] = mode
             if threshold is not None:

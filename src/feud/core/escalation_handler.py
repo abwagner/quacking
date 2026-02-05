@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from feud.core.models import (
     Escalation,
@@ -97,7 +98,7 @@ class EscalationHandler:
         with open(file_path, "w") as f:
             json.dump(self._escalation_to_dict(escalation), f, indent=2, default=str)
 
-    def _escalation_to_dict(self, esc: Escalation) -> dict:
+    def _escalation_to_dict(self, esc: Escalation) -> dict[str, Any]:
         """Convert escalation to dictionary."""
         return {
             "id": esc.id,
@@ -117,7 +118,7 @@ class EscalationHandler:
             "resolved_by": esc.resolved_by,
         }
 
-    def _dict_to_escalation(self, data: dict) -> Escalation:
+    def _dict_to_escalation(self, data: dict[str, Any]) -> Escalation:
         """Convert dictionary to escalation."""
         return Escalation(
             id=data["id"],

@@ -10,6 +10,7 @@ import json
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.console import Console
@@ -22,7 +23,8 @@ from feud.core.config import FeudConfig, load_config
 from feud.core.escalation_handler import EscalationHandler
 from feud.core.formula import FormulaError, FormulaManager
 from feud.core.logging import configure_logging, get_logger
-from feud.core.orchestrator import OrchestratorError, VDDOrchestrator
+from feud.core.models import Escalation
+from feud.core.orchestrator import OrchestratorError, ProjectResult, VDDOrchestrator
 
 console = Console()
 logger = get_logger(__name__)
@@ -252,7 +254,7 @@ def run(ctx: click.Context, spec: str | None, resume: bool, dry_run: bool) -> No
         sys.exit(130)
 
 
-def _handle_escalation(escalation) -> None:
+def _handle_escalation(escalation: Escalation) -> None:
     """Handle escalation callback."""
     console.print(f"\n[yellow]⚠ Escalation:[/yellow] {escalation.question}")
     console.print(f"  Type: {escalation.type.value}, Urgency: {escalation.urgency.value}")
@@ -266,7 +268,7 @@ def _handle_step_complete(step_id: str, verdict: str) -> None:
     console.print(f"[{color}]{icon}[/{color}] Step {step_id}: {verdict}")
 
 
-def _display_results(result) -> None:
+def _display_results(result: ProjectResult) -> None:
     """Display orchestration results."""
     console.print("\n")
 
@@ -940,7 +942,7 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
 @click.option("--var", "-v", multiple=True, help="Variable in key=value format")
 @click.option("--output", "-o", type=click.Path(), help="Write rendered spec to file")
 @click.pass_context
-def formula_cook(ctx: click.Context, name: str, var: tuple, output: str | None) -> None:
+def formula_cook(ctx: click.Context, name: str, var: tuple[str, ...], output: str | None) -> None:
     """
     Render a formula with variable substitution.
 
@@ -1006,7 +1008,9 @@ def formula_cook(ctx: click.Context, name: str, var: tuple, output: str | None) 
 @click.option("--var", "-v", multiple=True, help="Variable in key=value format")
 @click.option("--spec-output", "-s", type=click.Path(), help="Write rendered spec to file")
 @click.pass_context
-def formula_apply(ctx: click.Context, name: str, var: tuple, spec_output: str | None) -> None:
+def formula_apply(
+    ctx: click.Context, name: str, var: tuple[str, ...], spec_output: str | None
+) -> None:
     """
     Apply a formula's CI configuration to the current project.
 
@@ -1542,8 +1546,8 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
     from feud.core.orchestrator import VDDOrchestrator
     from feud.core.persistence import PersistentOrchestrator
 
-    clients = set()
-    daemon_state = {
+    clients: set[Any] = set()
+    daemon_state: dict[str, Any] = {
         "orchestrator": None,
         "orchestrator_task": None,
     }
@@ -1563,7 +1567,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
     )
     set_approval_manager(approval_manager)
 
-    def on_approval_needed(pending: PendingRequest):
+    def on_approval_needed(pending: PendingRequest) -> None:
         """Callback when a new approval is needed."""
         asyncio.create_task(
             broadcast(
@@ -1575,7 +1579,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             )
         )
 
-    def on_approval_persisted(pending: PendingRequest):
+    def on_approval_persisted(pending: PendingRequest) -> None:
         """Callback to persist approval to WAL for crash recovery."""
         approval_data = pending.to_dict()
         # Also include full_user_message for proper restoration
@@ -1595,13 +1599,13 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             f"[yellow]Restored pending approval: {approval_data.get('id')} ({approval_data.get('agent_type')})[/yellow]"
         )
 
-    async def broadcast(event: dict):
+    async def broadcast(event: dict[str, Any]) -> None:
         """Broadcast event to all connected clients."""
         if clients:
             message = json.dumps(event)
             await asyncio.gather(*[c.send(message) for c in clients], return_exceptions=True)
 
-    def on_escalation(escalation):
+    def on_escalation(escalation: Escalation) -> None:
         """Callback when escalation is created."""
         asyncio.create_task(
             broadcast(
@@ -1613,7 +1617,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             )
         )
 
-    def on_step_complete(step_id, commit_hash):
+    def on_step_complete(step_id: str, commit_hash: str) -> None:
         """Callback when step completes."""
         asyncio.create_task(
             broadcast(
@@ -1626,8 +1630,8 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
         )
 
     async def run_orchestration(
-        spec_content: str, project_name: str = None, project_folder: str = None
-    ):
+        spec_content: str, project_name: str | None = None, project_folder: str | None = None
+    ) -> None:
         """Run the orchestration process in background."""
         project_dir = config.orchestrator_repo / "projects" / config.project_id
         project_name = project_name or config.project_id
@@ -1696,7 +1700,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
                         "project_id": config.project_id,
                         "project_name": project_name,
                         "completed_at": datetime.now().isoformat(),
-                        "steps_completed": orchestrator.metrics.steps_completed,
+                        "steps_completed": orchestrator.metrics.completed_steps,
                         "steps_total": orchestrator.metrics.total_steps,
                         "project_repo": str(orchestrator.proj_repo),
                         "orchestrator_repo": str(orchestrator.orch_repo),
@@ -1728,7 +1732,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             daemon_state["orchestrator"] = None
             daemon_state["orchestrator_task"] = None
 
-    async def handler(websocket):
+    async def handler(websocket: Any) -> None:
         clients.add(websocket)
         try:
             async for message in websocket:
@@ -1741,6 +1745,8 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
                     on_escalation,
                     on_step_complete,
                     broadcast,
+                    daemon_persistence,
+                    approval_wal_ops,
                 )
                 # Echo back request_id for client correlation
                 if "request_id" in data:
@@ -1755,14 +1761,16 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
 
 
 async def _handle_daemon_message(
-    data: dict,
+    data: dict[str, Any],
     config: FeudConfig,
-    daemon_state: dict,
-    run_orchestration,
-    on_escalation,
-    on_step_complete,
-    broadcast,
-) -> dict:
+    daemon_state: dict[str, Any],
+    run_orchestration: Any,
+    on_escalation: Any,
+    on_step_complete: Any,
+    broadcast: Any,
+    daemon_persistence: Any | None = None,
+    approval_wal_ops: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Handle a daemon WebSocket message."""
     action = data.get("action")
     project_dir = config.orchestrator_repo / "projects" / config.project_id
@@ -1884,7 +1892,7 @@ async def _handle_daemon_message(
             daemon_state["orchestrator_task"] = task
 
             # Add callback to log any unhandled exceptions
-            def task_done_callback(t):
+            def task_done_callback(t: Any) -> None:
                 if t.exception():
                     console.print(f"[red]Orchestration task failed:[/red] {t.exception()}")
 
@@ -1929,6 +1937,9 @@ async def _handle_daemon_message(
         decision = data.get("decision")
         rationale = data.get("rationale")
 
+        if esc_id is None or decision is None:
+            return {"type": "error", "message": "escalation_id and decision are required"}
+
         try:
             handler.resolve(esc_id, decision, rationale)
             return {"type": "ack", "action": "resolve", "escalation_id": esc_id}
@@ -1947,7 +1958,7 @@ async def _handle_daemon_message(
                 completed_at = None
                 commit_hash = None
                 retry_count = 0
-                files_changed = []
+                files_changed: list[str] = []
 
                 if orchestrator.scheduler:
                     try:
@@ -1964,7 +1975,7 @@ async def _handle_daemon_message(
 
                 # Determine current activity for in-progress steps
                 current_activity = None
-                sub_tasks = []
+                sub_tasks: list[dict[str, Any]] = []
                 if step.step_id == current_step_id and step_status == "in_progress":
                     current_activity = getattr(orchestrator, "current_activity", "Working...")
                     sub_tasks = getattr(orchestrator, "current_sub_tasks", [])
@@ -2125,7 +2136,7 @@ async def _handle_daemon_message(
             # Store project name in daemon state
             daemon_state["project_name"] = resume_project_id
 
-            async def resume_orchestration():
+            async def resume_orchestration() -> None:
                 """Resume orchestration from saved build plan."""
                 console.print(f"[cyan]Resuming project: {resume_project_id}[/cyan]")
 
@@ -2211,7 +2222,7 @@ async def _handle_daemon_message(
             # Check if we can resume from build plan
             if build_plan_path.exists():
                 # Has build plan - can resume
-                async def resume_loaded_project():
+                async def resume_loaded_project() -> None:
                     """Resume loaded project from saved build plan."""
                     console.print(f"[cyan]Loading and resuming project: {project_id}[/cyan]")
 
@@ -2286,18 +2297,18 @@ async def _handle_daemon_message(
         # Check for spec and build plan files in project's .feud/ directory
         from pathlib import Path
 
-        feud_data_dir = Path(project_folder) / ".feud" if project_folder else None
+        project_data_dir: Path | None = Path(project_folder) / ".feud" if project_folder else None
 
-        if feud_data_dir and feud_data_dir.exists():
-            spec_path = feud_data_dir / "canonical-spec.md"
-            alt_spec_path = feud_data_dir / "canonical_spec.md"
-            build_plan_path = feud_data_dir / "build_plan.json"
+        if project_data_dir and project_data_dir.exists():
+            spec_path = project_data_dir / "canonical-spec.md"
+            alt_spec_path = project_data_dir / "canonical_spec.md"
+            build_plan_path = project_data_dir / "build_plan.json"
 
             has_spec = spec_path.exists() or alt_spec_path.exists()
             has_build_plan = build_plan_path.exists()
 
             # Debug logging
-            console.print(f"[dim]project_info: feud_data_dir={feud_data_dir}[/dim]")
+            console.print(f"[dim]project_info: feud_data_dir={project_data_dir}[/dim]")
             console.print(
                 f"[dim]project_info: has_spec={has_spec}, has_build_plan={has_build_plan}[/dim]"
             )
@@ -2313,7 +2324,7 @@ async def _handle_daemon_message(
                     "spec_path": str(spec_path if spec_path.exists() else alt_spec_path)
                     if has_spec
                     else None,
-                    "feud_data_dir": str(feud_data_dir),
+                    "feud_data_dir": str(project_data_dir),
                 },
             }
         else:
@@ -2375,7 +2386,7 @@ async def _handle_daemon_message(
         try:
             spec_content = spec_path.read_text()
 
-            async def run_planning():
+            async def run_planning() -> None:
                 """Run planning for the loaded project."""
                 console.print(f"[cyan]Starting planning for: {project_name}[/cyan]")
                 console.print(f"[dim]Spec content length: {len(spec_content)} chars[/dim]")
@@ -2439,10 +2450,10 @@ async def _handle_daemon_message(
         mgr = get_approval_manager()
         if not mgr:
             return {"type": "approval_pending", "data": []}
-        pending = mgr.get_pending()
+        pending_requests = mgr.get_pending()
         return {
             "type": "approval_pending",
-            "data": [p.to_dict() for p in pending],
+            "data": [p.to_dict() for p in pending_requests],
         }
 
     elif action == "approval_approve":
@@ -2460,12 +2471,13 @@ async def _handle_daemon_message(
         success = mgr.approve(approval_id, resolved_by="daemon")
         if success:
             # Complete the WAL operation
-            if approval_id in approval_wal_ops:
-                daemon_persistence.complete_approval(
-                    approval_wal_ops.pop(approval_id),
-                    status="approved",
-                    resolved_by="daemon",
-                )
+            if approval_wal_ops is not None and daemon_persistence is not None:
+                if approval_id in approval_wal_ops:
+                    daemon_persistence.complete_approval(
+                        approval_wal_ops.pop(approval_id),
+                        status="approved",
+                        resolved_by="daemon",
+                    )
             return {"type": "ack", "action": "approval_approve", "approval_id": approval_id}
         else:
             return {"type": "error", "message": f"Request not found: {approval_id}"}
@@ -2486,12 +2498,13 @@ async def _handle_daemon_message(
         success = mgr.reject(approval_id, reason=reason, resolved_by="daemon")
         if success:
             # Complete the WAL operation
-            if approval_id in approval_wal_ops:
-                daemon_persistence.complete_approval(
-                    approval_wal_ops.pop(approval_id),
-                    status="rejected",
-                    resolved_by="daemon",
-                )
+            if approval_wal_ops is not None and daemon_persistence is not None:
+                if approval_id in approval_wal_ops:
+                    daemon_persistence.complete_approval(
+                        approval_wal_ops.pop(approval_id),
+                        status="rejected",
+                        resolved_by="daemon",
+                    )
             return {"type": "ack", "action": "approval_reject", "approval_id": approval_id}
         else:
             return {"type": "error", "message": f"Request not found: {approval_id}"}
@@ -2550,7 +2563,7 @@ async def _handle_daemon_message(
 
 
 @main.group()
-def ci():
+def ci() -> None:
     """
     CI/CD integration commands.
 
@@ -2597,18 +2610,15 @@ def ci_pre_commit(ctx: click.Context, commit: str | None) -> None:
     table.add_column("Status")
     table.add_column("Details", style="dim")
 
-    for hook_name, passed, errors in [
-        ("Lint", results.lint_passed, results.lint_errors),
-        ("Type Check", results.type_check_passed, results.type_errors),
-        ("Quick Tests", results.quick_tests_passed, results.test_errors),
-    ]:
+    for hook_name, passed in results.results.items():
         status = "[green]✓[/green]" if passed else "[red]✗[/red]"
-        details = ", ".join(errors[:3]) if errors else "OK"
+        error = results.errors.get(hook_name, "")
+        details = error[:100] if error else "OK"
         table.add_row(hook_name, status, details)
 
     console.print(table)
 
-    if results.all_passed:
+    if results.passed:
         console.print("\n[green]All pre-commit checks passed![/green]")
     else:
         console.print("\n[red]Some checks failed.[/red] Fix the issues above before committing.")
@@ -2679,18 +2689,7 @@ def ci_post_commit(ctx: click.Context, commit_hash: str) -> None:
 
     console.print(table)
 
-    # Show coverage by file if available
-    if results.coverage_by_file:
-        cov_table = Table(title="Coverage by File")
-        cov_table.add_column("File")
-        cov_table.add_column("Coverage", justify="right")
-
-        sorted_files = sorted(results.coverage_by_file.items(), key=lambda x: x[1])
-        for path, cov in sorted_files[:10]:
-            color = "green" if cov >= 80 else "yellow" if cov >= 60 else "red"
-            cov_table.add_row(path, f"[{color}]{cov:.1f}%[/{color}]")
-
-        console.print(cov_table)
+    # TODO: Add file-level coverage display when coverage_by_file is implemented
 
 
 # ============================================================================
@@ -2755,7 +2754,7 @@ def history(ctx: click.Context, fmt: str, limit: int) -> None:
         tree = Tree("[bold]Build History[/bold]")
 
         # Group by step
-        steps = {}
+        steps: dict[str, list[dict[str, Any]]] = {}
         for node in nodes:
             step_id = node.get("step_id", "orchestrator")
             if step_id not in steps:
@@ -2795,7 +2794,7 @@ def gui(port: int, daemon_url: str, browser: bool) -> None:
     The GUI connects to a running Feud daemon (feud daemon).
     """
     try:
-        import streamlit.web.cli as stcli
+        import streamlit.web.cli as stcli  # type: ignore[import-not-found]
     except ImportError:
         console.print("[red]Error:[/red] Streamlit not installed")
         console.print("Install with: uv sync --extra gui")
@@ -2982,7 +2981,7 @@ def test_flow(
     daemon_process = None
     results = []
 
-    def record(name: str, passed: bool, details: str = ""):
+    def record(name: str, passed: bool, details: str = "") -> None:
         results.append((name, passed, details))
         status = "[green]✓ PASS[/green]" if passed else "[red]✗ FAIL[/red]"
         console.print(f"  {status} {name}" + (f" - {details}" if details else ""))

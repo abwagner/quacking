@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import anthropic
@@ -42,9 +43,9 @@ class BatchRequest:
     model: str
     max_tokens: int
     system: str
-    messages: list[dict]
+    messages: list[dict[str, Any]]
     temperature: float = 0.7
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -160,10 +161,10 @@ class BatchAPIClient:
         custom_id: str,
         model: str,
         system: str,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         max_tokens: int,
         temperature: float = 0.7,
-        metadata: dict | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """
         Add a request to the current batch.
@@ -225,7 +226,7 @@ class BatchAPIClient:
         )
 
         # Format requests for Anthropic API
-        api_requests = []
+        api_requests: list[dict[str, Any]] = []
         for req in self._current_requests:
             api_requests.append(
                 {
@@ -246,7 +247,7 @@ class BatchAPIClient:
         try:
             # Submit to Anthropic Message Batches API
             # Note: batches is under client.messages.batches
-            response = self.client.messages.batches.create(requests=api_requests)
+            response = self.client.messages.batches.create(requests=api_requests)  # type: ignore[arg-type]
 
             batch.api_batch_id = response.id
             batch.status = BatchStatus.SUBMITTED
@@ -298,6 +299,9 @@ class BatchAPIClient:
             return batch
 
         # Poll Anthropic API for status
+        if batch.api_batch_id is None:
+            return batch
+
         try:
             response = self.client.messages.batches.retrieve(batch.api_batch_id)
 
@@ -307,9 +311,8 @@ class BatchAPIClient:
                 batch.status = BatchStatus.COMPLETED
                 batch.completed_at = datetime.now()
 
-            elif response.processing_status == "failed":
-                batch.status = BatchStatus.FAILED
-                batch.error = "Batch processing failed"
+            # Note: processing_status is one of "in_progress", "canceling", or "ended"
+            # Individual request failures are in results, not batch status
 
         except Exception:
             # Don't fail on status check errors
@@ -360,6 +363,9 @@ class BatchAPIClient:
 
     async def _fetch_results(self, batch: Batch) -> None:
         """Fetch results for a completed batch."""
+        if batch.api_batch_id is None:
+            raise ValueError("Cannot fetch results: batch has no API batch ID")
+
         try:
             # Stream results from the API
             results_stream = self.client.messages.batches.results(batch.api_batch_id)
@@ -540,7 +546,7 @@ class BatchAPIClient:
         except anthropic.NotFoundError:
             raise Exception(f"Batch {api_batch_id} not found (may have expired)")
 
-    def list_api_batches(self, limit: int = 20) -> list[dict]:
+    def list_api_batches(self, limit: int = 20) -> list[dict[str, Any]]:
         """
         List recent batches from the Anthropic API.
 

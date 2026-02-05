@@ -7,8 +7,9 @@ Or use: feud gui
 
 import time
 from pathlib import Path
+from typing import Any
 
-import streamlit as st
+import streamlit as st  # type: ignore[import-not-found]
 
 from feud.core.auth import (
     get_api_key,
@@ -20,7 +21,7 @@ from feud.gui.client import DaemonStatus, FeudDaemonClient
 from feud.skills.spec_writing import SpecWriterSkill
 
 
-def open_folder_dialog(initial_dir: str = None) -> str | None:
+def open_folder_dialog(initial_dir: str | None = None) -> str | None:
     """
     Open a native folder picker dialog using macOS AppleScript.
 
@@ -179,17 +180,19 @@ def get_client() -> FeudDaemonClient:
     if "client" not in st.session_state:
         daemon_url = st.session_state.get("daemon_url", "ws://localhost:8765")
         st.session_state.client = FeudDaemonClient(daemon_url)
-    return st.session_state.client
+    client: FeudDaemonClient = st.session_state.client
+    return client
 
 
 def get_spec_writer() -> SpecWriterSkill:
     """Get or create the spec writer skill instance."""
     if "spec_writer" not in st.session_state:
         st.session_state.spec_writer = SpecWriterSkill()
-    return st.session_state.spec_writer
+    spec_writer: SpecWriterSkill = st.session_state.spec_writer
+    return spec_writer
 
 
-def reset_spec_writer():
+def reset_spec_writer() -> None:
     """Reset the spec writer skill for a new project."""
     st.session_state.spec_writer = SpecWriterSkill()
     st.session_state.spec_conversation = []
@@ -221,7 +224,7 @@ def render_spec_markdown(spec_content: str) -> None:
 # =============================================================================
 
 
-def render_sidebar():
+def render_sidebar() -> DaemonStatus:
     """Render the sidebar with global navigation."""
     st.sidebar.title("⚔️ Feud VDD")
 
@@ -302,7 +305,7 @@ def render_sidebar():
 # =============================================================================
 
 
-def render_home():
+def render_home() -> None:
     """Render the home page with project list and create option."""
     st.title("⚔️ Feud Projects")
 
@@ -352,7 +355,7 @@ def render_home():
             render_recoverable_project_card(project)
 
 
-def get_projects_list(archived: bool = False) -> list[dict]:
+def get_projects_list(archived: bool = False) -> list[dict[str, Any]]:
     """Get list of projects from daemon."""
     # TODO: Implement proper project listing in daemon with multi-project support
     # For now, check if there's an active project with actual work
@@ -384,7 +387,7 @@ def get_projects_list(archived: bool = False) -> list[dict]:
     return []
 
 
-def render_project_card(project: dict):
+def render_project_card(project: dict[str, Any]) -> None:
     """Render a project card."""
     with st.container():
         col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
@@ -417,7 +420,7 @@ def render_project_card(project: dict):
         st.divider()
 
 
-def render_recoverable_project_card(project: dict):
+def render_recoverable_project_card(project: dict[str, Any]) -> None:
     """Render a card for a recoverable project."""
     with st.container():
         col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
@@ -464,7 +467,7 @@ def render_recoverable_project_card(project: dict):
         st.divider()
 
 
-def render_create_project_dialog():
+def render_create_project_dialog() -> None:
     """Render the create project dialog with spec writer."""
     st.subheader("📝 Create New Project")
 
@@ -558,7 +561,7 @@ def render_create_project_dialog():
             render_file_spec_loader()
 
 
-def render_conversational_spec_creator():
+def render_conversational_spec_creator() -> None:
     """Render conversational spec creation interface."""
     spec_writer = get_spec_writer()
 
@@ -625,7 +628,7 @@ def render_conversational_spec_creator():
             st.info("Describe your project, then click 'Generate Specification'")
 
 
-def render_file_spec_loader():
+def render_file_spec_loader() -> None:
     """Render file-based spec loader."""
     # Get project details from session state (already validated in parent)
     project_name = st.session_state.get("new_project_name", "")
@@ -647,7 +650,7 @@ def render_file_spec_loader():
             start_project_with_spec(spec_content, project_name.strip(), project_folder)
 
 
-def start_project_with_spec(spec_content: str, project_name: str, project_folder: str):
+def start_project_with_spec(spec_content: str, project_name: str, project_folder: str) -> None:
     """Start a new project with the given spec."""
     client = get_client()
     result = client.start(
@@ -677,7 +680,7 @@ def start_project_with_spec(spec_content: str, project_name: str, project_folder
         st.error(f"Failed to create project: {error or 'Unknown error'}")
 
 
-def render_load_project_dialog():
+def render_load_project_dialog() -> None:
     """Render the load existing project dialog."""
     st.subheader("📂 Load Existing Project")
 
@@ -793,7 +796,7 @@ def render_load_project_dialog():
 # =============================================================================
 
 
-def render_project_dashboard(status: DaemonStatus):
+def render_project_dashboard(status: DaemonStatus) -> None:
     """Render the project dashboard with summary panels."""
     project_id = st.session_state.get("current_project", "Project")
     is_archived = st.session_state.get("viewing_archived", False)
@@ -855,7 +858,7 @@ def render_project_dashboard(status: DaemonStatus):
         render_project_controls(status)
 
 
-def render_escalations_summary(status: DaemonStatus, is_archived: bool):
+def render_escalations_summary(status: DaemonStatus, is_archived: bool) -> None:
     """Render escalations and approvals summary panel."""
     with st.container():
         col1, col2 = st.columns([3, 1])
@@ -962,7 +965,7 @@ def render_escalations_summary(status: DaemonStatus, is_archived: bool):
         st.markdown("---")
 
 
-def render_work_tree_summary(status: DaemonStatus):
+def render_work_tree_summary(status: DaemonStatus) -> None:
     """Render work tree summary panel."""
     with st.container():
         col1, col2 = st.columns([3, 1])
@@ -1056,7 +1059,7 @@ def render_work_tree_summary(status: DaemonStatus):
         st.markdown("---")
 
 
-def render_agent_activity_summary(status: DaemonStatus):
+def render_agent_activity_summary(status: DaemonStatus) -> None:
     """Render agent activity summary panel."""
     with st.container():
         st.subheader("🤖 Agent Activity")
@@ -1074,7 +1077,7 @@ def render_agent_activity_summary(status: DaemonStatus):
             active_agent = "adversary"
 
         # Agent data from metrics
-        agents = [
+        agents: list[dict[str, str | None]] = [
             {
                 "name": "Builder",
                 "icon": "🔨",
@@ -1102,7 +1105,9 @@ def render_agent_activity_summary(status: DaemonStatus):
         ]
 
         for agent in agents:
-            agent_metrics = metrics.by_agent.get(agent["key"], {})
+            agent_key = agent["key"]
+            assert agent_key is not None
+            agent_metrics = metrics.by_agent.get(agent_key, {})
             is_active = agent["task"] is not None
 
             if is_active:
@@ -1155,7 +1160,7 @@ def render_agent_activity_summary(status: DaemonStatus):
         st.markdown("---")
 
 
-def render_metrics_summary(status: DaemonStatus):
+def render_metrics_summary(status: DaemonStatus) -> None:
     """Render metrics summary panel."""
     with st.container():
         col1, col2 = st.columns([3, 1])
@@ -1185,7 +1190,7 @@ def render_metrics_summary(status: DaemonStatus):
         st.markdown("---")
 
 
-def render_project_controls(status: DaemonStatus):
+def render_project_controls(status: DaemonStatus) -> None:
     """Render project control buttons."""
     col1, col2, col3, col4 = st.columns(4)
     client = get_client()
@@ -1216,7 +1221,7 @@ def render_project_controls(status: DaemonStatus):
 # =============================================================================
 
 
-def render_work_tree_full(status: DaemonStatus):
+def render_work_tree_full(status: DaemonStatus) -> None:
     """Render full work tree page for current project."""
     project_name = st.session_state.get("current_project", "Project")
 
@@ -1270,7 +1275,7 @@ def render_work_tree_full(status: DaemonStatus):
     st.divider()
 
     # Group steps by component
-    components = {}
+    components: dict[str, list[Any]] = {}
     for step in steps:
         comp = getattr(step, "component", None) or "Other"
         if comp not in components:
@@ -1370,7 +1375,7 @@ def render_work_tree_full(status: DaemonStatus):
         st.divider()
 
 
-def render_escalations_full(status: DaemonStatus):
+def render_escalations_full(status: DaemonStatus) -> None:
     """Render full escalations and approvals page for current project."""
     is_archived = st.session_state.get("viewing_archived", False)
     project_name = st.session_state.get("current_project", "Project")
@@ -1504,7 +1509,7 @@ def render_escalations_full(status: DaemonStatus):
                     st.divider()
 
 
-def render_metrics_full(status: DaemonStatus):
+def render_metrics_full(status: DaemonStatus) -> None:
     """Render full metrics page for current project."""
     project_name = st.session_state.get("current_project", "Project")
 
@@ -1553,7 +1558,7 @@ def render_metrics_full(status: DaemonStatus):
         st.info("No agent metrics available yet.")
 
 
-def render_history_full(status: DaemonStatus):
+def render_history_full(status: DaemonStatus) -> None:
     """Render full history page for current project."""
     project_name = st.session_state.get("current_project", "Project")
 
@@ -1608,7 +1613,7 @@ def render_history_full(status: DaemonStatus):
 # =============================================================================
 
 
-def render_archive():
+def render_archive() -> None:
     """Render archive page with archived projects."""
     st.title("📦 Archived Projects")
 
@@ -1622,7 +1627,7 @@ def render_archive():
         render_archived_project_card(project)
 
 
-def render_archived_project_card(project: dict):
+def render_archived_project_card(project: dict[str, Any]) -> None:
     """Render an archived project card."""
     with st.container():
         col1, col2, col3 = st.columns([3, 1, 1])
@@ -1676,7 +1681,7 @@ def check_api_key() -> tuple[bool, str | None, str | None]:
     return True, api_key, None
 
 
-def render_api_key_setup():
+def render_api_key_setup() -> None:
     """Render the API key setup page."""
     st.title("🔑 API Key Setup")
 
@@ -1777,7 +1782,7 @@ def render_api_key_setup():
 # =============================================================================
 
 
-def render_settings():
+def render_settings() -> None:
     """Render settings page."""
     st.title("⚙️ Settings")
 
@@ -1831,7 +1836,7 @@ def render_settings():
 # =============================================================================
 
 
-def render_approvals():
+def render_approvals() -> None:
     """Render the token approval management page."""
     st.title("🎫 Request Approvals")
 
@@ -1978,7 +1983,7 @@ def render_approvals():
             )
 
         if chart_data:
-            import pandas as pd
+            import pandas as pd  # type: ignore[import-untyped]
 
             df = pd.DataFrame(chart_data)
             st.bar_chart(df.set_index("request")["tokens"])
@@ -2017,7 +2022,7 @@ def render_approvals():
         st.info("No request history yet")
 
 
-def render_all_escalations():
+def render_all_escalations() -> None:
     """Render all escalations across all projects."""
     st.title("⚠️ All Escalations")
 
@@ -2061,7 +2066,7 @@ def render_all_escalations():
                                 st.rerun()
 
 
-def render_all_metrics():
+def render_all_metrics() -> None:
     """Render metrics across all projects."""
     st.title("📊 All Metrics")
 
@@ -2107,7 +2112,7 @@ def render_all_metrics():
 # =============================================================================
 
 
-def main():
+def main() -> None:
     """Main entry point for the Streamlit app."""
     # Initialize session state
     if "global_page" not in st.session_state:

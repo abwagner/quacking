@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from feud.core.config import CLAUDE_SONNET_4_5
 
@@ -52,7 +53,7 @@ class SpecWriterState:
     phase: SpecWriterPhase = SpecWriterPhase.INIT
     project_name: str = ""
     project_description: str = ""
-    conversation_history: list[dict] = field(default_factory=list)
+    conversation_history: list[dict[str, Any]] = field(default_factory=list)
     requirements: list[Requirement] = field(default_factory=list)
     components: list[Component] = field(default_factory=list)
     constraints: list[str] = field(default_factory=list)
@@ -313,7 +314,7 @@ class SpecWriterSkill:
         skill.save_spec(Path(".feud/specs/canonical.md"))
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the specification writer skill."""
         self.state = SpecWriterState()
         self._api_key: str | None = None
@@ -457,7 +458,8 @@ class SpecWriterSkill:
                 ],
             )
 
-            self.state.spec_draft = message.content[0].text
+            first_block = message.content[0]
+            self.state.spec_draft = first_block.text if hasattr(first_block, "text") else ""
             self.state.phase = SpecWriterPhase.REVIEW
             return self.state.spec_draft
 
@@ -485,7 +487,7 @@ class SpecWriterSkill:
 
         return path
 
-    def get_progress(self) -> dict:
+    def get_progress(self) -> dict[str, Any]:
         """Get current progress through the skill workflow."""
         return {
             "phase": self.state.phase.value,
@@ -497,7 +499,7 @@ class SpecWriterSkill:
             "has_draft": bool(self.state.spec_draft),
         }
 
-    def get_state_dict(self) -> dict:
+    def get_state_dict(self) -> dict[str, Any]:
         """Get the current state as a dictionary for serialization."""
         return {
             "phase": self.state.phase.value,
@@ -528,7 +530,7 @@ class SpecWriterSkill:
             "spec_draft": self.state.spec_draft,
         }
 
-    def load_state_dict(self, data: dict) -> None:
+    def load_state_dict(self, data: dict[str, Any]) -> None:
         """Load state from a dictionary."""
         self.state = SpecWriterState(
             phase=SpecWriterPhase(data.get("phase", "init")),

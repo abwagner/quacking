@@ -14,6 +14,7 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 
 class GitError(Exception):
@@ -353,7 +354,7 @@ class GitManager:
         count: int = 10,
         since_ref: str | None = None,
         format_str: str = "%H|%h|%s|%aI",
-    ) -> list[dict]:
+    ) -> list[dict[str, str]]:
         """
         Get commit log.
 
@@ -528,7 +529,7 @@ class GitMetricsStore:
                     pass
             raise
 
-    def save_step_metrics(self, step_id: str, metrics: dict) -> str:
+    def save_step_metrics(self, step_id: str, metrics: dict[str, Any]) -> str:
         """
         Save metrics for a step.
 
@@ -563,14 +564,15 @@ class GitMetricsStore:
         finally:
             self.git.checkout_branch(original_branch)
 
-    def get_step_metrics(self, step_id: str) -> dict | None:
+    def get_step_metrics(self, step_id: str) -> dict[str, Any] | None:
         """Get metrics for a step."""
         try:
             content = self.git.get_file_at_commit(
                 self.METRICS_BRANCH,
                 f"metrics/{step_id}.json",
             )
-            return json.loads(content)
+            result: dict[str, Any] = json.loads(content)
+            return result
         except GitError:
             return None
 

@@ -133,7 +133,7 @@ class BuildStep:
     parallelizable: bool = True
     testing_requirements: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary."""
         return {
             "step_id": self.step_id,
@@ -148,7 +148,7 @@ class BuildStep:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "BuildStep":
+    def from_dict(cls, data: dict[str, Any]) -> "BuildStep":
         """Deserialize from dictionary."""
         return cls(
             step_id=data["step_id"],
@@ -172,7 +172,7 @@ class ComponentPlan:
     steps: list[str]  # Step IDs in order
     dependencies: list[str]  # Other component names this depends on
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary."""
         return {
             "name": self.name,
@@ -182,7 +182,7 @@ class ComponentPlan:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "ComponentPlan":
+    def from_dict(cls, data: dict[str, Any]) -> "ComponentPlan":
         """Deserialize from dictionary."""
         return cls(
             name=data["name"],
@@ -214,7 +214,7 @@ class BuildPlan:
         """Get IDs of steps that depend on the given step."""
         return [s.step_id for s in self.steps if step_id in s.dependencies]
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary for JSON storage."""
         return {
             "project_id": self.project_id,
@@ -226,7 +226,7 @@ class BuildPlan:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "BuildPlan":
+    def from_dict(cls, data: dict[str, Any]) -> "BuildPlan":
         """Deserialize from dictionary."""
         return cls(
             project_id=data["project_id"],

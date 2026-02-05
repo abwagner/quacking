@@ -186,7 +186,7 @@ class Agent(ABC):
         self.use_prompt_caching = True
 
         # Pending batch requests (custom_id -> callback data)
-        self._pending_batch_requests: dict[str, dict] = {}
+        self._pending_batch_requests: dict[str, dict[str, Any]] = {}
 
         # Current step context for batch recovery tracking
         self._current_step_id: str | None = None
@@ -222,11 +222,11 @@ class Agent(ABC):
         """Return the agent type identifier."""
         pass
 
-    def _format_messages(self) -> list[dict]:
+    def _format_messages(self) -> list[dict[str, Any]]:
         """Format messages for the API call."""
         return [{"role": m.role, "content": m.content} for m in self.messages]
 
-    def get_conversation_history(self) -> list[dict]:
+    def get_conversation_history(self) -> list[dict[str, Any]]:
         """
         Get the conversation history for persistence/recovery.
 
@@ -235,7 +235,7 @@ class Agent(ABC):
         """
         return self._format_messages()
 
-    def restore_conversation_history(self, history: list[dict]) -> None:
+    def restore_conversation_history(self, history: list[dict[str, Any]]) -> None:
         """
         Restore conversation history from persistence.
 
@@ -256,7 +256,7 @@ class Agent(ABC):
             self.model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens
         )
 
-    def _format_system_with_caching(self) -> list[dict] | str:
+    def _format_system_with_caching(self) -> list[dict[str, Any]] | str:
         """
         Format the system prompt with cache_control for prompt caching.
 
@@ -272,7 +272,7 @@ class Agent(ABC):
             {"type": "text", "text": self.system_prompt, "cache_control": {"type": "ephemeral"}}
         ]
 
-    def _format_messages_with_caching(self, messages: list[dict]) -> list[dict]:
+    def _format_messages_with_caching(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
         Format messages with cache_control for the first substantial user message.
 
@@ -314,7 +314,7 @@ class Agent(ABC):
 
     async def _call_api(
         self,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         max_retries: int = 3,
     ) -> tuple[str, int, int, int, int]:
         """
@@ -332,7 +332,7 @@ class Agent(ABC):
         """
         import asyncio
 
-        last_error = None
+        last_error: Exception | None = None
 
         # Log the prompt to transcript (only on first attempt)
         if messages:
@@ -416,8 +416,8 @@ class Agent(ABC):
                     model=self.model,
                     max_tokens=self.max_tokens,
                     temperature=self.temperature,
-                    system=system_param,
-                    messages=cached_messages,
+                    system=system_param,  # type: ignore[arg-type]
+                    messages=cached_messages,  # type: ignore[arg-type]
                 ) as stream:
                     async for text in stream.text_stream:
                         text_content += text
@@ -508,7 +508,7 @@ class Agent(ABC):
         self,
         custom_id: str,
         user_message: str,
-        metadata: dict | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         """
         Queue a request for batch processing (50% cost savings).
@@ -769,7 +769,7 @@ class Agent(ABC):
             logger.info("batch_submitted", batch_id=batch_id, agent_type=self.agent_type)
 
             # Wait for results
-            def on_progress(batch):
+            def on_progress(batch: Any) -> None:
                 logger.info("batch_status", batch_id=batch_id, status=batch.status.value)
 
             results = await self.batch_client.wait_for_results(
@@ -889,7 +889,7 @@ class Agent(ABC):
             logger.info("batch_parallel_submitted", batch_id=batch_id, request_count=len(requests))
 
             # Wait for results
-            def on_progress(batch):
+            def on_progress(batch: Any) -> None:
                 logger.debug("batch_parallel_status", batch_id=batch_id, status=batch.status.value)
 
             results = await self.batch_client.wait_for_results(
@@ -903,14 +903,15 @@ class Agent(ABC):
             )
 
             # Process results and map back to identifiers
-            output = {}
+            output: dict[str, tuple[str, AgentMetrics]] = {}
             total_input_tokens = 0
             total_output_tokens = 0
 
             for custom_id, result in results.items():
-                identifier = custom_id_map.get(custom_id)
-                if not identifier:
+                id_lookup = custom_id_map.get(custom_id)
+                if not id_lookup:
                     continue
+                identifier = id_lookup
 
                 if result.success:
                     total_input_tokens += result.input_tokens
@@ -975,7 +976,7 @@ class Agent(ABC):
         """Get the total cost of all invocations."""
         return self._calculate_cost(self.total_input_tokens, self.total_output_tokens)
 
-    def get_metrics_summary(self) -> dict:
+    def get_metrics_summary(self) -> dict[str, Any]:
         """Get a summary of agent metrics."""
         return {
             "agent_type": self.agent_type,
@@ -994,7 +995,7 @@ class Agent(ABC):
             raise AgentError(f"Prompt file not found: {prompt_path}")
         return prompt_path.read_text()
 
-    def _parse_json_response(self, response: str) -> dict:
+    def _parse_json_response(self, response: str) -> dict[str, Any]:
         """
         Parse a JSON response from the agent.
 
@@ -1014,7 +1015,8 @@ class Agent(ABC):
         text = text.strip()
 
         try:
-            return json.loads(text)
+            result: dict[str, Any] = json.loads(text)
+            return result
         except json.JSONDecodeError as e:
             raise AgentError(f"Failed to parse JSON response: {e}\nResponse: {text[:500]}")
 
@@ -1053,13 +1055,18 @@ class EphemeralAgent(Agent):
         """
         raise NotImplementedError("Subclasses must implement evaluate()")
 
-    async def invoke(self, user_message: str) -> tuple[str, AgentMetrics]:
+    async def invoke(
+        self,
+        user_message: str,
+        step_id: str | None = None,
+        phase: str | None = None,
+    ) -> tuple[str, AgentMetrics]:
         """Override to ensure fresh state for each invocation."""
         # Clear history for ephemeral agents
         self.messages = []
         # Use batch or streaming based on configuration
         if self.use_batch_api:
-            return await self._invoke_via_batch(user_message)
+            return await self._invoke_via_batch(user_message, step_id=step_id, phase=phase)
         return await self._invoke_streaming(user_message)
 
 
@@ -1070,7 +1077,7 @@ class PersistentAgent(Agent):
     Used by: Builder Agent, Spec Manager
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.step_count = 0
 
@@ -1082,7 +1089,7 @@ class PersistentAgent(Agent):
         """
         raise NotImplementedError("Subclasses must implement execute_step()")
 
-    def checkpoint_state(self) -> dict:
+    def checkpoint_state(self) -> dict[str, Any]:
         """Create a checkpoint of the agent's state."""
         return {
             "messages": [{"role": m.role, "content": m.content} for m in self.messages],
@@ -1091,7 +1098,7 @@ class PersistentAgent(Agent):
             "total_output_tokens": self.total_output_tokens,
         }
 
-    def restore_state(self, checkpoint: dict) -> None:
+    def restore_state(self, checkpoint: dict[str, Any]) -> None:
         """Restore the agent's state from a checkpoint."""
         self.messages = [
             Message(role=m["role"], content=m["content"]) for m in checkpoint.get("messages", [])

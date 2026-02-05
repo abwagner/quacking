@@ -74,7 +74,7 @@ class HistoryManager:
         with open(node_path, "w") as f:
             json.dump(self._node_to_dict(node), f, indent=2, default=str)
 
-    def _node_to_dict(self, node: HistoryNode) -> dict:
+    def _node_to_dict(self, node: HistoryNode) -> dict[str, Any]:
         """Convert a node to a dictionary."""
         return {
             "id": node.id,
@@ -87,7 +87,7 @@ class HistoryManager:
             "builder_spec_snapshot": node.builder_spec_snapshot,
         }
 
-    def _dict_to_node(self, data: dict) -> HistoryNode:
+    def _dict_to_node(self, data: dict[str, Any]) -> HistoryNode:
         """Convert a dictionary to a node."""
         return HistoryNode(
             id=data["id"],
@@ -197,8 +197,8 @@ class HistoryManager:
 
     def get_path_to_root(self, node_id: str) -> list[HistoryNode]:
         """Get the path from a node to the root (first node)."""
-        path = []
-        current_id = node_id
+        path: list[HistoryNode] = []
+        current_id: str | None = node_id
 
         while current_id:
             node = self._nodes.get(current_id)
@@ -238,7 +238,7 @@ class HistoryManager:
 
         return sorted(nodes, key=lambda n: n.timestamp)
 
-    def export_dag(self) -> dict:
+    def export_dag(self) -> dict[str, Any]:
         """
         Export the entire DAG as a dictionary.
 
@@ -251,7 +251,7 @@ class HistoryManager:
             "total_nodes": len(self._nodes),
         }
 
-    def export_for_visualization(self) -> dict:
+    def export_for_visualization(self) -> dict[str, Any]:
         """
         Export DAG in a format suitable for visualization tools.
 
@@ -283,7 +283,7 @@ class HistoryManager:
 
     def find_fork_points(self) -> list[HistoryNode]:
         """Find nodes that have multiple children (fork points)."""
-        child_counts = {}
+        child_counts: dict[str, int] = {}
         for node in self._nodes.values():
             for parent_id in node.parent_ids:
                 child_counts[parent_id] = child_counts.get(parent_id, 0) + 1
@@ -304,7 +304,7 @@ class HistoryManager:
 
     def record_plan_created(
         self,
-        plan_data: dict,
+        plan_data: dict[str, Any],
         canonical_spec_hash: str,
     ) -> str:
         """Record plan creation event."""
@@ -471,11 +471,11 @@ class HistoryManager:
     # ANALYSIS
     # =========================================================================
 
-    def get_step_summary(self, step_id: str) -> dict:
+    def get_step_summary(self, step_id: str) -> dict[str, Any]:
         """Get a summary of a step's history."""
         nodes = self.get_step_history(step_id)
 
-        summary = {
+        summary: dict[str, Any] = {
             "step_id": step_id,
             "events": len(nodes),
             "start_time": None,
@@ -507,13 +507,13 @@ class HistoryManager:
 
         return summary
 
-    def get_project_summary(self) -> dict:
+    def get_project_summary(self) -> dict[str, Any]:
         """Get a summary of the entire project history."""
         nodes = list(self._nodes.values())
         if not nodes:
             return {"total_nodes": 0}
 
-        nodes_by_type = {}
+        nodes_by_type: dict[str, int] = {}
         for node in nodes:
             type_name = node.type.value
             nodes_by_type[type_name] = nodes_by_type.get(type_name, 0) + 1

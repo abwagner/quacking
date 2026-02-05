@@ -7,6 +7,7 @@ generates feedback documents for the Builder, and handles escalations.
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from feud.agents.base import Agent, AgentError, AgentMetrics
 from feud.core.models import (
@@ -178,7 +179,7 @@ Respond ONLY with the JSON object."""
     def _parse_process_result(
         self,
         context: SpecManagerContext,
-        data: dict,
+        data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> FeedbackGenerationResult:
         """Parse the process result."""

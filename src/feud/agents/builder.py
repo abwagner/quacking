@@ -9,6 +9,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from feud.agents.base import AgentError, AgentMetrics, PersistentAgent
 from feud.core.logging import get_logger
@@ -115,7 +116,7 @@ When you receive feedback:
     async def execute_step(
         self,
         context: BuilderContext,
-        sub_tasks: list[dict] | None = None,
+        sub_tasks: list[dict[str, Any]] | None = None,
     ) -> BuilderStepResult:
         """
         Execute a build step, optionally with pre-planned sub-tasks.
@@ -162,7 +163,7 @@ When you receive feedback:
                 error=str(e),
             )
 
-    async def analyze_step(self, context: BuilderContext) -> dict:
+    async def analyze_step(self, context: BuilderContext) -> dict[str, Any]:
         """
         Analyze a step and propose an implementation approach.
 
@@ -217,7 +218,7 @@ When you receive feedback:
     async def _execute_sub_tasks(
         self,
         context: BuilderContext,
-        sub_tasks: list[dict],
+        sub_tasks: list[dict[str, Any]],
     ) -> BuilderStepResult:
         """
         Execute a list of sub-tasks created by the Planner.
@@ -514,9 +515,9 @@ When you receive feedback:
 
         # Simple extraction - find sections containing requirement IDs
         lines = spec.split("\n")
-        relevant_lines = []
+        relevant_lines: list[str] = []
         in_relevant_section = False
-        current_section_lines = []
+        current_section_lines: list[str] = []
 
         for line in lines:
             # Check if this line references any of our requirements
@@ -597,7 +598,7 @@ When you receive feedback:
 
         return "\n".join(prompt_parts)
 
-    def _parse_manifest_response(self, response: str) -> dict:
+    def _parse_manifest_response(self, response: str) -> dict[str, Any]:
         """Parse the manifest response."""
         try:
             data = self._parse_json_response(response)
@@ -624,7 +625,7 @@ When you receive feedback:
         context: BuilderContext,
         file_path: str,
         file_description: str,
-        manifest: dict,
+        manifest: dict[str, Any],
     ) -> str:
         """Build prompt to generate a single file's content (Phase 2)."""
         step = context.current_step
@@ -703,7 +704,7 @@ When you receive feedback:
         self,
         step_id: str,
         file_changes: list[FileChange],
-        manifest: dict,
+        manifest: dict[str, Any],
         metrics: AgentMetrics,
     ) -> BuilderStepResult:
         """Build the final result from chunked generation."""
@@ -711,7 +712,7 @@ When you receive feedback:
         files_modified = [fc.path for fc in file_changes if fc.action == "modify"]
 
         # Parse spec changes from manifest
-        spec_changes = []
+        spec_changes: list[SpecChangeProposal] = []
         for sc in manifest.get("spec_changes", []):
             spec_changes.append(
                 SpecChangeProposal(
@@ -790,7 +791,7 @@ When you receive feedback:
                 files_modified.append(path)
 
         # Parse spec changes
-        spec_changes = []
+        spec_changes: list[SpecChangeProposal] = []
         for sc in data.get("spec_changes", []):
             spec_changes.append(
                 SpecChangeProposal(
@@ -825,7 +826,7 @@ When you receive feedback:
             success=True,
         )
 
-    def _recover_truncated_json(self, response: str, step_id: str) -> dict:
+    def _recover_truncated_json(self, response: str, step_id: str) -> dict[str, Any]:
         """
         Try to recover file data from a truncated JSON response.
 

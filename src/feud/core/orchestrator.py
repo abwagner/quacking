@@ -30,6 +30,7 @@ from feud.core.history_manager import HistoryManager
 from feud.core.logging import get_logger
 from feud.core.models import (
     BuildPlan,
+    BuildQueueItem,
     CIResults,
     Finding,
     ProjectMetrics,
@@ -65,7 +66,7 @@ class ProjectResult:
 
     status: str  # "complete", "failed", "paused"
     metrics: ProjectMetrics
-    history: dict
+    history: dict[str, Any]
     findings: list[Finding]
 
 
@@ -92,8 +93,8 @@ class VDDOrchestrator:
         self,
         config: FeudConfig,
         project_name: str | None = None,
-        on_escalation: Callable | None = None,
-        on_step_complete: Callable | None = None,
+        on_escalation: Callable[..., Any] | None = None,
+        on_step_complete: Callable[..., Any] | None = None,
     ):
         """
         Initialize the orchestrator.
@@ -191,7 +192,7 @@ class VDDOrchestrator:
         # Activity tracking for GUI
         self.current_step_id: str | None = None
         self.current_activity: str | None = None
-        self.current_sub_tasks: list[dict] = []
+        self.current_sub_tasks: list[dict[str, Any]] = []
         self._on_progress: Callable[[str], None] | None = None
 
         # Metrics (in-memory, also persisted to DB)
@@ -334,7 +335,7 @@ class VDDOrchestrator:
         """
         self._on_progress = on_progress
 
-        def log(msg: str):
+        def log(msg: str) -> None:
             if self._on_progress:
                 self._on_progress(msg)
 
@@ -358,6 +359,8 @@ class VDDOrchestrator:
             self._phase = "building"
             log("Entering build loop...")
             tick_count = 0
+            if self.scheduler is None:
+                raise OrchestratorError("Scheduler not initialized")
             while not self.scheduler.all_complete():
                 if self._paused:
                     self._phase = "paused"
@@ -387,7 +390,7 @@ class VDDOrchestrator:
             self._phase = "failed"
             raise OrchestratorError(f"Orchestration failed: {e}")
 
-    def _record_agent_metrics(self, metrics, step_id: str | None = None) -> None:
+    def _record_agent_metrics(self, metrics: AgentMetrics, step_id: str | None = None) -> None:
         """Record agent metrics to the tracking database."""
         self.metrics_tracker.record(
             agent_type=metrics.agent_type,
@@ -462,6 +465,10 @@ class VDDOrchestrator:
             await asyncio.sleep(1)
             return
 
+        # Scheduler should always be initialized before _tick is called
+        if self.scheduler is None or self.build_plan is None:
+            raise OrchestratorError("Scheduler or build plan not initialized")
+
         self._phase = "building"
 
         # Check if Builder can take new work
@@ -487,9 +494,13 @@ class VDDOrchestrator:
         # Small delay to prevent tight loop
         await asyncio.sleep(0.1)
 
-    async def _assign_to_builder(self, item) -> None:
+    async def _assign_to_builder(self, item: BuildQueueItem) -> None:
         """Assign a step to the Builder Agent."""
         log = getattr(self, "_log", lambda x: None)
+
+        # These should be initialized before _assign_to_builder is called
+        if self.scheduler is None or self.build_plan is None:
+            raise OrchestratorError("Scheduler or build plan not initialized")
 
         step_id = item.step_id
         step = self.build_plan.get_step(step_id)
@@ -559,7 +570,7 @@ class VDDOrchestrator:
         self.current_sub_tasks[0]["status"] = "done"
 
         # Phase 2: Planner creates sub-tasks if needed
-        sub_tasks = []
+        sub_tasks: list[dict[str, Any]] = []
         if len(proposed_files) > 3 or complexity == "high":
             self.current_activity = "Planning sub-tasks for complex step..."
             self.planning_agent.set_step_context(step_id, phase="plan_subtasks")
@@ -709,10 +720,14 @@ class VDDOrchestrator:
         # Record spec adversary metrics
         self._record_agent_metrics(result.metrics, step_id)
 
-        # Record in history
+        # Record in history - convert SpecChangeDecision enum to string values
+        decisions_for_history: list[tuple[str, str, str | None]] = [
+            (change_id, decision.value, reason)
+            for change_id, decision, reason in result.output.decisions
+        ]
         self.history_mgr.record_spec_evaluation(
             step_id,
-            result.output.decisions,
+            decisions_for_history,
             len(result.output.escalations),
         )
 
@@ -725,6 +740,9 @@ class VDDOrchestrator:
 
     async def _run_review(self, step_id: str, commit_hash: str) -> None:
         """Run adversarial review on a committed step."""
+        if self.scheduler is None:
+            raise OrchestratorError("Scheduler not initialized")
+
         # WAL: Log review start for crash recovery
         wal_op_id = self.persistence.begin_review(step_id, commit_hash)
         self._logger.debug(
@@ -804,12 +822,15 @@ class VDDOrchestrator:
             verdict=feedback_result.output.verdict,
         )
 
-    async def _process_batch(self, batch) -> None:
+    async def _process_batch(self, batch: Any) -> None:
         """Process a batch of reviews."""
+        if self.scheduler is None:
+            raise OrchestratorError("Scheduler not initialized")
+
         contexts = []
         for step_id in batch.step_ids:
             build_item = self.scheduler.get_build_item(step_id)
-            commit_hash = build_item.commit_hash
+            commit_hash = build_item.commit_hash or ""
             ci_results = build_item.ci_results or CIResults(
                 commit_hash=commit_hash, timestamp=datetime.now()
             )
@@ -862,16 +883,16 @@ class VDDOrchestrator:
             builder_busy=self.scheduler.builder_busy if self.scheduler else False,
         )
 
-    def get_progress(self) -> dict:
+    def get_progress(self) -> dict[str, Any]:
         """Get progress summary."""
         if self.scheduler is None:
             return {"phase": self._phase}
 
-        progress = self.scheduler.get_progress()
+        progress: dict[str, Any] = dict(self.scheduler.get_progress())
         progress["phase"] = self._phase
         return progress
 
-    def get_persisted_metrics(self) -> dict:
+    def get_persisted_metrics(self) -> dict[str, Any]:
         """Get metrics from the persistent database."""
         summary = self.metrics_tracker.get_summary()
         result = {
@@ -916,7 +937,7 @@ class VDDOrchestrator:
             return BuildPlan.load(build_plan_path)
         return None
 
-    def get_recovery_state(self) -> dict:
+    def get_recovery_state(self) -> dict[str, Any]:
         """Get the state needed for recovery UI."""
         project_dir = self._get_project_dir()
         state_file = project_dir / "state.json"
@@ -1023,7 +1044,7 @@ class VDDOrchestrator:
         """
         self._on_progress = on_progress
 
-        def log(msg: str):
+        def log(msg: str) -> None:
             if self._on_progress:
                 self._on_progress(msg)
 
@@ -1091,7 +1112,7 @@ class VDDOrchestrator:
             raise OrchestratorError(f"Orchestration failed: {e}")
 
     @classmethod
-    def get_recoverable_projects(cls, projects_parent: Path) -> list[dict]:
+    def get_recoverable_projects(cls, projects_parent: Path) -> list[dict[str, Any]]:
         """
         Get list of projects that can be recovered.
 
@@ -1103,7 +1124,7 @@ class VDDOrchestrator:
         Returns:
             List of project info dicts with recovery state
         """
-        projects = []
+        projects: list[dict[str, Any]] = []
 
         if not projects_parent.exists():
             return projects

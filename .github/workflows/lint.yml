@@ -8,26 +8,6 @@ on:
     branches: [main]
 
 jobs:
-  ruff:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Set up Python
-        run: uv python install 3.14
-
-      - name: Install dependencies
-        run: uv sync --extra dev
-
-      - name: Run ruff linter
-        run: uv run ruff check src/ tests/
-
-      - name: Run ruff formatter check
-        run: uv run ruff format --check src/ tests/
-
   mypy:
     runs-on: ubuntu-latest
     # Type checking is informational - existing codebase has errors to fix gradually

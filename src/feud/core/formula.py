@@ -12,8 +12,12 @@ Similar to Claude skills but specialized for the Feud workflow.
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import toml
+
+if TYPE_CHECKING:
+    from feud.core.config import FeudConfig
 
 
 class FormulaError(Exception):
@@ -307,7 +311,7 @@ class Formula:
             spec_template=rendered_spec,
         )
 
-    def to_build_plan_steps(self) -> list[dict]:
+    def to_build_plan_steps(self) -> list[dict[str, Any]]:
         """
         Convert formula steps to build plan step format.
 

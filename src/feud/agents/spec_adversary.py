@@ -7,6 +7,7 @@ specification changes against the canonical specification.
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from feud.agents.base import AgentError, AgentMetrics, EphemeralAgent
 from feud.core.models import (
@@ -184,7 +185,7 @@ Respond ONLY with the JSON object."""
     def _parse_evaluation_result(
         self,
         context: SpecAdversaryContext,
-        data: dict,
+        data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> SpecEvaluationResult:
         """Parse the evaluation result."""
@@ -216,7 +217,7 @@ Respond ONLY with the JSON object."""
                         change.rejection_reason = d.get("reason")
 
         # Parse escalations
-        escalations = []
+        escalations: list[Escalation] = []
         for e in data.get("escalations", []):
             esc_type_str = e.get("type", "spec_conflict")
             esc_type = EscalationType.SPEC_CONFLICT

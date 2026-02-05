@@ -8,10 +8,12 @@ and identifies issues the CI/CD pipeline may have missed.
 
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from feud.agents.base import AgentError, AgentMetrics, EphemeralAgent
 from feud.core.models import (
     AdversarialTestCase,
+    CIResults,
     CodeAdversaryContext,
     CodeAdversaryOutput,
     CodeLocation,
@@ -290,7 +292,7 @@ Respond with JSON:
 
 Respond ONLY with the JSON object."""
 
-    def _format_ci_results(self, ci_results) -> str:
+    def _format_ci_results(self, ci_results: CIResults | None) -> str:
         """Format CI results for the prompt."""
         if ci_results is None:
             return "No CI results available."
@@ -314,7 +316,7 @@ Respond ONLY with the JSON object."""
     def _parse_review_result(
         self,
         context: CodeAdversaryContext,
-        data: dict,
+        data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> CodeReviewResult:
         """Parse a single review result."""
@@ -338,7 +340,7 @@ Respond ONLY with the JSON object."""
     def _parse_batch_result(
         self,
         contexts: list[CodeAdversaryContext],
-        data: dict,
+        data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> dict[str, CodeReviewResult]:
         """Parse a batched review result."""
@@ -396,7 +398,7 @@ Respond ONLY with the JSON object."""
         self,
         step_id: str,
         commit_hash: str,
-        findings_data: list,
+        findings_data: list[dict[str, Any]],
     ) -> list[Finding]:
         """Parse findings from JSON data."""
         findings = []
@@ -443,7 +445,9 @@ Respond ONLY with the JSON object."""
 
         return findings
 
-    def _parse_adversarial_tests(self, tests_data: list) -> list[AdversarialTestCase]:
+    def _parse_adversarial_tests(
+        self, tests_data: list[dict[str, Any]]
+    ) -> list[AdversarialTestCase]:
         """Parse adversarial tests from JSON data."""
         tests = []
         for t in tests_data:

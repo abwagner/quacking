@@ -10,6 +10,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 
 class TrackingDatabase:
@@ -200,7 +201,7 @@ class TrackingDatabase:
         self,
         name: str,
         canonical_spec_hash: str | None = None,
-        config: dict | None = None,
+        config: dict[str, Any] | None = None,
     ) -> str:
         """
         Get existing project by name or create a new one.
@@ -242,7 +243,7 @@ class TrackingDatabase:
                     f"UPDATE projects SET {', '.join(updates)} WHERE id = ?",
                     values,
                 )
-                return row[0]
+                return str(row[0])
             else:
                 # Create new project
                 conn.execute(
@@ -266,7 +267,7 @@ class TrackingDatabase:
         project_id: str,
         name: str,
         canonical_spec_hash: str,
-        config: dict | None = None,
+        config: dict[str, Any] | None = None,
     ) -> None:
         """Create a new project record."""
         now = datetime.now().isoformat()
@@ -287,21 +288,21 @@ class TrackingDatabase:
                 ),
             )
 
-    def get_project(self, project_id: str) -> dict | None:
+    def get_project(self, project_id: str) -> dict[str, Any] | None:
         """Get a project by ID."""
         with self._connection() as conn:
             cursor = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,))
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def get_project_by_name(self, name: str) -> dict | None:
+    def get_project_by_name(self, name: str) -> dict[str, Any] | None:
         """Get a project by name."""
         with self._connection() as conn:
             cursor = conn.execute("SELECT * FROM projects WHERE name = ?", (name,))
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def get_all_projects(self) -> list[dict]:
+    def get_all_projects(self) -> list[dict[str, Any]]:
         """Get all projects with their metrics summaries."""
         with self._connection() as conn:
             cursor = conn.execute(
@@ -398,14 +399,14 @@ class TrackingDatabase:
             row = cursor.fetchone()
             return row[0] if row else 0
 
-    def get_step(self, step_id: str) -> dict | None:
+    def get_step(self, step_id: str) -> dict[str, Any] | None:
         """Get a step by ID."""
         with self._connection() as conn:
             cursor = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,))
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def get_project_steps(self, project_id: str) -> list[dict]:
+    def get_project_steps(self, project_id: str) -> list[dict[str, Any]]:
         """Get all steps for a project."""
         with self._connection() as conn:
             cursor = conn.execute(
@@ -428,8 +429,8 @@ class TrackingDatabase:
         severity: str,
         description: str,
         evidence: str | None = None,
-        code_location: dict | None = None,
-        canonical_citations: list | None = None,
+        code_location: dict[str, Any] | None = None,
+        canonical_citations: list[str] | None = None,
         blocking: bool = False,
     ) -> None:
         """Create a new finding record."""
@@ -459,7 +460,7 @@ class TrackingDatabase:
                 ),
             )
 
-    def get_step_findings(self, step_id: str) -> list[dict]:
+    def get_step_findings(self, step_id: str) -> list[dict[str, Any]]:
         """Get all findings for a step."""
         with self._connection() as conn:
             cursor = conn.execute("SELECT * FROM findings WHERE step_id = ?", (step_id,))
@@ -512,7 +513,7 @@ class TrackingDatabase:
                 ),
             )
 
-    def get_project_metrics_summary(self, project_id: str) -> dict:
+    def get_project_metrics_summary(self, project_id: str) -> dict[str, Any]:
         """Get aggregated metrics for a project."""
         with self._connection() as conn:
             cursor = conn.execute(
@@ -531,7 +532,7 @@ class TrackingDatabase:
             row = cursor.fetchone()
             return dict(row) if row else {}
 
-    def get_metrics_by_agent(self, project_id: str) -> list[dict]:
+    def get_metrics_by_agent(self, project_id: str) -> list[dict[str, Any]]:
         """Get metrics broken down by agent type."""
         with self._connection() as conn:
             cursor = conn.execute(
@@ -560,7 +561,7 @@ class TrackingDatabase:
         event_id: str,
         project_id: str,
         event_type: str,
-        data: dict,
+        data: dict[str, Any],
         step_id: str | None = None,
         parent_ids: list[str] | None = None,
     ) -> None:
@@ -588,7 +589,7 @@ class TrackingDatabase:
         self,
         project_id: str,
         event_type: str | None = None,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Get events for a project."""
         with self._connection() as conn:
             if event_type:
@@ -625,7 +626,7 @@ class TrackingDatabase:
         urgency: str,
         question: str,
         context: str,
-        options: list[dict],
+        options: list[dict[str, Any]],
     ) -> None:
         """Create a new escalation record."""
         now = datetime.now().isoformat()
@@ -670,7 +671,7 @@ class TrackingDatabase:
                 (decision, rationale, resolved_by, now, escalation_id),
             )
 
-    def get_pending_escalations(self, project_id: str) -> list[dict]:
+    def get_pending_escalations(self, project_id: str) -> list[dict[str, Any]]:
         """Get pending escalations for a project."""
         with self._connection() as conn:
             cursor = conn.execute(
