@@ -75,6 +75,7 @@ All messages are JSON objects with the following base structure:
 Request the current orchestration status.
 
 **Request:**
+
 ```json
 {
   "action": "status"
@@ -82,6 +83,7 @@ Request the current orchestration status.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "status",
@@ -101,6 +103,7 @@ Request the current orchestration status.
 Start the orchestration process with a specification.
 
 **Request:**
+
 ```json
 {
   "action": "start",
@@ -110,6 +113,7 @@ Start the orchestration process with a specification.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "ack",
@@ -119,6 +123,7 @@ Start the orchestration process with a specification.
 ```
 
 **Error Response:**
+
 ```json
 {
   "type": "error",
@@ -132,6 +137,7 @@ Start the orchestration process with a specification.
 Pause the running orchestration after the current step completes.
 
 **Request:**
+
 ```json
 {
   "action": "pause"
@@ -139,6 +145,7 @@ Pause the running orchestration after the current step completes.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "ack",
@@ -151,6 +158,7 @@ Pause the running orchestration after the current step completes.
 Resume a paused orchestration.
 
 **Request:**
+
 ```json
 {
   "action": "resume"
@@ -158,6 +166,7 @@ Resume a paused orchestration.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "ack",
@@ -170,6 +179,7 @@ Resume a paused orchestration.
 Get all pending escalations that require human decision.
 
 **Request:**
+
 ```json
 {
   "action": "escalations"
@@ -177,6 +187,7 @@ Get all pending escalations that require human decision.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "escalations",
@@ -206,6 +217,7 @@ Get all pending escalations that require human decision.
 Resolve a pending escalation with a decision.
 
 **Request:**
+
 ```json
 {
   "action": "resolve",
@@ -216,6 +228,7 @@ Resolve a pending escalation with a decision.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "ack",
@@ -225,6 +238,7 @@ Resolve a pending escalation with a decision.
 ```
 
 **Error Response:**
+
 ```json
 {
   "type": "error",
@@ -238,6 +252,7 @@ Resolve a pending escalation with a decision.
 Get detailed progress information including step details.
 
 **Request:**
+
 ```json
 {
   "action": "progress"
@@ -245,6 +260,7 @@ Get detailed progress information including step details.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "progress",
@@ -271,6 +287,7 @@ Get detailed progress information including step details.
 Get token usage and cost metrics.
 
 **Request:**
+
 ```json
 {
   "action": "metrics"
@@ -278,6 +295,7 @@ Get token usage and cost metrics.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "metrics",
@@ -304,6 +322,7 @@ Get token usage and cost metrics.
 Get the history DAG for the project.
 
 **Request:**
+
 ```json
 {
   "action": "history",
@@ -313,6 +332,7 @@ Get the history DAG for the project.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "history",
@@ -341,6 +361,7 @@ Get the history DAG for the project.
 Get or update runtime configuration.
 
 **Request (Get):**
+
 ```json
 {
   "action": "config"
@@ -348,6 +369,7 @@ Get or update runtime configuration.
 ```
 
 **Request (Set):**
+
 ```json
 {
   "action": "config",
@@ -359,6 +381,7 @@ Get or update runtime configuration.
 ```
 
 **Response:**
+
 ```json
 {
   "type": "config",

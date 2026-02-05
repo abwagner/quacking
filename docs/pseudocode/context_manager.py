@@ -7,17 +7,18 @@ cannot access the Canonical Specification or Orchestrator Repository.
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 
 class IsolationError(Exception):
     """Raised when repository isolation cannot be verified."""
+
     pass
 
 
 @dataclass
 class BuilderContext:
     """Context available to the Builder Agent"""
+
     specification: str  # Builder Specification only
     feedback: str  # Feedback document
     codebase: Path  # Source code directory
@@ -28,6 +29,7 @@ class BuilderContext:
 @dataclass
 class SpecAdvContext:
     """Context available to the Specification Adversary"""
+
     canonical_spec: str
     builder_spec: str
     proposed_changes: list
@@ -37,6 +39,7 @@ class SpecAdvContext:
 @dataclass
 class CodeAdvContext:
     """Context available to the Code Adversary"""
+
     canonical_spec: str
     builder_spec: str  # For drift detection
     code_at_commit: str
@@ -48,7 +51,7 @@ class ContextManager:
     def __init__(self, project_id: str, orchestrator_repo: Path, project_repo: Path):
         self.project_id = project_id
         self.orch_repo = orchestrator_repo  # Builder CANNOT access
-        self.proj_repo = project_repo       # Builder CAN access
+        self.proj_repo = project_repo  # Builder CAN access
 
         # Verify filesystem permissions
         self._verify_isolation()
@@ -76,9 +79,7 @@ class ContextManager:
         # Verify Builder user is not in orchestrator group
         builder_groups = os.getgroups()
         if orch_stat.st_gid in builder_groups:
-            raise IsolationError(
-                f"Builder user is in orchestrator group (gid={orch_stat.st_gid})"
-            )
+            raise IsolationError(f"Builder user is in orchestrator group (gid={orch_stat.st_gid})")
 
     def get_builder_context(self, step_id: str) -> BuilderContext:
         """Builder sees: Project Repo only"""
@@ -134,4 +135,5 @@ class ContextManager:
 
 class TestEnv:
     """Test environment configuration"""
+
     pass

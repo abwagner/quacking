@@ -11,7 +11,6 @@ Also provides validation and persistence of API keys.
 
 import os
 from pathlib import Path
-from typing import Optional
 
 from feud.core.logging import get_logger
 
@@ -24,7 +23,7 @@ USER_ENV_FILE = USER_FEUD_DIR / ".env"
 PROJECT_ENV_FILE = Path(".feud") / ".env"
 
 
-def _load_from_env_file(path: Path) -> Optional[str]:
+def _load_from_env_file(path: Path) -> str | None:
     """Load ANTHROPIC_API_KEY from a .env file."""
     if not path.exists():
         return None
@@ -47,7 +46,7 @@ def _load_from_env_file(path: Path) -> Optional[str]:
     return None
 
 
-def _load_from_credentials_file(path: Path) -> Optional[str]:
+def _load_from_credentials_file(path: Path) -> str | None:
     """Load API key from credentials file (simple key=value format)."""
     if not path.exists():
         return None
@@ -73,7 +72,7 @@ def _load_from_credentials_file(path: Path) -> Optional[str]:
     return None
 
 
-def get_api_key() -> Optional[str]:
+def get_api_key() -> str | None:
     """
     Get Anthropic API key from available sources.
 
@@ -114,7 +113,7 @@ def is_authenticated() -> bool:
     return get_api_key() is not None
 
 
-def validate_api_key(api_key: str) -> tuple[bool, Optional[str]]:
+def validate_api_key(api_key: str) -> tuple[bool, str | None]:
     """
     Validate an API key by making a test call to Anthropic.
 
@@ -159,7 +158,7 @@ def validate_api_key(api_key: str) -> tuple[bool, Optional[str]]:
         return True, None  # Assume valid if we can't determine otherwise
 
 
-def save_api_key(api_key: str, location: str = "user") -> tuple[bool, Optional[str]]:
+def save_api_key(api_key: str, location: str = "user") -> tuple[bool, str | None]:
     """
     Save an API key to a persistent location.
 
@@ -185,7 +184,7 @@ def save_api_key(api_key: str, location: str = "user") -> tuple[bool, Optional[s
 
         # Write credentials file
         with open(target_file, "w") as f:
-            f.write(f"# Anthropic API Key for Feud\n")
+            f.write("# Anthropic API Key for Feud\n")
             f.write(f"ANTHROPIC_API_KEY={api_key}\n")
 
         # Set restrictive permissions (owner read/write only)
@@ -200,7 +199,7 @@ def save_api_key(api_key: str, location: str = "user") -> tuple[bool, Optional[s
         return False, f"Failed to save API key: {e}"
 
 
-def get_api_key_source() -> Optional[str]:
+def get_api_key_source() -> str | None:
     """
     Get the source of the current API key.
 

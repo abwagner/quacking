@@ -108,6 +108,7 @@ The main dashboard shows:
 - **Control buttons**: Start, Pause, Resume, Refresh
 
 When no project is active, the dashboard shows quick start options:
+
 - Create new spec through conversation
 - Load existing spec file
 - Continue draft if one exists

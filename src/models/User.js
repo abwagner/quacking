@@ -13,12 +13,12 @@ class User {
 
   static async create({ username, email, password }) {
     const passwordHash = await bcrypt.hash(password, 10);
-    
+
     const result = await database.run(
       'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
       [username, email, passwordHash]
     );
-    
+
     return User.findById(result.lastID);
   }
 
@@ -27,7 +27,7 @@ class User {
       'SELECT * FROM users WHERE id = ?',
       [id]
     );
-    
+
     return row ? new User(row) : null;
   }
 
@@ -36,7 +36,7 @@ class User {
       'SELECT * FROM users WHERE username = ?',
       [username]
     );
-    
+
     return row ? new User(row) : null;
   }
 
@@ -45,7 +45,7 @@ class User {
       'SELECT * FROM users WHERE email = ?',
       [email]
     );
-    
+
     return row ? new User(row) : null;
   }
 
@@ -56,32 +56,32 @@ class User {
   async update(data) {
     const fields = [];
     const values = [];
-    
+
     if (data.username) {
       fields.push('username = ?');
       values.push(data.username);
     }
-    
+
     if (data.email) {
       fields.push('email = ?');
       values.push(data.email);
     }
-    
+
     if (data.password) {
       fields.push('password_hash = ?');
       values.push(await bcrypt.hash(data.password, 10));
     }
-    
+
     if (fields.length === 0) return this;
-    
+
     fields.push('updated_at = CURRENT_TIMESTAMP');
     values.push(this.id);
-    
+
     await database.run(
       `UPDATE users SET ${fields.join(', ')} WHERE id = ?`,
       values
     );
-    
+
     return User.findById(this.id);
   }
 

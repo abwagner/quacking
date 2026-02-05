@@ -5,15 +5,16 @@ This module provides bidirectional synchronization between VDD tracking
 objects and GitHub Issues/Projects for team visibility and collaboration.
 """
 
-from dataclasses import dataclass
-from typing import Optional, List, Any
-from datetime import datetime
 import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
 
 @dataclass
 class GitHubConfig:
     """Configuration for GitHub Projects integration"""
+
     token: str
     repo_name: str  # e.g., "org/repo"
     project_number: int
@@ -33,15 +34,16 @@ class GitHubConfig:
 @dataclass
 class Finding:
     """VDD Finding object"""
+
     id: str
     step_id: str
     commit_hash: str
     category: str
     severity: str
     blocking: bool
-    code_location: Optional[str]
+    code_location: str | None
     description: str
-    evidence: Optional[str]
+    evidence: str | None
     confidence: float
     status: str
     created_at: datetime
@@ -50,27 +52,29 @@ class Finding:
 @dataclass
 class SpecChange:
     """VDD Spec Change object"""
+
     id: str
     step_id: str
     change_type: str
     section: str
     proposed_text: str
-    rationale: Optional[str]
-    decision: Optional[str]
-    evaluator: Optional[str]
-    canonical_citations: Optional[str]
+    rationale: str | None
+    decision: str | None
+    evaluator: str | None
+    canonical_citations: str | None
 
 
 @dataclass
 class StatusUpdate:
     """Represents a status change detected from GitHub"""
+
     vdd_id: str
     vdd_type: str  # "finding" | "spec_change"
     field: str
     old_value: Any
     new_value: Any
     source: str  # "github"
-    actor: Optional[str] = None
+    actor: str | None = None
 
 
 class GitHubProjectsSync:
@@ -83,6 +87,7 @@ class GitHubProjectsSync:
 
     def __init__(self, config: GitHubConfig, local_cache: "SQLiteCache"):
         from github import Github
+
         self.config = config
         self.cache = local_cache
         self.gh = Github(config.token)
@@ -115,20 +120,14 @@ class GitHubProjectsSync:
         self._rate_limiter.wait()
 
         try:
-            issue = self.repo.create_issue(
-                title=title,
-                body=body,
-                labels=labels
-            )
+            issue = self.repo.create_issue(title=title, body=body, labels=labels)
 
             # Add to project board
             self._add_issue_to_project(issue, finding)
 
             # Cache the mapping
             self.cache.record_github_mapping(
-                vdd_id=finding.id,
-                vdd_type="finding",
-                github_issue=issue.number
+                vdd_id=finding.id, vdd_type="finding", github_issue=issue.number
             )
 
             return issue.number
@@ -137,7 +136,7 @@ class GitHubProjectsSync:
             self._handle_github_error(e, "create_finding_issue", finding.id)
             raise
 
-    def _build_finding_labels(self, finding: Finding) -> List[str]:
+    def _build_finding_labels(self, finding: Finding) -> list[str]:
         """Convert finding properties to GitHub labels"""
         labels = ["vdd-finding"]
 
@@ -158,12 +157,7 @@ class GitHubProjectsSync:
 
     def _format_finding_title(self, finding: Finding) -> str:
         """Format finding as issue title"""
-        severity_emoji = {
-            "critical": "🔴",
-            "high": "🟠",
-            "medium": "🟡",
-            "low": "🟢"
-        }
+        severity_emoji = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🟢"}
         emoji = severity_emoji.get(finding.severity, "⚪")
 
         # Truncate description for title
@@ -231,10 +225,9 @@ class GitHubProjectsSync:
         }
         """
 
-        result = self._execute_graphql(mutation, {
-            "projectId": self.project.node_id,
-            "contentId": issue.node_id
-        })
+        result = self._execute_graphql(
+            mutation, {"projectId": self.project.node_id, "contentId": issue.node_id}
+        )
 
         item_id = result["addProjectV2ItemById"]["item"]["id"]
 
@@ -257,7 +250,7 @@ class GitHubProjectsSync:
             "vdd-spec-change",
             f"vdd-change-type:{spec_change.change_type}",
             f"vdd-step:{spec_change.step_id}",
-            f"vdd-decision:{spec_change.decision or 'pending'}"
+            f"vdd-decision:{spec_change.decision or 'pending'}",
         ]
 
         title = f"📝 Spec Change: {spec_change.section} ({spec_change.change_type})"
@@ -293,16 +286,10 @@ class GitHubProjectsSync:
 
         self._rate_limiter.wait()
 
-        issue = self.repo.create_issue(
-            title=title,
-            body=body,
-            labels=labels
-        )
+        issue = self.repo.create_issue(title=title, body=body, labels=labels)
 
         self.cache.record_github_mapping(
-            vdd_id=spec_change.id,
-            vdd_type="spec_change",
-            github_issue=issue.number
+            vdd_id=spec_change.id, vdd_type="spec_change", github_issue=issue.number
         )
 
         return issue.number
@@ -377,11 +364,7 @@ This issue tracks the progress and metrics for build step `{step_id}`.
 
         self._rate_limiter.wait()
 
-        issue = self.repo.create_issue(
-            title=title,
-            body=body,
-            labels=labels
-        )
+        issue = self.repo.create_issue(title=title, body=body, labels=labels)
 
         self.cache.record_step_issue(step_id, issue.number)
         return issue.number
@@ -390,7 +373,7 @@ This issue tracks the progress and metrics for build step `{step_id}`.
     # BIDIRECTIONAL SYNC
     # =========================================================================
 
-    def sync_from_github(self) -> List[StatusUpdate]:
+    def sync_from_github(self) -> list[StatusUpdate]:
         """
         Pull status updates from GitHub back to local cache.
 
@@ -414,14 +397,16 @@ This issue tracks the progress and metrics for build step `{step_id}`.
 
             # Check for status changes
             if issue.state == "closed":
-                updates.append(StatusUpdate(
-                    vdd_id=vdd_id,
-                    vdd_type="finding",
-                    field="status",
-                    old_value=self.cache.get_finding_status(vdd_id),
-                    new_value="resolved",
-                    source="github"
-                ))
+                updates.append(
+                    StatusUpdate(
+                        vdd_id=vdd_id,
+                        vdd_type="finding",
+                        field="status",
+                        old_value=self.cache.get_finding_status(vdd_id),
+                        new_value="resolved",
+                        source="github",
+                    )
+                )
                 self.cache.update_finding_status(vdd_id, "resolved")
 
             # Check for new comments (potential human notes)
@@ -469,14 +454,17 @@ This issue tracks the progress and metrics for build step `{step_id}`.
         """
 
         self._rate_limiter.wait()
-        self._execute_graphql(mutation, {
-            "projectId": self.project.node_id,
-            "itemId": item_id,
-            "fieldId": field_id,
-            "value": value
-        })
+        self._execute_graphql(
+            mutation,
+            {
+                "projectId": self.project.node_id,
+                "itemId": item_id,
+                "fieldId": field_id,
+                "value": value,
+            },
+        )
 
-    def _format_citations(self, citations: Optional[str]) -> str:
+    def _format_citations(self, citations: str | None) -> str:
         """Format canonical citations as markdown list"""
         if not citations:
             return "None"
@@ -515,6 +503,7 @@ class RateLimiter:
     def wait(self):
         """Wait if necessary to respect rate limit"""
         import time
+
         elapsed = time.time() - self.last_request
         if elapsed < self.interval:
             time.sleep(self.interval - elapsed)
@@ -527,10 +516,10 @@ class SQLiteCache:
     def record_github_mapping(self, vdd_id: str, vdd_type: str, github_issue: int):
         pass
 
-    def get_github_issue(self, vdd_id: str, vdd_type: str) -> Optional[int]:
+    def get_github_issue(self, vdd_id: str, vdd_type: str) -> int | None:
         pass
 
-    def get_step_issue(self, step_id: str) -> Optional[int]:
+    def get_step_issue(self, step_id: str) -> int | None:
         pass
 
     def record_step_issue(self, step_id: str, issue_number: int):
@@ -542,7 +531,7 @@ class SQLiteCache:
     def set_last_sync_time(self, time: datetime):
         pass
 
-    def get_vdd_id_for_issue(self, issue_number: int) -> Optional[str]:
+    def get_vdd_id_for_issue(self, issue_number: int) -> str | None:
         pass
 
     def get_finding_status(self, vdd_id: str) -> str:
@@ -563,12 +552,14 @@ class SQLiteCache:
 
 class StepMetrics:
     """Placeholder for step metrics"""
+
     pass
 
 
 # =============================================================================
 # BIDIRECTIONAL SYNC MANAGER
 # =============================================================================
+
 
 class GitHubSyncManager:
     """Manages bidirectional sync between VDD and GitHub"""
@@ -615,10 +606,8 @@ class GitHubSyncManager:
         issue.edit(labels=new_labels)
 
         # Add status change comment
-        if hasattr(finding, 'resolution_step') and finding.resolution_step:
-            issue.create_comment(
-                f"✅ **Resolved** in step `{finding.resolution_step}`"
-            )
+        if hasattr(finding, "resolution_step") and finding.resolution_step:
+            issue.create_comment(f"✅ **Resolved** in step `{finding.resolution_step}`")
 
         # Close if resolved
         if finding.status == "resolved":
@@ -635,17 +624,13 @@ class GitHubSyncManager:
     # PULL OPERATIONS (GitHub → VDD)
     # =========================================================================
 
-    def pull_status_updates(self) -> List[StatusUpdate]:
+    def pull_status_updates(self) -> list[StatusUpdate]:
         """Poll GitHub for manual status changes"""
         updates = []
 
         # Get all VDD issues modified since last sync
         since = self.cache.get_last_sync_time()
-        issues = self.sync.repo.get_issues(
-            labels=["vdd-finding"],
-            state="all",
-            since=since
-        )
+        issues = self.sync.repo.get_issues(labels=["vdd-finding"], state="all", since=since)
 
         for issue in issues:
             vdd_id = self._extract_vdd_id(issue)
@@ -656,47 +641,52 @@ class GitHubSyncManager:
 
             # Detect state changes
             if issue.state != cached_state.get("state"):
-                updates.append(StatusUpdate(
-                    vdd_id=vdd_id,
-                    vdd_type="finding",
-                    field="status",
-                    old_value=cached_state.get("state"),
-                    new_value=issue.state,
-                    source="github",
-                    actor=issue.closed_by.login if issue.closed_by else None
-                ))
+                updates.append(
+                    StatusUpdate(
+                        vdd_id=vdd_id,
+                        vdd_type="finding",
+                        field="status",
+                        old_value=cached_state.get("state"),
+                        new_value=issue.state,
+                        source="github",
+                        actor=issue.closed_by.login if issue.closed_by else None,
+                    )
+                )
 
             # Update cache
-            self.cache.update_issue_state(issue.number, {
-                "state": issue.state,
-                "labels": [l.name for l in issue.labels],
-                "updated_at": issue.updated_at
-            })
+            self.cache.update_issue_state(
+                issue.number,
+                {
+                    "state": issue.state,
+                    "labels": [l.name for l in issue.labels],
+                    "updated_at": issue.updated_at,
+                },
+            )
 
         self.cache.set_last_sync_time(datetime.now())
         return updates
 
-    def apply_status_updates(self, updates: List[StatusUpdate]):
+    def apply_status_updates(self, updates: list[StatusUpdate]):
         """Apply GitHub status changes to local VDD state"""
         for update in updates:
             if update.vdd_type == "finding" and update.new_value == "closed":
                 # Mark finding as manually resolved
                 self.cache.update_finding_status(
-                    update.vdd_id,
-                    status="resolved",
-                    resolution_source="github_manual"
+                    update.vdd_id, status="resolved", resolution_source="github_manual"
                 )
 
-    def _extract_vdd_id(self, issue) -> Optional[str]:
+    def _extract_vdd_id(self, issue) -> str | None:
         """Extract VDD ID from issue body"""
         import re
-        match = re.search(r'\*\*ID\*\*\s*\|\s*`([^`]+)`', issue.body)
+
+        match = re.search(r"\*\*ID\*\*\s*\|\s*`([^`]+)`", issue.body)
         return match.group(1) if match else None
 
 
 # =============================================================================
 # TESTING CLASSES
 # =============================================================================
+
 
 class TestGitHubSync:
     """Unit tests for GitHub sync operations"""

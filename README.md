@@ -46,6 +46,7 @@ uv sync --all-extras
 ```
 
 ### Authentication
+
 **API Key**
 
 ```bash
@@ -93,6 +94,7 @@ feud init --spec path/to/canonical-spec.md
 ```
 
 This creates:
+
 ```
 my-project/
 └── .feud/
@@ -181,6 +183,7 @@ feud doctor
 ```
 
 Output:
+
 ```
 ┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Check                  ┃ Status ┃ Details                      ┃
@@ -214,6 +217,7 @@ feud daemon --host 0.0.0.0 --port 9000
 ```
 
 Output:
+
 ```
 Starting Feud daemon on ws://localhost:8765
 Press Ctrl+C to stop

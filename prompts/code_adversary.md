@@ -3,6 +3,7 @@
 **Model:** Claude Opus
 
 **Characteristics:**
+
 - Ephemeral agent (fresh instance per evaluation)
 - Evaluates implementation correctness
 - Receives CI/CD results (test outcomes, coverage, security scans)
@@ -55,6 +56,7 @@ See `schemas/adversary_output.json` (code_adversary_output definition) for the f
 When processing multiple steps in a batch, follow this context strategy:
 
 **Context Structure:**
+
 ```
 [System Prompt]
 [Canonical Spec - shared across batch]
@@ -66,6 +68,7 @@ When processing multiple steps in a batch, follow this context strategy:
 ```
 
 **Evaluation Process:**
+
 1. Evaluate each step independently against Canonical requirements
 2. After individual evaluation, perform cross-step analysis:
    - Check API contract consistency between steps
@@ -75,6 +78,7 @@ When processing multiple steps in a batch, follow this context strategy:
 4. Tag cross-step findings with `affected_steps: [step_id, ...]`
 
 **Context Limits:**
+
 - If your per-step context exceeds the allocated budget, notify the orchestrator
 - The orchestrator will process that step individually (bypassing the batch)
 

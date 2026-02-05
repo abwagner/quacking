@@ -5,12 +5,11 @@ This module tracks all events in the VDD process as a directed acyclic graph,
 enabling full auditability and replay.
 """
 
-from dataclasses import dataclass, asdict
-from datetime import datetime
-from pathlib import Path
-from typing import Optional, List, Literal
-from enum import Enum
 import json
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
 
 
 class NodeType(str, Enum):
@@ -44,7 +43,7 @@ class HistoryNode:
     id: str
     type: NodeType
     timestamp: datetime
-    step_id: Optional[str]
+    step_id: str | None
 
     # Payloads (type-specific)
     payload: dict
@@ -52,10 +51,10 @@ class HistoryNode:
     # Document snapshots at this point
     canonical_spec_hash: str
     builder_spec_snapshot: str
-    commit_hash: Optional[str]
+    commit_hash: str | None
 
     # Graph edges
-    parent_ids: List[str]
+    parent_ids: list[str]
 
 
 class HistoryManager:
@@ -63,14 +62,15 @@ class HistoryManager:
         self.storage_path = orch_repo / "projects" / project_id / "history"
         self.dag_file = self.storage_path / "dag.json"
         self.snapshots_dir = self.storage_path / "snapshots"
-        self.current_head: Optional[str] = None
+        self.current_head: str | None = None
 
         # Ensure directories exist
         self.storage_path.mkdir(parents=True, exist_ok=True)
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
 
-    def record(self, node_type: NodeType, payload: dict,
-               step_id: Optional[str], parents: List[str]) -> str:
+    def record(
+        self, node_type: NodeType, payload: dict, step_id: str | None, parents: list[str]
+    ) -> str:
         """Record a new node in the history DAG"""
         node = HistoryNode(
             id=self._generate_id(),
@@ -81,7 +81,7 @@ class HistoryManager:
             canonical_spec_hash=self._hash_canonical(),
             builder_spec_snapshot=self._snapshot_builder_spec(),
             commit_hash=payload.get("commit_hash"),
-            parent_ids=parents
+            parent_ids=parents,
         )
 
         self._persist_node(node)
@@ -93,12 +93,13 @@ class HistoryManager:
         nodes = self._load_all_nodes()
         return {
             "nodes": [asdict(n) for n in nodes],
-            "edges": [(p, n.id) for n in nodes for p in n.parent_ids]
+            "edges": [(p, n.id) for n in nodes for p in n.parent_ids],
         }
 
     def _generate_id(self) -> str:
         """Generate unique node ID"""
         import uuid
+
         return str(uuid.uuid4())[:8]
 
     def _hash_canonical(self) -> str:
@@ -129,7 +130,7 @@ class HistoryManager:
         # Save
         self.dag_file.write_text(json.dumps(dag, indent=2, default=str))
 
-    def _load_all_nodes(self) -> List[HistoryNode]:
+    def _load_all_nodes(self) -> list[HistoryNode]:
         """Load all nodes from storage"""
         if not self.dag_file.exists():
             return []

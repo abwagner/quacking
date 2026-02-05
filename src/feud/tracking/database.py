@@ -6,10 +6,10 @@ Provides persistent storage for project state, metrics, and history.
 
 import json
 import sqlite3
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Generator, Optional
 
 
 class TrackingDatabase:
@@ -181,21 +181,11 @@ class TrackingDatabase:
         """)
 
         # Create indexes
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_steps_project ON steps(project_id)"
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_findings_project ON findings(project_id)"
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_findings_step ON findings(step_id)"
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_metrics_project ON metrics(project_id)"
-        )
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id)"
-        )
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_steps_project ON steps(project_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_findings_project ON findings(project_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_findings_step ON findings(step_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_metrics_project ON metrics(project_id)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id)")
 
     def _migrate_schema(self, cursor: sqlite3.Cursor, from_version: int) -> None:
         """Migrate schema from older version."""
@@ -209,8 +199,8 @@ class TrackingDatabase:
     def get_or_create_project_by_name(
         self,
         name: str,
-        canonical_spec_hash: Optional[str] = None,
-        config: Optional[dict] = None,
+        canonical_spec_hash: str | None = None,
+        config: dict | None = None,
     ) -> str:
         """
         Get existing project by name or create a new one.
@@ -232,9 +222,7 @@ class TrackingDatabase:
 
         with self._connection() as conn:
             # Check if project exists
-            cursor = conn.execute(
-                "SELECT id FROM projects WHERE name = ?", (name,)
-            )
+            cursor = conn.execute("SELECT id FROM projects WHERE name = ?", (name,))
             row = cursor.fetchone()
 
             if row:
@@ -278,7 +266,7 @@ class TrackingDatabase:
         project_id: str,
         name: str,
         canonical_spec_hash: str,
-        config: Optional[dict] = None,
+        config: dict | None = None,
     ) -> None:
         """Create a new project record."""
         now = datetime.now().isoformat()
@@ -299,21 +287,17 @@ class TrackingDatabase:
                 ),
             )
 
-    def get_project(self, project_id: str) -> Optional[dict]:
+    def get_project(self, project_id: str) -> dict | None:
         """Get a project by ID."""
         with self._connection() as conn:
-            cursor = conn.execute(
-                "SELECT * FROM projects WHERE id = ?", (project_id,)
-            )
+            cursor = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,))
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def get_project_by_name(self, name: str) -> Optional[dict]:
+    def get_project_by_name(self, name: str) -> dict | None:
         """Get a project by name."""
         with self._connection() as conn:
-            cursor = conn.execute(
-                "SELECT * FROM projects WHERE name = ?", (name,)
-            )
+            cursor = conn.execute("SELECT * FROM projects WHERE name = ?", (name,))
             row = cursor.fetchone()
             return dict(row) if row else None
 
@@ -370,10 +354,10 @@ class TrackingDatabase:
     def update_step(
         self,
         step_id: str,
-        status: Optional[str] = None,
-        commit_hash: Optional[str] = None,
-        started_at: Optional[str] = None,
-        completed_at: Optional[str] = None,
+        status: str | None = None,
+        commit_hash: str | None = None,
+        started_at: str | None = None,
+        completed_at: str | None = None,
     ) -> None:
         """Update step fields."""
         updates = []
@@ -410,13 +394,11 @@ class TrackingDatabase:
                 "UPDATE steps SET retry_count = retry_count + 1 WHERE id = ?",
                 (step_id,),
             )
-            cursor = conn.execute(
-                "SELECT retry_count FROM steps WHERE id = ?", (step_id,)
-            )
+            cursor = conn.execute("SELECT retry_count FROM steps WHERE id = ?", (step_id,))
             row = cursor.fetchone()
             return row[0] if row else 0
 
-    def get_step(self, step_id: str) -> Optional[dict]:
+    def get_step(self, step_id: str) -> dict | None:
         """Get a step by ID."""
         with self._connection() as conn:
             cursor = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,))
@@ -445,9 +427,9 @@ class TrackingDatabase:
         category: str,
         severity: str,
         description: str,
-        evidence: Optional[str] = None,
-        code_location: Optional[dict] = None,
-        canonical_citations: Optional[list] = None,
+        evidence: str | None = None,
+        code_location: dict | None = None,
+        canonical_citations: list | None = None,
         blocking: bool = False,
     ) -> None:
         """Create a new finding record."""
@@ -480,18 +462,14 @@ class TrackingDatabase:
     def get_step_findings(self, step_id: str) -> list[dict]:
         """Get all findings for a step."""
         with self._connection() as conn:
-            cursor = conn.execute(
-                "SELECT * FROM findings WHERE step_id = ?", (step_id,)
-            )
+            cursor = conn.execute("SELECT * FROM findings WHERE step_id = ?", (step_id,))
             findings = []
             for row in cursor.fetchall():
                 f = dict(row)
                 if f.get("code_location_json"):
                     f["code_location"] = json.loads(f["code_location_json"])
                 if f.get("canonical_citations_json"):
-                    f["canonical_citations"] = json.loads(
-                        f["canonical_citations_json"]
-                    )
+                    f["canonical_citations"] = json.loads(f["canonical_citations_json"])
                 findings.append(f)
             return findings
 
@@ -508,7 +486,7 @@ class TrackingDatabase:
         output_tokens: int,
         duration_seconds: float,
         cost: float,
-        step_id: Optional[str] = None,
+        step_id: str | None = None,
     ) -> None:
         """Record agent metrics."""
         now = datetime.now().isoformat()
@@ -583,8 +561,8 @@ class TrackingDatabase:
         project_id: str,
         event_type: str,
         data: dict,
-        step_id: Optional[str] = None,
-        parent_ids: Optional[list[str]] = None,
+        step_id: str | None = None,
+        parent_ids: list[str] | None = None,
     ) -> None:
         """Record a history event."""
         now = datetime.now().isoformat()
@@ -609,7 +587,7 @@ class TrackingDatabase:
     def get_project_events(
         self,
         project_id: str,
-        event_type: Optional[str] = None,
+        event_type: str | None = None,
     ) -> list[dict]:
         """Get events for a project."""
         with self._connection() as conn:
@@ -676,7 +654,7 @@ class TrackingDatabase:
         self,
         escalation_id: str,
         decision: str,
-        rationale: Optional[str] = None,
+        rationale: str | None = None,
         resolved_by: str = "human",
     ) -> None:
         """Resolve an escalation."""

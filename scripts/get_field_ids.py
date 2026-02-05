@@ -20,9 +20,8 @@ import argparse
 import json
 import os
 import sys
-from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-
+from urllib.request import Request, urlopen
 
 GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
 
@@ -145,8 +144,12 @@ def main():
     )
     parser.add_argument("--owner", required=True, help="GitHub user or organization")
     parser.add_argument("--project", type=int, required=True, help="Project number")
-    parser.add_argument("--format", choices=["table", "toml", "json"], default="table",
-                        help="Output format (default: table)")
+    parser.add_argument(
+        "--format",
+        choices=["table", "toml", "json"],
+        default="table",
+        help="Output format (default: table)",
+    )
 
     args = parser.parse_args()
 
@@ -182,12 +185,17 @@ def main():
 
     # Output based on format
     if args.format == "json":
-        print(json.dumps({
-            "project_id": project.get("id"),
-            "project_title": project.get("title"),
-            "fields": fields,
-            "vdd_fields": {k: v for k, v in vdd_fields.items() if v},
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "project_id": project.get("id"),
+                    "project_title": project.get("title"),
+                    "fields": fields,
+                    "vdd_fields": {k: v for k, v in vdd_fields.items() if v},
+                },
+                indent=2,
+            )
+        )
 
     elif args.format == "toml":
         print(f"# GitHub Projects Configuration for: {project.get('title')}")

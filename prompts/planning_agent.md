@@ -52,10 +52,12 @@ See `schemas/ci_infrastructure.json` for the full schema.
 Transform the Canonical Specification into the Builder Specification using this algorithm:
 
 **Step 1: Trap Removal**
+
 - Remove all items marked with `### Trap` or `TRAP-XXX-X` identifiers
 - Remove empty parent sections after trap removal
 
 **Step 2: Selective Edge Case Withholding**
+
 - **Withhold** edge cases that test for "gotchas" (Unicode normalization, timing attacks, race conditions)
 - **Keep** edge cases representing explicit business rules
 - **Keep** security boundary edge cases
@@ -63,6 +65,7 @@ Transform the Canonical Specification into the Builder Specification using this 
 
 **Step 3: Structure Transformation**
 Reorganize by component matching the build plan:
+
 ```
 Canonical: REQ-001, REQ-002, ...
 Builder:   Component: Auth → REQ-001, REQ-002
@@ -70,6 +73,7 @@ Builder:   Component: Auth → REQ-001, REQ-002
 ```
 
 **Step 4: Navigation Aid Generation**
+
 - Parse requirement cross-references
 - Identify shared entities (User, Session, Token)
 - Detect API contract dependencies
@@ -77,6 +81,7 @@ Builder:   Component: Auth → REQ-001, REQ-002
 
 **Step 5: Testing Requirements Injection**
 Add explicit testing requirements from CI/CD plan:
+
 - Minimum coverage thresholds
 - Required test categories
 - Security testing requirements

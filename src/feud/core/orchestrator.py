@@ -8,37 +8,34 @@ The orchestrator coordinates all agents and manages the build process:
 """
 
 import asyncio
-from dataclasses import dataclass, asdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
-from feud.agents.base import AgentMetrics
-from feud.agents.builder import BuilderAgent, BuilderStepResult
-from feud.agents.code_adversary import CodeAdversaryAgent, CodeReviewResult
+from feud.agents.base import AgentMetrics, set_transcript_file
+from feud.agents.builder import BuilderAgent
+from feud.agents.code_adversary import CodeAdversaryAgent
 from feud.agents.planning import PlanningAgent, PlanningResult
-from feud.agents.spec_adversary import SpecAdversaryAgent, SpecEvaluationResult
-from feud.agents.spec_manager import SpecManagerAgent, FeedbackGenerationResult
-from feud.core.batch_api import BatchAPIClient, BatchStatus, PendingBatchInfo
+from feud.agents.spec_adversary import SpecAdversaryAgent
+from feud.agents.spec_manager import SpecManagerAgent
+from feud.core.batch_api import BatchAPIClient
 from feud.core.ci_manager import CIManager
 from feud.core.config import FeudConfig
-from feud.core.context_manager import ContextManager, ContextStatus
+from feud.core.context_manager import ContextManager
 from feud.core.escalation_handler import EscalationHandler
 from feud.core.git_manager import GitManager
 from feud.core.history_manager import HistoryManager
 from feud.core.logging import get_logger
-from feud.core.persistence import PersistentOrchestrator, WALEntry
 from feud.core.models import (
     BuildPlan,
-    BuildStep,
     CIResults,
     Finding,
-    HistoryNodeType,
     ProjectMetrics,
     SpecChangeProposal,
-    StepMetrics,
-    StepStatus,
 )
+from feud.core.persistence import PersistentOrchestrator
 from feud.core.work_scheduler import WorkScheduler
 from feud.tracking.database import TrackingDatabase
 from feud.tracking.metrics import MetricsTracker
@@ -46,14 +43,16 @@ from feud.tracking.metrics import MetricsTracker
 
 class OrchestratorError(Exception):
     """Raised when orchestration fails."""
+
     pass
 
 
 @dataclass
 class OrchestratorState:
     """Current state of the orchestrator."""
+
     phase: str  # "idle", "planning", "building", "reviewing", "paused", "complete"
-    current_step: Optional[str]
+    current_step: str | None
     steps_completed: int
     steps_total: int
     pending_escalations: int
@@ -63,6 +62,7 @@ class OrchestratorState:
 @dataclass
 class ProjectResult:
     """Result of a complete project run."""
+
     status: str  # "complete", "failed", "paused"
     metrics: ProjectMetrics
     history: dict
@@ -91,9 +91,9 @@ class VDDOrchestrator:
     def __init__(
         self,
         config: FeudConfig,
-        project_name: Optional[str] = None,
-        on_escalation: Optional[Callable] = None,
-        on_step_complete: Optional[Callable] = None,
+        project_name: str | None = None,
+        on_escalation: Callable | None = None,
+        on_step_complete: Callable | None = None,
     ):
         """
         Initialize the orchestrator.
@@ -118,6 +118,14 @@ class VDDOrchestrator:
         self.proj_repo.mkdir(parents=True, exist_ok=True)
         self.feud_data_dir.mkdir(parents=True, exist_ok=True)
 
+        # Initialize transcript logging for debugging
+        transcript_dir = self.feud_data_dir / "transcripts"
+        transcript_dir.mkdir(parents=True, exist_ok=True)
+        transcript_file = (
+            transcript_dir / f"transcript_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
+        )
+        set_transcript_file(transcript_file)
+
         # Initialize tracking database (per-project, stored in project's .feud/)
         db_path = self.feud_data_dir / "feud.db"
         self.tracking_db = TrackingDatabase(db_path)
@@ -140,26 +148,24 @@ class VDDOrchestrator:
         )
         self.history_mgr = HistoryManager(self.feud_data_dir, self.project_id)
         self.ci_mgr = CIManager(self.proj_repo)
-        self.escalation_handler = EscalationHandler(
-            self.feud_data_dir / "escalations"
-        )
+        self.escalation_handler = EscalationHandler(self.feud_data_dir / "escalations")
 
         # WAL persistence for crash recovery
         self.persistence = PersistentOrchestrator(self.feud_data_dir)
         self._logger = get_logger(__name__)
 
         # Scheduler (initialized after planning)
-        self.scheduler: Optional[WorkScheduler] = None
+        self.scheduler: WorkScheduler | None = None
 
         # Build plan (set after planning)
-        self.build_plan: Optional[BuildPlan] = None
+        self.build_plan: BuildPlan | None = None
 
         # Agents (initialized on demand)
-        self._planning_agent: Optional[PlanningAgent] = None
-        self._builder_agent: Optional[BuilderAgent] = None
-        self._spec_adversary: Optional[SpecAdversaryAgent] = None
-        self._code_adversary: Optional[CodeAdversaryAgent] = None
-        self._spec_manager: Optional[SpecManagerAgent] = None
+        self._planning_agent: PlanningAgent | None = None
+        self._builder_agent: BuilderAgent | None = None
+        self._spec_adversary: SpecAdversaryAgent | None = None
+        self._code_adversary: CodeAdversaryAgent | None = None
+        self._spec_manager: SpecManagerAgent | None = None
 
         # Callbacks
         self.on_escalation = on_escalation
@@ -167,7 +173,7 @@ class VDDOrchestrator:
 
         # Batch API support (50% cost savings)
         self.use_batch_api = config.use_batch_api
-        self._batch_client: Optional[BatchAPIClient] = None
+        self._batch_client: BatchAPIClient | None = None
         if self.use_batch_api:
             self._batch_client = BatchAPIClient(
                 api_key=config.anthropic_api_key,
@@ -176,12 +182,17 @@ class VDDOrchestrator:
 
         # Track pending batch requests: custom_id -> (step_id, agent_type, context)
         self._pending_batch_requests: dict[str, tuple[str, str, Any]] = {}
-        self._current_batch_id: Optional[str] = None
+        self._current_batch_id: str | None = None
 
         # State
         self._phase = "idle"
         self._paused = False
-        self._on_progress: Optional[Callable[[str], None]] = None
+
+        # Activity tracking for GUI
+        self.current_step_id: str | None = None
+        self.current_activity: str | None = None
+        self.current_sub_tasks: list[dict] = []
+        self._on_progress: Callable[[str], None] | None = None
 
         # Metrics (in-memory, also persisted to DB)
         self.metrics = ProjectMetrics(
@@ -253,10 +264,64 @@ class VDDOrchestrator:
         return self._spec_manager
 
     # =========================================================================
+    # ACTIVITY TRACKING (for GUI progress display)
+    # =========================================================================
+
+    def _persist_activity(self) -> None:
+        """Persist current activity state to a file for crash recovery."""
+        activity_file = self.feud_data_dir / "current_activity.json"
+        try:
+            import json
+
+            activity_file.write_text(
+                json.dumps(
+                    {
+                        "step_id": self.current_step_id,
+                        "activity": self.current_activity,
+                        "sub_tasks": self.current_sub_tasks,
+                        "updated_at": datetime.now().isoformat(),
+                    }
+                )
+            )
+        except Exception as e:
+            self._logger.warning("activity_persist_failed", error=str(e))
+
+    def _clear_activity(self) -> None:
+        """Clear activity tracking (when step completes or fails)."""
+        self.current_step_id = None
+        self.current_activity = None
+        self.current_sub_tasks = []
+        # Remove activity file
+        activity_file = self.feud_data_dir / "current_activity.json"
+        if activity_file.exists():
+            activity_file.unlink()
+
+    def _restore_activity(self) -> None:
+        """Restore activity state from file (called on resume)."""
+        activity_file = self.feud_data_dir / "current_activity.json"
+        if activity_file.exists():
+            try:
+                import json
+
+                data = json.loads(activity_file.read_text())
+                self.current_step_id = data.get("step_id")
+                self.current_activity = data.get("activity", "Recovering...")
+                self.current_sub_tasks = data.get("sub_tasks", [])
+                self._logger.info(
+                    "activity_restored",
+                    step_id=self.current_step_id,
+                    activity=self.current_activity,
+                )
+            except Exception as e:
+                self._logger.warning("activity_restore_failed", error=str(e))
+
+    # =========================================================================
     # MAIN ORCHESTRATION
     # =========================================================================
 
-    async def run_project(self, canonical_spec: str, on_progress: Optional[Callable[[str], None]] = None) -> ProjectResult:
+    async def run_project(
+        self, canonical_spec: str, on_progress: Callable[[str], None] | None = None
+    ) -> ProjectResult:
         """
         Run the complete VDD process for a project.
 
@@ -322,7 +387,7 @@ class VDDOrchestrator:
             self._phase = "failed"
             raise OrchestratorError(f"Orchestration failed: {e}")
 
-    def _record_agent_metrics(self, metrics, step_id: Optional[str] = None) -> None:
+    def _record_agent_metrics(self, metrics, step_id: str | None = None) -> None:
         """Record agent metrics to the tracking database."""
         self.metrics_tracker.record(
             agent_type=metrics.agent_type,
@@ -387,7 +452,7 @@ class VDDOrchestrator:
 
     async def _tick(self) -> None:
         """Single iteration of the orchestration loop."""
-        log = getattr(self, '_log', lambda x: None)
+        log = getattr(self, "_log", lambda x: None)
 
         # Check for pending escalations
         if self.escalation_handler.has_blocking_escalations():
@@ -424,7 +489,7 @@ class VDDOrchestrator:
 
     async def _assign_to_builder(self, item) -> None:
         """Assign a step to the Builder Agent."""
-        log = getattr(self, '_log', lambda x: None)
+        log = getattr(self, "_log", lambda x: None)
 
         step_id = item.step_id
         step = self.build_plan.get_step(step_id)
@@ -433,6 +498,17 @@ class VDDOrchestrator:
             raise OrchestratorError(f"Step not found: {step_id}")
 
         log(f"Builder starting step: {step_id} - {step.description[:60]}...")
+
+        # Update activity tracking for GUI
+        self.current_step_id = step_id
+        self.current_activity = "Preparing to build..."
+        self.current_sub_tasks = [
+            {"description": "Analyze step requirements", "status": "pending"},
+            {"description": "Implement code changes", "status": "pending"},
+            {"description": "Create/update tests", "status": "pending"},
+            {"description": "Commit changes", "status": "pending"},
+        ]
+        self._persist_activity()  # Persist for crash recovery
 
         # Mark as assigned
         self.scheduler.assign_to_builder(step_id)
@@ -458,7 +534,9 @@ class VDDOrchestrator:
         self.builder_agent.set_step_context(step_id, phase="analyze")
 
         # Phase 1: Builder analyzes the step
-        log(f"Phase 1: Builder analyzing step...")
+        self.current_activity = "Analyzing step requirements..."
+        self.current_sub_tasks[0]["status"] = "in_progress"
+        log("Phase 1: Builder analyzing step...")
         analysis = await self.builder_agent.analyze_step(context)
         proposed_files = analysis.get("proposed_files", [])
         complexity = analysis.get("complexity", "medium")
@@ -466,19 +544,26 @@ class VDDOrchestrator:
 
         # Record analysis metrics
         if "metrics" in analysis:
-            self._record_agent_metrics(AgentMetrics(
-                agent_type="builder",
-                model=self.config.models.builder,
-                input_tokens=analysis["metrics"].get("input_tokens", 0),
-                output_tokens=analysis["metrics"].get("output_tokens", 0),
-                success=True,
-            ), step_id)
+            self._record_agent_metrics(
+                AgentMetrics(
+                    agent_type="builder",
+                    model=self.config.models.builder,
+                    input_tokens=analysis["metrics"].get("input_tokens", 0),
+                    output_tokens=analysis["metrics"].get("output_tokens", 0),
+                    success=True,
+                ),
+                step_id,
+            )
+
+        # Mark analysis complete
+        self.current_sub_tasks[0]["status"] = "done"
 
         # Phase 2: Planner creates sub-tasks if needed
         sub_tasks = []
         if len(proposed_files) > 3 or complexity == "high":
+            self.current_activity = "Planning sub-tasks for complex step..."
             self.planning_agent.set_step_context(step_id, phase="plan_subtasks")
-            log(f"Phase 2: Planner creating sub-tasks...")
+            log("Phase 2: Planner creating sub-tasks...")
             sub_tasks, planner_metrics = await self.planning_agent.create_sub_tasks(
                 step, analysis, max_files_per_task=3
             )
@@ -486,11 +571,36 @@ class VDDOrchestrator:
             self._record_agent_metrics(planner_metrics, step_id)
             if sub_tasks:
                 log(f"Created {len(sub_tasks)} sub-tasks")
+                # Update sub-tasks list with actual sub-tasks from planner
+                self.current_sub_tasks = (
+                    [
+                        {"description": "Analyze step requirements", "status": "done"},
+                    ]
+                    + [
+                        {
+                            "description": st.get("description", f"Sub-task {i + 1}")[:50],
+                            "status": "pending",
+                        }
+                        for i, st in enumerate(sub_tasks)
+                    ]
+                    + [
+                        {"description": "Create/update tests", "status": "pending"},
+                        {"description": "Commit changes", "status": "pending"},
+                    ]
+                )
+                self._persist_activity()  # Persist updated sub-tasks
 
         # Phase 3: Builder executes (with or without sub-tasks)
+        self.current_activity = f"Implementing code changes ({len(proposed_files)} files)..."
+        self.current_sub_tasks[1]["status"] = "in_progress"
+        self._persist_activity()  # Persist before long-running execution
         self.builder_agent.set_step_context(step_id, phase="execute")
-        log(f"Phase 3: Builder executing {'with ' + str(len(sub_tasks)) + ' sub-tasks' if sub_tasks else 'directly'}...")
-        result = await self.builder_agent.execute_step(context, sub_tasks=sub_tasks if sub_tasks else None)
+        log(
+            f"Phase 3: Builder executing {'with ' + str(len(sub_tasks)) + ' sub-tasks' if sub_tasks else 'directly'}..."
+        )
+        result = await self.builder_agent.execute_step(
+            context, sub_tasks=sub_tasks if sub_tasks else None
+        )
 
         # Clear step context now that execution is done
         self.builder_agent.clear_step_context()
@@ -498,9 +608,15 @@ class VDDOrchestrator:
         # Record builder metrics
         self._record_agent_metrics(result.metrics, step_id)
 
-        log(f"Execution result: success={result.success}, files={len(result.file_changes)}, error={result.error}")
+        log(
+            f"Execution result: success={result.success}, files={len(result.file_changes)}, error={result.error}"
+        )
 
         if result.success:
+            # Mark implementation done
+            self.current_sub_tasks[1]["status"] = "done"
+            self.current_activity = "Applying file changes..."
+
             # Apply file changes
             modified_files = self.builder_agent.apply_file_changes(
                 result.file_changes, self.proj_repo
@@ -512,10 +628,22 @@ class VDDOrchestrator:
 
             if not modified_files:
                 log("WARNING: No files to commit - builder produced no file changes")
-                log("This may indicate the response was truncated. Marking step as failed for retry.")
-                self.persistence.wal.fail_operation(wal_op_id, "No files produced - response may have been truncated")
-                self.scheduler.on_ci_failed(step_id, "No files produced - response may have been truncated")
+                log(
+                    "This may indicate the response was truncated. Marking step as failed for retry."
+                )
+                self.persistence.wal.fail_operation(
+                    wal_op_id, "No files produced - response may have been truncated"
+                )
+                self.scheduler.on_ci_failed(
+                    step_id, "No files produced - response may have been truncated"
+                )
+                self._clear_activity()
                 return
+
+            # Mark tests as done (tests are created as part of implementation)
+            self.current_sub_tasks[2]["status"] = "done"
+            self.current_activity = f"Committing {len(modified_files)} files..."
+            self.current_sub_tasks[3]["status"] = "in_progress"
 
             # Create commit
             commit_hash = self.git_mgr.create_commit(
@@ -525,6 +653,10 @@ class VDDOrchestrator:
 
             # Update scheduler
             self.scheduler.on_step_committed(step_id, commit_hash)
+
+            # Mark commit done
+            self.current_sub_tasks[3]["status"] = "done"
+            self.current_activity = "Running CI checks..."
 
             # Run CI
             ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
@@ -540,7 +672,15 @@ class VDDOrchestrator:
 
             # WAL: Mark step as complete
             self.persistence.complete_builder_step(wal_op_id, modified_files, commit_hash)
-            self._logger.debug("wal_builder_step_complete", step_id=step_id, wal_op_id=wal_op_id, commit_hash=commit_hash)
+            self._logger.debug(
+                "wal_builder_step_complete",
+                step_id=step_id,
+                wal_op_id=wal_op_id,
+                commit_hash=commit_hash,
+            )
+
+            # Clear activity tracking - step is now in review queue
+            self._clear_activity()
 
             # Handle spec change proposals
             if result.output.spec_changes:
@@ -551,6 +691,9 @@ class VDDOrchestrator:
             log(f"Builder failed: {result.error}")
             self.persistence.wal.fail_operation(wal_op_id, result.error or "Unknown error")
             self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
+
+            # Clear activity tracking on failure
+            self._clear_activity()
 
     async def _process_spec_changes(
         self,
@@ -584,7 +727,9 @@ class VDDOrchestrator:
         """Run adversarial review on a committed step."""
         # WAL: Log review start for crash recovery
         wal_op_id = self.persistence.begin_review(step_id, commit_hash)
-        self._logger.debug("wal_review_start", step_id=step_id, commit_hash=commit_hash, wal_op_id=wal_op_id)
+        self._logger.debug(
+            "wal_review_start", step_id=step_id, commit_hash=commit_hash, wal_op_id=wal_op_id
+        )
 
         # Get CI results
         build_item = self.scheduler.get_build_item(step_id)
@@ -593,9 +738,7 @@ class VDDOrchestrator:
         )
 
         # Get context
-        context = self.context_mgr.get_code_adversary_context(
-            commit_hash, ci_results, step_id
-        )
+        context = self.context_mgr.get_code_adversary_context(commit_hash, ci_results, step_id)
 
         # Run Code Adversary
         review_result = await self.code_adversary.evaluate(context)
@@ -654,7 +797,12 @@ class VDDOrchestrator:
             findings_count=len(review_result.output.findings),
             verdict=feedback_result.output.verdict,
         )
-        self._logger.debug("wal_review_complete", step_id=step_id, wal_op_id=wal_op_id, verdict=feedback_result.output.verdict)
+        self._logger.debug(
+            "wal_review_complete",
+            step_id=step_id,
+            wal_op_id=wal_op_id,
+            verdict=feedback_result.output.verdict,
+        )
 
     async def _process_batch(self, batch) -> None:
         """Process a batch of reviews."""
@@ -665,9 +813,7 @@ class VDDOrchestrator:
             ci_results = build_item.ci_results or CIResults(
                 commit_hash=commit_hash, timestamp=datetime.now()
             )
-            context = self.context_mgr.get_code_adversary_context(
-                commit_hash, ci_results, step_id
-            )
+            context = self.context_mgr.get_code_adversary_context(commit_hash, ci_results, step_id)
             contexts.append(context)
 
         # Batch review
@@ -748,7 +894,7 @@ class VDDOrchestrator:
         }
 
         # Add cache metrics if available
-        cache_metrics = self.context_manager.get_cache_metrics()
+        cache_metrics = self.context_mgr.get_cache_metrics()
         if cache_metrics:
             result["cache"] = cache_metrics
 
@@ -763,7 +909,7 @@ class VDDOrchestrator:
         build_plan_path = self._get_project_dir() / "build_plan.json"
         return build_plan_path.exists()
 
-    def load_build_plan(self) -> Optional[BuildPlan]:
+    def load_build_plan(self) -> BuildPlan | None:
         """Load a previously saved build plan."""
         build_plan_path = self._get_project_dir() / "build_plan.json"
         if build_plan_path.exists():
@@ -789,6 +935,7 @@ class VDDOrchestrator:
         # Load state file if it exists
         if state_file.exists():
             import json
+
             try:
                 saved_state = json.loads(state_file.read_text())
                 state["phase"] = saved_state.get("phase", "unknown")
@@ -825,7 +972,9 @@ class VDDOrchestrator:
         log(f"Found {len(pending_batches)} pending batch(es) from previous run")
 
         for pending in pending_batches:
-            log(f"  Checking batch {pending.api_batch_id} for step {pending.step_id} ({pending.phase})...")
+            log(
+                f"  Checking batch {pending.api_batch_id} for step {pending.step_id} ({pending.phase})..."
+            )
 
             try:
                 # Try to recover results from Anthropic
@@ -833,7 +982,7 @@ class VDDOrchestrator:
 
                 if results is None:
                     # Still processing - log and leave pending
-                    log(f"    Batch still processing on Anthropic's servers")
+                    log("    Batch still processing on Anthropic's servers")
                     log(f"    Will continue waiting (submitted {pending.submitted_at})")
                 else:
                     # Batch completed! Log the recovery
@@ -848,7 +997,9 @@ class VDDOrchestrator:
                             pending.phase,
                             result,
                         )
-                        log(f"    Cached result for {pending.step_id}/{pending.phase} - will be used when step runs")
+                        log(
+                            f"    Cached result for {pending.step_id}/{pending.phase} - will be used when step runs"
+                        )
 
                         # Clear the pending batch since we recovered it
                         self._batch_client.clear_pending_batch(pending.api_batch_id)
@@ -862,7 +1013,9 @@ class VDDOrchestrator:
                 # Clear the pending batch to avoid repeated failures
                 self._batch_client.clear_pending_batch(pending.api_batch_id)
 
-    async def resume_from_plan(self, on_progress: Optional[Callable[[str], None]] = None) -> ProjectResult:
+    async def resume_from_plan(
+        self, on_progress: Callable[[str], None] | None = None
+    ) -> ProjectResult:
         """
         Resume orchestration from a saved build plan.
 
@@ -895,6 +1048,11 @@ class VDDOrchestrator:
         # Check for pending batches from previous run
         if self._batch_client:
             await self._recover_pending_batches(log)
+
+        # Restore activity tracking from previous run (for GUI display)
+        self._restore_activity()
+        if self.current_step_id:
+            log(f"Restored activity: {self.current_activity} (step {self.current_step_id})")
 
         # TODO: Restore step statuses from history/database
         # For now, we start fresh but with the existing plan
@@ -972,6 +1130,7 @@ class VDDOrchestrator:
 
             if state_file.exists():
                 import json
+
                 try:
                     state = json.loads(state_file.read_text())
                     project_info["phase"] = state.get("phase", "unknown")

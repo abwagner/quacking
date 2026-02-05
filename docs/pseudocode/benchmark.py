@@ -6,12 +6,12 @@ to determine optimal model assignments and configurations.
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
 
 
 @dataclass
 class BenchmarkRun:
     """Configuration for a benchmark run"""
+
     run_id: str
     project_id: str  # Same project for comparison
 
@@ -31,6 +31,7 @@ class BenchmarkRun:
 @dataclass
 class ModelConfiguration:
     """Model assignment for a benchmark run"""
+
     builder: str
     adversary: str
     spec_mgr: str
@@ -39,23 +40,26 @@ class ModelConfiguration:
 class BenchmarkSuite:
     """Run comparative benchmarks across configurations"""
 
-    CONFIGURATIONS: List[ModelConfiguration] = [
+    CONFIGURATIONS: list[ModelConfiguration] = [
         # Baseline
-        ModelConfiguration(builder="claude-opus", adversary="claude-opus", spec_mgr="claude-sonnet"),
-
+        ModelConfiguration(
+            builder="claude-opus", adversary="claude-opus", spec_mgr="claude-sonnet"
+        ),
         # Cost optimization attempts
-        ModelConfiguration(builder="claude-opus", adversary="claude-sonnet", spec_mgr="claude-haiku"),
-        ModelConfiguration(builder="claude-sonnet", adversary="claude-sonnet", spec_mgr="claude-haiku"),
-
+        ModelConfiguration(
+            builder="claude-opus", adversary="claude-sonnet", spec_mgr="claude-haiku"
+        ),
+        ModelConfiguration(
+            builder="claude-sonnet", adversary="claude-sonnet", spec_mgr="claude-haiku"
+        ),
         # Cross-provider
         ModelConfiguration(builder="gpt-4o", adversary="gpt-4o", spec_mgr="gpt-4o-mini"),
         ModelConfiguration(builder="claude-opus", adversary="gpt-4o", spec_mgr="claude-sonnet"),
-
         # Gemini
         ModelConfiguration(builder="gemini-pro", adversary="gemini-pro", spec_mgr="gemini-flash"),
     ]
 
-    async def run_benchmark(self, project: "BenchmarkProject") -> List[BenchmarkRun]:
+    async def run_benchmark(self, project: "BenchmarkProject") -> list[BenchmarkRun]:
         results = []
 
         for config in self.CONFIGURATIONS:
@@ -67,7 +71,7 @@ class BenchmarkSuite:
                 spec_manager_model=config.spec_mgr,
                 canonical_spec_hash=self._hash(project.canonical_spec),
                 random_seed=42,  # Fixed for reproducibility
-                metrics=None
+                metrics=None,
             )
 
             # Run VDD with this configuration
@@ -79,26 +83,30 @@ class BenchmarkSuite:
 
         return results
 
-    def generate_comparison_report(self, runs: List[BenchmarkRun]) -> "ComparisonReport":
+    def generate_comparison_report(self, runs: list[BenchmarkRun]) -> "ComparisonReport":
         """Generate comparative analysis"""
         return ComparisonReport(
             runs=runs,
             cost_ranking=sorted(runs, key=lambda r: r.metrics.total_cost),
-            quality_ranking=sorted(runs, key=lambda r: r.metrics.average_test_coverage, reverse=True),
+            quality_ranking=sorted(
+                runs, key=lambda r: r.metrics.average_test_coverage, reverse=True
+            ),
             speed_ranking=sorted(runs, key=lambda r: r.metrics.total_duration_seconds),
             efficiency_ranking=sorted(runs, key=lambda r: r.metrics.tokens_per_loc),
-            recommendation=self._generate_recommendation(runs)
+            recommendation=self._generate_recommendation(runs),
         )
 
     def _generate_id(self) -> str:
         import uuid
+
         return str(uuid.uuid4())[:8]
 
     def _hash(self, content: str) -> str:
         import hashlib
+
         return hashlib.sha256(content.encode()).hexdigest()[:16]
 
-    def _generate_recommendation(self, runs: List[BenchmarkRun]) -> str:
+    def _generate_recommendation(self, runs: list[BenchmarkRun]) -> str:
         """Generate recommendation based on benchmark results"""
         # Implementation placeholder
         return ""
@@ -107,22 +115,25 @@ class BenchmarkSuite:
 @dataclass
 class ComparisonReport:
     """Report comparing multiple benchmark runs"""
-    runs: List[BenchmarkRun]
-    cost_ranking: List[BenchmarkRun]
-    quality_ranking: List[BenchmarkRun]
-    speed_ranking: List[BenchmarkRun]
-    efficiency_ranking: List[BenchmarkRun]
+
+    runs: list[BenchmarkRun]
+    cost_ranking: list[BenchmarkRun]
+    quality_ranking: list[BenchmarkRun]
+    speed_ranking: list[BenchmarkRun]
+    efficiency_ranking: list[BenchmarkRun]
     recommendation: str
 
 
 class BenchmarkProject:
     """Benchmark project definition"""
+
     id: str
     canonical_spec: str
 
 
 class VDDOrchestrator:
     """Placeholder for orchestrator"""
+
     def __init__(self, config):
         pass
 
@@ -132,6 +143,7 @@ class VDDOrchestrator:
 
 class ProjectMetrics:
     """Placeholder for project metrics"""
+
     total_cost: float
     average_test_coverage: float
     total_duration_seconds: int

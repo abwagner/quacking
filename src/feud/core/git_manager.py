@@ -14,7 +14,6 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 
 class GitError(Exception):
@@ -33,6 +32,7 @@ class GitError(Exception):
 @dataclass
 class CommitInfo:
     """Information about a git commit."""
+
     hash: str
     short_hash: str
     author: str
@@ -44,6 +44,7 @@ class CommitInfo:
 @dataclass
 class DiffStat:
     """Statistics from a git diff."""
+
     files_changed: int
     insertions: int
     deletions: int
@@ -111,7 +112,7 @@ class GitManager:
         *args: str,
         capture: bool = True,
         check: bool = True,
-        input_data: Optional[str] = None,
+        input_data: str | None = None,
     ) -> str:
         """
         Execute a git command.
@@ -219,7 +220,7 @@ class GitManager:
         else:
             self._run_git("checkout", branch)
 
-    def create_branch(self, branch: str, start_point: Optional[str] = None) -> None:
+    def create_branch(self, branch: str, start_point: str | None = None) -> None:
         """Create a new branch."""
         if start_point:
             self._run_git("branch", branch, start_point)
@@ -250,7 +251,7 @@ class GitManager:
     def create_commit(
         self,
         message: str,
-        files: Optional[list[str]] = None,
+        files: list[str] | None = None,
         allow_empty: bool = False,
     ) -> str:
         """
@@ -274,7 +275,7 @@ class GitManager:
         self._run_git(*args)
         return self.get_current_commit()
 
-    def amend_commit(self, message: Optional[str] = None) -> str:
+    def amend_commit(self, message: str | None = None) -> str:
         """
         Amend the last commit.
 
@@ -301,7 +302,7 @@ class GitManager:
         self,
         from_ref: str,
         to_ref: str = "HEAD",
-        files: Optional[list[str]] = None,
+        files: list[str] | None = None,
     ) -> str:
         """
         Get diff between two refs.
@@ -350,7 +351,7 @@ class GitManager:
     def get_log(
         self,
         count: int = 10,
-        since_ref: Optional[str] = None,
+        since_ref: str | None = None,
         format_str: str = "%H|%h|%s|%aI",
     ) -> list[dict]:
         """
@@ -376,12 +377,14 @@ class GitManager:
         for line in output.split("\n"):
             parts = line.split("|")
             if len(parts) >= 4:
-                commits.append({
-                    "hash": parts[0],
-                    "short_hash": parts[1],
-                    "message": parts[2],
-                    "date": parts[3],
-                })
+                commits.append(
+                    {
+                        "hash": parts[0],
+                        "short_hash": parts[1],
+                        "message": parts[2],
+                        "date": parts[3],
+                    }
+                )
         return commits
 
     # =========================================================================
@@ -407,7 +410,7 @@ class GitManager:
     # STASH
     # =========================================================================
 
-    def stash_push(self, message: Optional[str] = None) -> None:
+    def stash_push(self, message: str | None = None) -> None:
         """Stash current changes."""
         args = ["stash", "push"]
         if message:
@@ -426,7 +429,7 @@ class GitManager:
         """Fetch from remote."""
         self._run_git("fetch", remote)
 
-    def pull(self, remote: str = "origin", branch: Optional[str] = None) -> None:
+    def pull(self, remote: str = "origin", branch: str | None = None) -> None:
         """Pull from remote."""
         args = ["pull", remote]
         if branch:
@@ -436,7 +439,7 @@ class GitManager:
     def push(
         self,
         remote: str = "origin",
-        branch: Optional[str] = None,
+        branch: str | None = None,
         set_upstream: bool = False,
     ) -> None:
         """Push to remote."""
@@ -560,7 +563,7 @@ class GitMetricsStore:
         finally:
             self.git.checkout_branch(original_branch)
 
-    def get_step_metrics(self, step_id: str) -> Optional[dict]:
+    def get_step_metrics(self, step_id: str) -> dict | None:
         """Get metrics for a step."""
         try:
             content = self.git.get_file_at_commit(
@@ -581,11 +584,7 @@ class GitMetricsStore:
                 self.METRICS_BRANCH,
                 "metrics/",
             )
-            return [
-                Path(f).stem
-                for f in output.split("\n")
-                if f.endswith(".json")
-            ]
+            return [Path(f).stem for f in output.split("\n") if f.endswith(".json")]
         except GitError:
             return []
 

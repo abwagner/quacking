@@ -10,10 +10,9 @@ Supports configuration via:
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import toml
-
 
 # =============================================================================
 # MODEL SPECIFICATIONS (Single Source of Truth)
@@ -98,22 +97,48 @@ def get_model_context_limit(model: str) -> int:
     return 100000
 
 
-def calculate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
+def calculate_cost(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_creation_tokens: int = 0,
+    cache_read_tokens: int = 0,
+) -> float:
     """
-    Calculate the cost of an API call.
+    Calculate the cost of an API call with prompt caching support.
+
+    Anthropic prompt caching pricing:
+    - Cache writes (creation): 1.25x base input price
+    - Cache reads: 0.1x base input price (90% discount)
+    - Regular input: 1x base input price
 
     Args:
         model: Model name
-        input_tokens: Number of input tokens
+        input_tokens: Number of input tokens (non-cached)
         output_tokens: Number of output tokens
+        cache_creation_tokens: Tokens written to cache (1.25x cost)
+        cache_read_tokens: Tokens read from cache (0.1x cost)
 
     Returns:
         Cost in USD
     """
     pricing = get_model_pricing(model)
-    input_cost = (input_tokens / 1_000_000) * pricing["input"]
+    base_input_price = pricing["input"]
+
+    # Regular input tokens at base price
+    # Note: input_tokens from API already excludes cache tokens
+    regular_input_cost = (input_tokens / 1_000_000) * base_input_price
+
+    # Cache write tokens at 1.25x
+    cache_write_cost = (cache_creation_tokens / 1_000_000) * base_input_price * 1.25
+
+    # Cache read tokens at 0.1x (90% discount)
+    cache_read_cost = (cache_read_tokens / 1_000_000) * base_input_price * 0.1
+
+    # Output tokens
     output_cost = (output_tokens / 1_000_000) * pricing["output"]
-    return input_cost + output_cost
+
+    return regular_input_cost + cache_write_cost + cache_read_cost + output_cost
 
 
 # =============================================================================
@@ -124,6 +149,7 @@ def calculate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 @dataclass
 class ModelConfig:
     """Configuration for AI model usage."""
+
     builder: str = CLAUDE_OPUS_4_5
     adversary: str = CLAUDE_SONNET_4_5
     planning: str = CLAUDE_OPUS_4_5
@@ -133,6 +159,7 @@ class ModelConfig:
 @dataclass
 class PlanningAgentConfig:
     """Configuration for the Planning Agent."""
+
     max_tokens: int = 16000  # Opus 4 max is 32000, 16k is plenty for planning
     temperature: float = 0.7
 
@@ -140,6 +167,7 @@ class PlanningAgentConfig:
 @dataclass
 class BuilderAgentConfig:
     """Configuration for the Builder Agent."""
+
     max_tokens_per_step: int = 16000  # Per-chunk limit; complex steps use multiple chunks
     temperature: float = 0.7
     max_retries: int = 3
@@ -148,6 +176,7 @@ class BuilderAgentConfig:
 @dataclass
 class AdversaryConfig:
     """Configuration for Adversary Agents."""
+
     temperature: float = 0.3
     max_tokens: int = 16000  # Sonnet 4 max is 64000, but 16k is plenty
 
@@ -169,6 +198,7 @@ class BatchingConfig:
     Default max_batch_size of 5 balances cost savings with context limits.
     Can be increased to 7 for projects with smaller diffs per step.
     """
+
     # Core parameters
     max_batch_size: int = 5  # Increased from 3 for better cost efficiency
     batch_timeout_seconds: int = 300
@@ -192,6 +222,7 @@ class BatchingConfig:
 @dataclass
 class HookDefinition:
     """Definition of a pre-commit hook."""
+
     name: str
     command: str
     blocking: bool = True
@@ -201,6 +232,7 @@ class HookDefinition:
 @dataclass
 class RunnerDefinition:
     """Definition of a post-commit runner."""
+
     name: str
     command: str
     blocking: bool = True
@@ -211,6 +243,7 @@ class RunnerDefinition:
 @dataclass
 class CoverageSettings:
     """Coverage requirements."""
+
     minimum_overall: float = 80.0
     minimum_new_code: float = 90.0
     fail_on_decrease: bool = True
@@ -219,6 +252,7 @@ class CoverageSettings:
 @dataclass
 class CISettings:
     """CI/CD settings."""
+
     pre_commit_timeout_seconds: int = 30
     post_commit_timeout_seconds: int = 300
     coverage_minimum: float = 80.0
@@ -239,8 +273,9 @@ class CISettings:
 @dataclass
 class FormulaConfig:
     """Configuration for formula usage in planning."""
+
     # Formula to use as template for build plan
-    name: Optional[str] = None
+    name: str | None = None
     # Variables to pass to the formula
     variables: dict[str, str] = field(default_factory=dict)
 
@@ -253,6 +288,7 @@ class FormulaConfig:
 @dataclass
 class ContextConfig:
     """Configuration for context window management."""
+
     # Thresholds (as percentage of model context limit)
     warning_threshold: float = 0.8
     critical_threshold: float = 0.9
@@ -274,12 +310,15 @@ class ContextConfig:
 @dataclass
 class NotificationConfig:
     """Configuration for notifications."""
-    webhook_url: Optional[str] = None
-    notify_on: list[str] = field(default_factory=lambda: [
-        "escalation.created",
-        "project.complete",
-        "step.failed",
-    ])
+
+    webhook_url: str | None = None
+    notify_on: list[str] = field(
+        default_factory=lambda: [
+            "escalation.created",
+            "project.complete",
+            "step.failed",
+        ]
+    )
 
 
 # =============================================================================
@@ -290,6 +329,7 @@ class NotificationConfig:
 @dataclass
 class FeudConfig:
     """Main configuration for the Feud orchestrator."""
+
     # Project info
     project_id: str = ""
     project_name: str = ""
@@ -329,12 +369,13 @@ class FeudConfig:
     def _load_api_key(self) -> None:
         """Load API key from environment."""
         from feud.core.auth import get_api_key
+
         api_key = get_api_key()
         if api_key:
             self.anthropic_api_key = api_key
 
     @classmethod
-    def load(cls, config_path: Optional[Path] = None) -> "FeudConfig":
+    def load(cls, config_path: Path | None = None) -> "FeudConfig":
         """
         Load configuration from file and environment.
 
@@ -348,7 +389,10 @@ class FeudConfig:
         # Try to find config file
         if config_path is None:
             # Check .feud/config.toml first, then user config
-            for path in [Path(".feud") / "config.toml", Path.home() / ".config" / "feud" / "config.toml"]:
+            for path in [
+                Path(".feud") / "config.toml",
+                Path.home() / ".config" / "feud" / "config.toml",
+            ]:
                 if path.exists():
                     config_path = path
                     break
@@ -413,7 +457,9 @@ class FeudConfig:
             if "builder" in data["agents"]:
                 b = data["agents"]["builder"]
                 config.builder = BuilderAgentConfig(
-                    max_tokens_per_step=b.get("max_tokens_per_step", config.builder.max_tokens_per_step),
+                    max_tokens_per_step=b.get(
+                        "max_tokens_per_step", config.builder.max_tokens_per_step
+                    ),
                     temperature=b.get("temperature", config.builder.temperature),
                     max_retries=b.get("max_retries", config.builder.max_retries),
                 )
@@ -426,7 +472,9 @@ class FeudConfig:
                 # Batching config is also under adversary
                 config.batching = BatchingConfig(
                     max_batch_size=a.get("batch_size", config.batching.max_batch_size),
-                    batch_timeout_seconds=a.get("batch_timeout_seconds", config.batching.batch_timeout_seconds),
+                    batch_timeout_seconds=a.get(
+                        "batch_timeout_seconds", config.batching.batch_timeout_seconds
+                    ),
                 )
 
         # CI settings
@@ -436,23 +484,27 @@ class FeudConfig:
             # Parse pre-commit hooks
             hooks = []
             for h in ci.get("pre_commit_hooks", []):
-                hooks.append(HookDefinition(
-                    name=h.get("name", ""),
-                    command=h.get("command", ""),
-                    blocking=h.get("blocking", True),
-                    timeout_seconds=h.get("timeout_seconds", 30),
-                ))
+                hooks.append(
+                    HookDefinition(
+                        name=h.get("name", ""),
+                        command=h.get("command", ""),
+                        blocking=h.get("blocking", True),
+                        timeout_seconds=h.get("timeout_seconds", 30),
+                    )
+                )
 
             # Parse post-commit runners
             runners = []
             for r in ci.get("post_commit_runners", []):
-                runners.append(RunnerDefinition(
-                    name=r.get("name", ""),
-                    command=r.get("command", ""),
-                    blocking=r.get("blocking", True),
-                    timeout_seconds=r.get("timeout_seconds", 300),
-                    produces_coverage=r.get("produces_coverage", False),
-                ))
+                runners.append(
+                    RunnerDefinition(
+                        name=r.get("name", ""),
+                        command=r.get("command", ""),
+                        blocking=r.get("blocking", True),
+                        timeout_seconds=r.get("timeout_seconds", 300),
+                        produces_coverage=r.get("produces_coverage", False),
+                    )
+                )
 
             # Parse coverage settings
             cov = ci.get("coverage", {})
@@ -463,11 +515,19 @@ class FeudConfig:
             )
 
             config.ci = CISettings(
-                pre_commit_timeout_seconds=ci.get("pre_commit_timeout_seconds", config.ci.pre_commit_timeout_seconds),
-                post_commit_timeout_seconds=ci.get("post_commit_timeout_seconds", config.ci.post_commit_timeout_seconds),
+                pre_commit_timeout_seconds=ci.get(
+                    "pre_commit_timeout_seconds", config.ci.pre_commit_timeout_seconds
+                ),
+                post_commit_timeout_seconds=ci.get(
+                    "post_commit_timeout_seconds", config.ci.post_commit_timeout_seconds
+                ),
                 coverage_minimum=ci.get("coverage_minimum", config.ci.coverage_minimum),
-                coverage_minimum_new_code=ci.get("coverage_minimum_new_code", config.ci.coverage_minimum_new_code),
-                fail_on_coverage_decrease=ci.get("fail_on_coverage_decrease", config.ci.fail_on_coverage_decrease),
+                coverage_minimum_new_code=ci.get(
+                    "coverage_minimum_new_code", config.ci.coverage_minimum_new_code
+                ),
+                fail_on_coverage_decrease=ci.get(
+                    "fail_on_coverage_decrease", config.ci.fail_on_coverage_decrease
+                ),
                 pre_commit_hooks=hooks,
                 post_commit_runners=runners,
                 coverage=coverage_settings,
@@ -574,7 +634,7 @@ class FeudConfig:
             toml.dump(self.to_dict(), f)
 
 
-def load_config(config_path: Optional[Path] = None) -> FeudConfig:
+def load_config(config_path: Path | None = None) -> FeudConfig:
     """
     Load Feud configuration from file.
 

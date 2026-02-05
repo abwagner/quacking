@@ -10,13 +10,12 @@ import hashlib
 import json
 import os
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Optional
 
-from feud.core.config import get_model_context_limit, CLAUDE_OPUS_4_5
+from feud.core.config import CLAUDE_OPUS_4_5, get_model_context_limit
 from feud.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -24,23 +23,25 @@ from feud.core.git_manager import GitManager, hash_spec_content
 from feud.core.models import (
     BuilderContext,
     BuildStep,
-    CodeAdversaryContext,
     CIResults,
+    CodeAdversaryContext,
+    CodeAdversaryOutput,
     SpecAdversaryContext,
+    SpecAdversaryOutput,
     SpecChangeProposal,
     SpecManagerContext,
-    SpecAdversaryOutput,
-    CodeAdversaryOutput,
 )
 
 
 class IsolationError(Exception):
     """Raised when repository isolation cannot be verified."""
+
     pass
 
 
 class ContextStatus(Enum):
     """Status of context window usage."""
+
     HEALTHY = "healthy"
     WARNING = "warning"
     CRITICAL = "critical"
@@ -49,6 +50,7 @@ class ContextStatus(Enum):
 @dataclass
 class ContextHealth:
     """Health information about context usage."""
+
     status: ContextStatus
     total_tokens: int
     limit: int
@@ -59,6 +61,7 @@ class ContextHealth:
 @dataclass
 class CacheMetrics:
     """Metrics for cache usage."""
+
     hits: int = 0
     misses: int = 0
     invalidations: int = 0
@@ -102,7 +105,7 @@ class ContextCache:
         self._memory_cache: dict[str, tuple[str, datetime]] = {}
 
         # Track current spec hash for invalidation
-        self._current_spec_hash: Optional[str] = None
+        self._current_spec_hash: str | None = None
 
         # Metrics
         self.metrics = CacheMetrics()
@@ -116,7 +119,7 @@ class ContextCache:
         """Get disk cache path for a key."""
         return self.cache_dir / f"{cache_key}.json"
 
-    def get(self, prefix: str, *parts: str) -> Optional[str]:
+    def get(self, prefix: str, *parts: str) -> str | None:
         """
         Get a cached value.
 
@@ -204,7 +207,8 @@ class ContextCache:
         # Clear all spec-related entries from memory
         spec_prefixes = ("spec_section", "canonical_spec", "builder_spec")
         keys_to_remove = [
-            k for k in self._memory_cache
+            k
+            for k in self._memory_cache
             if any(self._disk_path(k).stem.startswith(p[:8]) for p in spec_prefixes)
         ]
 
@@ -233,10 +237,7 @@ class ContextCache:
             return
 
         # Sort by timestamp (oldest first)
-        sorted_items = sorted(
-            self._memory_cache.items(),
-            key=lambda x: x[1][1]
-        )
+        sorted_items = sorted(self._memory_cache.items(), key=lambda x: x[1][1])
 
         # Remove oldest 10%
         to_remove = len(sorted_items) // 10
@@ -299,15 +300,15 @@ class ContextManager:
         self.proj_git = GitManager(project_repo)
 
         # Context cache for cost optimization
-        self._cache: Optional[ContextCache] = None
+        self._cache: ContextCache | None = None
         if enable_cache:
             cache_dir = orchestrator_repo / "cache"
             self._cache = ContextCache(cache_dir)
             logger.debug("context_cache_enabled", cache_dir=str(cache_dir))
 
         # Track spec hashes for cache invalidation
-        self._last_canonical_spec_hash: Optional[str] = None
-        self._last_builder_spec_hash: Optional[str] = None
+        self._last_canonical_spec_hash: str | None = None
+        self._last_builder_spec_hash: str | None = None
 
         # Verify isolation if requested
         if verify_isolation:
@@ -457,9 +458,7 @@ class ContextManager:
         Returns a dict of {file_path: content}.
         """
         # Get list of files
-        files_output = self.proj_git._run_git(
-            "ls-tree", "-r", "--name-only", commit_hash, "src/"
-        )
+        files_output = self.proj_git._run_git("ls-tree", "-r", "--name-only", commit_hash, "src/")
         files = [f for f in files_output.split("\n") if f]
 
         # Read each file
@@ -485,7 +484,7 @@ class ContextManager:
     def get_builder_context(
         self,
         current_step: BuildStep,
-        previous_steps_summary: Optional[str] = None,
+        previous_steps_summary: str | None = None,
     ) -> BuilderContext:
         """
         Assemble context for the Builder Agent.
@@ -537,7 +536,7 @@ class ContextManager:
         commit_hash: str,
         ci_results: CIResults,
         step_id: str,
-        base_commit: Optional[str] = None,
+        base_commit: str | None = None,
     ) -> CodeAdversaryContext:
         """
         Assemble context for the Code Adversary.
@@ -569,7 +568,7 @@ class ContextManager:
 
     def get_spec_manager_context(
         self,
-        spec_eval: Optional[SpecAdversaryOutput],
+        spec_eval: SpecAdversaryOutput | None,
         code_eval: CodeAdversaryOutput,
         step_id: str,
     ) -> SpecManagerContext:
@@ -654,10 +653,7 @@ class ContextManager:
         limit = get_model_context_limit(model)
 
         # Estimate total tokens
-        total_tokens = sum(
-            self.estimate_tokens(msg.get("content", ""))
-            for msg in messages
-        )
+        total_tokens = sum(self.estimate_tokens(msg.get("content", "")) for msg in messages)
 
         usage_percent = total_tokens / limit
 
@@ -742,29 +738,35 @@ class ContextManager:
         for step in completed_steps:
             parts.append(f"- {step}")
 
-        parts.extend([
-            "",
-            "## Active Decisions",
-            "",
-        ])
+        parts.extend(
+            [
+                "",
+                "## Active Decisions",
+                "",
+            ]
+        )
 
         for decision, rationale in active_decisions.items():
             parts.append(f"- **{decision}**: {rationale}")
 
-        parts.extend([
-            "",
-            "## Pending Feedback to Address",
-            "",
-        ])
+        parts.extend(
+            [
+                "",
+                "## Pending Feedback to Address",
+                "",
+            ]
+        )
 
         for feedback in pending_feedback:
             parts.append(f"- {feedback}")
 
-        parts.extend([
-            "",
-            "## Current Working Files",
-            "",
-        ])
+        parts.extend(
+            [
+                "",
+                "## Current Working Files",
+                "",
+            ]
+        )
 
         for file_path in current_files:
             parts.append(f"- `{file_path}`")
@@ -775,7 +777,7 @@ class ContextManager:
     # CACHE MANAGEMENT
     # =========================================================================
 
-    def get_cache_metrics(self) -> Optional[dict]:
+    def get_cache_metrics(self) -> dict | None:
         """
         Get cache metrics for cost optimization tracking.
 

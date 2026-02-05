@@ -10,14 +10,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Optional
-import json
 
 from feud.core.config import CLAUDE_SONNET_4_5
 
 
 class SpecWriterPhase(Enum):
     """Phases of the specification writing workflow."""
+
     INIT = "init"
     CONVERSATION = "conversation"
     GENERATING = "generating"
@@ -28,6 +27,7 @@ class SpecWriterPhase(Enum):
 @dataclass
 class Requirement:
     """A single requirement in the specification."""
+
     id: str
     title: str
     description: str
@@ -38,6 +38,7 @@ class Requirement:
 @dataclass
 class Component:
     """A component in the system architecture."""
+
     name: str
     description: str
     responsibilities: list[str] = field(default_factory=list)
@@ -47,6 +48,7 @@ class Component:
 @dataclass
 class SpecWriterState:
     """State tracking for the specification writing session."""
+
     phase: SpecWriterPhase = SpecWriterPhase.INIT
     project_name: str = ""
     project_description: str = ""
@@ -56,7 +58,7 @@ class SpecWriterState:
     constraints: list[str] = field(default_factory=list)
     edge_cases: list[str] = field(default_factory=list)
     spec_draft: str = ""
-    output_path: Optional[Path] = None
+    output_path: Path | None = None
 
 
 # System prompt for spec generation
@@ -256,7 +258,9 @@ def generate_architecture_mermaid(state: SpecWriterState) -> str:
     return "\n".join(lines)
 
 
-def parse_conversation_to_spec(conversation: str, project_name: str = "Untitled") -> SpecWriterState:
+def parse_conversation_to_spec(
+    conversation: str, project_name: str = "Untitled"
+) -> SpecWriterState:
     """
     Parse a conversation/description into specification components.
 
@@ -277,11 +281,13 @@ def parse_conversation_to_spec(conversation: str, project_name: str = "Untitled"
     )
 
     # Add conversation to history
-    state.conversation_history.append({
-        "role": "user",
-        "content": conversation,
-        "timestamp": datetime.now().isoformat(),
-    })
+    state.conversation_history.append(
+        {
+            "role": "user",
+            "content": conversation,
+            "timestamp": datetime.now().isoformat(),
+        }
+    )
 
     return state
 
@@ -310,7 +316,7 @@ class SpecWriterSkill:
     def __init__(self):
         """Initialize the specification writer skill."""
         self.state = SpecWriterState()
-        self._api_key: Optional[str] = None
+        self._api_key: str | None = None
 
     def set_api_key(self, api_key: str) -> None:
         """Set the Anthropic API key for LLM-assisted generation."""
@@ -339,11 +345,13 @@ class SpecWriterSkill:
             Acknowledgment or follow-up question
         """
         # Add to conversation history
-        self.state.conversation_history.append({
-            "role": "user",
-            "content": user_input,
-            "timestamp": datetime.now().isoformat(),
-        })
+        self.state.conversation_history.append(
+            {
+                "role": "user",
+                "content": user_input,
+                "timestamp": datetime.now().isoformat(),
+            }
+        )
 
         # Update project description
         if not self.state.project_description:
@@ -360,33 +368,37 @@ class SpecWriterSkill:
         self,
         title: str,
         description: str,
-        acceptance_criteria: Optional[list[str]] = None,
+        acceptance_criteria: list[str] | None = None,
         priority: str = "medium",
     ) -> None:
         """Add a requirement to the specification."""
         req_id = f"REQ-{len(self.state.requirements) + 1:03d}"
-        self.state.requirements.append(Requirement(
-            id=req_id,
-            title=title,
-            description=description,
-            acceptance_criteria=acceptance_criteria or [],
-            priority=priority,
-        ))
+        self.state.requirements.append(
+            Requirement(
+                id=req_id,
+                title=title,
+                description=description,
+                acceptance_criteria=acceptance_criteria or [],
+                priority=priority,
+            )
+        )
 
     def add_component(
         self,
         name: str,
         description: str,
-        responsibilities: Optional[list[str]] = None,
-        dependencies: Optional[list[str]] = None,
+        responsibilities: list[str] | None = None,
+        dependencies: list[str] | None = None,
     ) -> None:
         """Add a component to the architecture."""
-        self.state.components.append(Component(
-            name=name,
-            description=description,
-            responsibilities=responsibilities or [],
-            dependencies=dependencies or [],
-        ))
+        self.state.components.append(
+            Component(
+                name=name,
+                description=description,
+                responsibilities=responsibilities or [],
+                dependencies=dependencies or [],
+            )
+        )
 
     def add_constraint(self, constraint: str) -> None:
         """Add a constraint to the specification."""
@@ -426,11 +438,13 @@ class SpecWriterSkill:
             client = anthropic.Anthropic(api_key=self._api_key)
 
             # Build conversation context
-            conversation_text = "\n\n".join([
-                f"User: {msg['content']}"
-                for msg in self.state.conversation_history
-                if msg['role'] == 'user'
-            ])
+            conversation_text = "\n\n".join(
+                [
+                    f"User: {msg['content']}"
+                    for msg in self.state.conversation_history
+                    if msg["role"] == "user"
+                ]
+            )
 
             message = client.messages.create(
                 model=CLAUDE_SONNET_4_5,
@@ -438,16 +452,16 @@ class SpecWriterSkill:
                 messages=[
                     {
                         "role": "user",
-                        "content": f"{SPEC_GENERATION_PROMPT}\n\n---\n\nUser's project description:\n\n{conversation_text}\n\nGenerate the complete specification now:"
+                        "content": f"{SPEC_GENERATION_PROMPT}\n\n---\n\nUser's project description:\n\n{conversation_text}\n\nGenerate the complete specification now:",
                     }
-                ]
+                ],
             )
 
             self.state.spec_draft = message.content[0].text
             self.state.phase = SpecWriterPhase.REVIEW
             return self.state.spec_draft
 
-        except Exception as e:
+        except Exception:
             # Fall back to template
             return self.generate_spec()
 
@@ -521,12 +535,8 @@ class SpecWriterSkill:
             project_name=data.get("project_name", ""),
             project_description=data.get("project_description", ""),
             conversation_history=data.get("conversation_history", []),
-            requirements=[
-                Requirement(**r) for r in data.get("requirements", [])
-            ],
-            components=[
-                Component(**c) for c in data.get("components", [])
-            ],
+            requirements=[Requirement(**r) for r in data.get("requirements", [])],
+            components=[Component(**c) for c in data.get("components", [])],
             constraints=data.get("constraints", []),
             edge_cases=data.get("edge_cases", []),
             spec_draft=data.get("spec_draft", ""),

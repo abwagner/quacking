@@ -7,22 +7,20 @@ Or use: feud gui
 
 import time
 from pathlib import Path
-from typing import Optional
 
 import streamlit as st
 
 from feud.core.auth import (
     get_api_key,
     get_api_key_source,
-    validate_api_key,
     save_api_key,
-    is_authenticated,
+    validate_api_key,
 )
-from feud.gui.client import FeudDaemonClient, DaemonStatus
-from feud.skills.spec_writing import SpecWriterSkill, SpecWriterPhase
+from feud.gui.client import DaemonStatus, FeudDaemonClient
+from feud.skills.spec_writing import SpecWriterSkill
 
 
-def open_folder_dialog(initial_dir: str = None) -> Optional[str]:
+def open_folder_dialog(initial_dir: str = None) -> str | None:
     """
     Open a native folder picker dialog using macOS AppleScript.
 
@@ -37,13 +35,13 @@ def open_folder_dialog(initial_dir: str = None) -> Optional[str]:
 
     try:
         # Use AppleScript to open native Finder folder picker
-        script = '''
+        script = """
         tell application "System Events"
             activate
         end tell
         set chosenFolder to choose folder with prompt "Select Project Folder"
         return POSIX path of chosenFolder
-        '''
+        """
 
         result = subprocess.run(
             ["osascript", "-e", script],
@@ -60,6 +58,7 @@ def open_folder_dialog(initial_dir: str = None) -> Optional[str]:
     except Exception:
         return None
 
+
 # Page config
 st.set_page_config(
     page_title="Feud VDD Dashboard",
@@ -69,7 +68,8 @@ st.set_page_config(
 )
 
 # Custom CSS
-st.markdown("""
+st.markdown(
+    """
 <style>
     .status-idle { color: #6c757d; }
     .status-planning { color: #0d6efd; }
@@ -164,12 +164,15 @@ st.markdown("""
         font-weight: bold;
     }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 
 # =============================================================================
 # CLIENT & STATE MANAGEMENT
 # =============================================================================
+
 
 def get_client() -> FeudDaemonClient:
     """Get or create the daemon client."""
@@ -201,7 +204,8 @@ def render_mermaid(mermaid_code: str) -> None:
 def render_spec_markdown(spec_content: str) -> None:
     """Render specification markdown with mermaid diagram support."""
     import re
-    mermaid_pattern = r'```mermaid\n(.*?)```'
+
+    mermaid_pattern = r"```mermaid\n(.*?)```"
     parts = re.split(mermaid_pattern, spec_content, flags=re.DOTALL)
 
     for i, part in enumerate(parts):
@@ -215,6 +219,7 @@ def render_spec_markdown(spec_content: str) -> None:
 # =============================================================================
 # SIDEBAR
 # =============================================================================
+
 
 def render_sidebar():
     """Render the sidebar with global navigation."""
@@ -253,7 +258,7 @@ def render_sidebar():
 
     # Global navigation - always visible
     current_page = st.session_state.get("global_page", "All Projects")
-    pages = ["All Projects", "All Escalations", "All Metrics", "Settings"]
+    pages = ["All Projects", "Approvals", "All Escalations", "All Metrics", "Settings"]
     page_index = pages.index(current_page) if current_page in pages else 0
 
     page = st.sidebar.radio(
@@ -295,6 +300,7 @@ def render_sidebar():
 # =============================================================================
 # HOME PAGE - PROJECT LIST
 # =============================================================================
+
 
 def render_home():
     """Render the home page with project list and create option."""
@@ -365,14 +371,16 @@ def get_projects_list(archived: bool = False) -> list[dict]:
         config = client.get_config()
         project_id = config.get("project_id", "default")
         project_name = status.project_name or project_id
-        return [{
-            "id": project_id,
-            "name": project_name,
-            "phase": status.phase,
-            "progress": f"{status.steps_completed}/{status.steps_total}",
-            "last_activity": "Just now",
-            "archived": False,
-        }]
+        return [
+            {
+                "id": project_id,
+                "name": project_name,
+                "phase": status.phase,
+                "progress": f"{status.steps_completed}/{status.steps_total}",
+                "last_activity": "Just now",
+                "archived": False,
+            }
+        ]
     return []
 
 
@@ -439,7 +447,9 @@ def render_recoverable_project_card(project: dict):
             st.metric("Progress", f"{completed}/{total}")
 
         with col4:
-            if st.button("▶️ Resume", key=f"resume_{project['project_id']}", use_container_width=True):
+            if st.button(
+                "▶️ Resume", key=f"resume_{project['project_id']}", use_container_width=True
+            ):
                 client = get_client()
                 success, error = client.resume_project(project["project_id"])
                 if success:
@@ -500,7 +510,9 @@ def render_create_project_dialog():
         # Handle browse button click BEFORE rendering the text input
         if browse_clicked:
             current_folder = st.session_state.get("project_folder_input", "")
-            selected = open_folder_dialog(initial_dir=current_folder if Path(current_folder).exists() else None)
+            selected = open_folder_dialog(
+                initial_dir=current_folder if Path(current_folder).exists() else None
+            )
             if selected:
                 st.session_state.project_folder_input = selected
                 st.rerun()
@@ -530,11 +542,7 @@ def render_create_project_dialog():
         st.info("Enter a project folder to continue")
 
     # Only show spec creation options if name and folder are valid
-    can_proceed = (
-        project_name.strip()
-        and project_folder.strip()
-        and Path(project_folder).exists()
-    )
+    can_proceed = project_name.strip() and project_folder.strip() and Path(project_folder).exists()
 
     if can_proceed:
         st.divider()
@@ -697,7 +705,9 @@ def render_load_project_dialog():
     # Handle browse button click BEFORE rendering the text input
     if browse_clicked:
         current_folder = st.session_state.get("load_project_path", "")
-        selected = open_folder_dialog(initial_dir=current_folder if current_folder and Path(current_folder).exists() else None)
+        selected = open_folder_dialog(
+            initial_dir=current_folder if current_folder and Path(current_folder).exists() else None
+        )
         if selected:
             st.session_state.load_project_path = selected
             st.rerun()
@@ -737,12 +747,17 @@ def render_load_project_dialog():
                 # Try to read build plan info
                 try:
                     import json
+
                     with open(build_plan_path) as f:
                         plan_data = json.load(f)
                     project_id = plan_data.get("project_id", project_dir.name)
                     steps_total = len(plan_data.get("steps", []))
-                    steps_completed = sum(1 for s in plan_data.get("steps", []) if s.get("status") == "completed")
-                    st.info(f"📋 Project: **{project_id}** | Progress: {steps_completed}/{steps_total} steps")
+                    steps_completed = sum(
+                        1 for s in plan_data.get("steps", []) if s.get("status") == "completed"
+                    )
+                    st.info(
+                        f"📋 Project: **{project_id}** | Progress: {steps_completed}/{steps_total} steps"
+                    )
                 except Exception:
                     pass
             elif has_feud_dir:
@@ -776,6 +791,7 @@ def render_load_project_dialog():
 # =============================================================================
 # PROJECT DASHBOARD
 # =============================================================================
+
 
 def render_project_dashboard(status: DaemonStatus):
     """Render the project dashboard with summary panels."""
@@ -840,11 +856,11 @@ def render_project_dashboard(status: DaemonStatus):
 
 
 def render_escalations_summary(status: DaemonStatus, is_archived: bool):
-    """Render escalations summary panel with inline resolution for first 3."""
+    """Render escalations and approvals summary panel."""
     with st.container():
         col1, col2 = st.columns([3, 1])
         with col1:
-            st.subheader("⚠️ Escalations")
+            st.subheader("⚠️ Attention Required")
         with col2:
             if st.button("View All →", key="view_escalations"):
                 st.session_state.project_detail_page = "escalations"
@@ -852,39 +868,96 @@ def render_escalations_summary(status: DaemonStatus, is_archived: bool):
 
         client = get_client()
         escalations = client.get_escalations()
+        pending_approvals = client.get_pending_approvals()
 
-        if not escalations:
-            st.success("No pending escalations")
+        total_pending = len(escalations) + len(pending_approvals)
+
+        if total_pending == 0:
+            st.success("No pending items")
         else:
-            st.warning(f"{len(escalations)} pending")
+            # Show pending approvals first (they block progress)
+            if pending_approvals and not is_archived:
+                st.warning(f"🎫 {len(pending_approvals)} approval(s) waiting")
+                for i, req in enumerate(pending_approvals[:2]):
+                    request_id = req.get("id", "unknown")
+                    agent_type = req.get("agent_type", "unknown")
+                    token_est = req.get("token_estimate", {})
+                    est_tokens = token_est.get("total_input", token_est.get("input_tokens", 0))
+                    est_cost = token_est.get("estimated_cost", 0)
 
-            # Show first 3 with inline resolution
-            for i, esc in enumerate(escalations[:3]):
-                urgency_icon = {"high": "🔴", "medium": "🟡", "low": "⚪"}.get(esc.urgency, "⚪")
-                question_display = f"{esc.question[:60]}..." if len(esc.question) > 60 else esc.question
+                    with st.expander(
+                        f"🎫 {agent_type} - {est_tokens:,} tokens (~${est_cost:.3f})",
+                        expanded=(i == 0),
+                    ):
+                        col1, col2 = st.columns([2, 1])
+                        with col1:
+                            st.caption(f"ID: {request_id[:12]}...")
+                            if req.get("step_id"):
+                                st.caption(f"Step: {req.get('step_id')}")
+                        with col2:
+                            if st.button(
+                                "✓ Approve",
+                                key=f"dash_appr_{request_id}",
+                                type="primary",
+                                use_container_width=True,
+                            ):
+                                if client.approve_request(request_id):
+                                    st.success("Approved!")
+                                    time.sleep(0.3)
+                                    st.rerun()
+                            if st.button(
+                                "✗ Reject", key=f"dash_rej_{request_id}", use_container_width=True
+                            ):
+                                if client.reject_request(request_id):
+                                    st.info("Rejected")
+                                    time.sleep(0.3)
+                                    st.rerun()
 
-                with st.expander(f"{urgency_icon} {question_display}", expanded=(i == 0)):
-                    st.markdown(f"**{esc.question}**")
+                if len(pending_approvals) > 2:
+                    st.caption(f"+ {len(pending_approvals) - 2} more approvals")
 
-                    if esc.context:
-                        st.caption(esc.context[:200] + "..." if len(esc.context) > 200 else esc.context)
+            # Show escalations
+            if escalations:
+                if pending_approvals:
+                    st.divider()
+                st.warning(f"❓ {len(escalations)} escalation(s) pending")
 
-                    # Inline resolution options (only if not archived)
-                    if not is_archived and esc.options:
-                        cols = st.columns(len(esc.options[:4]))  # Max 4 options
-                        for j, opt in enumerate(esc.options[:4]):
-                            with cols[j]:
-                                label = opt.get("label", f"Option {j+1}")
-                                if st.button(label, key=f"dash_esc_{esc.id}_opt_{j}", use_container_width=True):
-                                    if client.resolve_escalation(esc.id, opt.get("id", str(j))):
-                                        st.success("Resolved!")
-                                        time.sleep(0.5)
-                                        st.rerun()
-                                    else:
-                                        st.error("Failed to resolve")
+                for i, esc in enumerate(escalations[:2]):
+                    urgency_icon = {"high": "🔴", "medium": "🟡", "low": "⚪"}.get(
+                        esc.urgency, "⚪"
+                    )
+                    question_display = (
+                        f"{esc.question[:50]}..." if len(esc.question) > 50 else esc.question
+                    )
 
-            if len(escalations) > 3:
-                st.caption(f"+ {len(escalations) - 3} more - click 'View All' to see all")
+                    with st.expander(
+                        f"{urgency_icon} {question_display}",
+                        expanded=(i == 0 and not pending_approvals),
+                    ):
+                        st.markdown(f"**{esc.question}**")
+
+                        if esc.context:
+                            st.caption(
+                                esc.context[:150] + "..." if len(esc.context) > 150 else esc.context
+                            )
+
+                        if not is_archived and esc.options:
+                            cols = st.columns(len(esc.options[:4]))
+                            for j, opt in enumerate(esc.options[:4]):
+                                with cols[j]:
+                                    label = opt.get("label", f"Option {j + 1}")
+                                    if st.button(
+                                        label,
+                                        key=f"dash_esc_{esc.id}_opt_{j}",
+                                        use_container_width=True,
+                                    ):
+                                        if client.resolve_escalation(esc.id, opt.get("id", str(j))):
+                                            st.success("Resolved!")
+                                            time.sleep(0.5)
+                                            st.rerun()
+
+                if len(escalations) > 2:
+                    st.caption(f"+ {len(escalations) - 2} more escalations")
 
         st.markdown("---")
 
@@ -911,8 +984,15 @@ def render_work_tree_summary(status: DaemonStatus):
                 # Check if project has spec but no build plan
                 project_info = client.get_project_info()
                 if project_info.get("has_spec") and not project_info.get("has_build_plan"):
-                    st.warning("📋 Specification found but no build plan. Start planning to continue.")
-                    if st.button("🚀 Start Planning", type="primary", use_container_width=True, key="start_planning_btn"):
+                    st.warning(
+                        "📋 Specification found but no build plan. Start planning to continue."
+                    )
+                    if st.button(
+                        "🚀 Start Planning",
+                        type="primary",
+                        use_container_width=True,
+                        key="start_planning_btn",
+                    ):
                         success, error = client.start_planning()
                         if success:
                             st.success("Planning started!")
@@ -925,19 +1005,53 @@ def render_work_tree_summary(status: DaemonStatus):
             else:
                 st.info("No steps defined yet")
         else:
-            # Show current and recent steps
-            for step in steps[:4]:
+            # Prioritize showing in-progress steps first
+            in_progress = [s for s in steps if s.status == "in_progress"]
+            other_steps = [s for s in steps if s.status != "in_progress"]
+
+            # Show in-progress steps with detail
+            for step in in_progress[:2]:
+                icon = "🔨"
+                with st.expander(
+                    f"{icon} **{step.step_id}**: {step.description[:40]}...", expanded=True
+                ):
+                    component = getattr(step, "component", None)
+                    current_activity = getattr(step, "current_activity", None)
+                    sub_tasks = getattr(step, "sub_tasks", [])
+                    started_at = getattr(step, "started_at", None)
+
+                    if component:
+                        st.caption(f"📦 Component: {component}")
+                    if current_activity:
+                        st.info(f"💭 {current_activity}")
+                    if sub_tasks:
+                        st.markdown("**Sub-tasks:**")
+                        for task in sub_tasks[:5]:
+                            task_status = task.get("status", "pending")
+                            task_icon = {"done": "✅", "in_progress": "🔄", "pending": "⬜"}.get(
+                                task_status, "⬜"
+                            )
+                            st.markdown(f"  {task_icon} {task.get('description', 'Task')}")
+                    if started_at:
+                        st.caption(f"⏱️ Started: {started_at[:19]}")
+
+            # Show summary of other steps
+            for step in other_steps[:3]:
                 icon = {
                     "pending": "⏳",
-                    "in_progress": "🔨",
-                    "review": "🔍",
+                    "committed": "💾",
+                    "ci_passed": "✅",
+                    "ci_failed": "❌",
+                    "reviewed": "✅",
+                    "blocked": "🚫",
                     "completed": "✅",
                     "failed": "❌",
                 }.get(step.status, "❓")
                 st.markdown(f"{icon} **{step.step_id}**: {step.description[:30]}...")
 
-            if len(steps) > 4:
-                st.caption(f"+ {len(steps) - 4} more steps")
+            remaining = len(steps) - len(in_progress[:2]) - len(other_steps[:3])
+            if remaining > 0:
+                st.caption(f"+ {remaining} more steps")
 
         st.markdown("---")
 
@@ -992,25 +1106,32 @@ def render_agent_activity_summary(status: DaemonStatus):
             is_active = agent["task"] is not None
 
             if is_active:
-                st.markdown(f"""
+                st.markdown(
+                    f"""
                 <div class="agent-active">
-                    {agent['icon']} <strong>{agent['name']}</strong><br/>
-                    <small>Working on: {agent['task']}</small>
+                    {agent["icon"]} <strong>{agent["name"]}</strong><br/>
+                    <small>Working on: {agent["task"]}</small>
                 </div>
-                """, unsafe_allow_html=True)
+                """,
+                    unsafe_allow_html=True,
+                )
             else:
-                st.markdown(f"""
+                st.markdown(
+                    f"""
                 <div class="agent-idle">
-                    {agent['icon']} <strong>{agent['name']}</strong>: Idle
+                    {agent["icon"]} <strong>{agent["name"]}</strong>: Idle
                 </div>
-                """, unsafe_allow_html=True)
+                """,
+                    unsafe_allow_html=True,
+                )
 
         # Totals section
         total_in = metrics.total_input_tokens
         total_out = metrics.total_output_tokens
         total_cost = metrics.total_cost
 
-        st.markdown(f"""
+        st.markdown(
+            f"""
         <div class="agent-totals">
             <div style="display: flex; justify-content: space-between;">
                 <div>
@@ -1027,7 +1148,9 @@ def render_agent_activity_summary(status: DaemonStatus):
                 </div>
             </div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
         st.markdown("---")
 
@@ -1092,6 +1215,7 @@ def render_project_controls(status: DaemonStatus):
 # FULL PAGE VIEWS
 # =============================================================================
 
+
 def render_work_tree_full(status: DaemonStatus):
     """Render full work tree page for current project."""
     project_name = st.session_state.get("current_project", "Project")
@@ -1125,11 +1249,12 @@ def render_work_tree_full(status: DaemonStatus):
 
     # Show summary stats
     total = len(steps)
-    completed = sum(1 for s in steps if s.status == "completed")
+    completed = sum(1 for s in steps if s.status in ["completed", "ci_passed", "reviewed"])
     in_progress = sum(1 for s in steps if s.status == "in_progress")
     pending = sum(1 for s in steps if s.status == "pending")
+    blocked = sum(1 for s in steps if s.status == "blocked")
 
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3, col4, col5 = st.columns(5)
     with col1:
         st.metric("Total Steps", total)
     with col2:
@@ -1138,33 +1263,115 @@ def render_work_tree_full(status: DaemonStatus):
         st.metric("In Progress", in_progress)
     with col4:
         st.metric("Pending", pending)
+    with col5:
+        if blocked > 0:
+            st.metric("Blocked", blocked)
 
     st.divider()
 
+    # Group steps by component
+    components = {}
     for step in steps:
-        icon = {
-            "pending": "⏳",
-            "in_progress": "🔨",
-            "review": "🔍",
-            "completed": "✅",
-            "failed": "❌",
-        }.get(step.status, "❓")
+        comp = getattr(step, "component", None) or "Other"
+        if comp not in components:
+            components[comp] = []
+        components[comp].append(step)
 
-        with st.expander(f"{icon} {step.step_id}: {step.description}", expanded=step.status == "in_progress"):
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(f"**Status:** {step.status}")
-                if step.commit_hash:
-                    st.markdown(f"**Commit:** `{step.commit_hash[:8]}`")
-            with col2:
-                if step.started_at:
-                    st.markdown(f"**Started:** {step.started_at[:19]}")
-                if step.completed_at:
-                    st.markdown(f"**Completed:** {step.completed_at[:19]}")
+    for comp_name, comp_steps in components.items():
+        st.markdown(f"### 📦 {comp_name}")
+
+        for step in comp_steps:
+            icon = {
+                "pending": "⏳",
+                "in_progress": "🔨",
+                "committed": "💾",
+                "ci_passed": "✅",
+                "ci_failed": "❌",
+                "reviewed": "✅",
+                "blocked": "🚫",
+                "completed": "✅",
+                "failed": "❌",
+            }.get(step.status, "❓")
+
+            is_active = step.status == "in_progress"
+            current_activity = getattr(step, "current_activity", None)
+            sub_tasks = getattr(step, "sub_tasks", [])
+            dependencies = getattr(step, "dependencies", [])
+            retry_count = getattr(step, "retry_count", 0)
+            estimated_loc = getattr(step, "estimated_loc", 0)
+            testing_requirements = getattr(step, "testing_requirements", [])
+            files_changed = getattr(step, "files_changed", [])
+
+            with st.expander(f"{icon} {step.step_id}: {step.description}", expanded=is_active):
+                # Current activity banner for in-progress steps
+                if is_active and current_activity:
+                    st.info(f"💭 **Current Activity:** {current_activity}")
+
+                # Sub-tasks for in-progress steps
+                if is_active and sub_tasks:
+                    st.markdown("**Sub-tasks:**")
+                    for task in sub_tasks:
+                        task_status = task.get("status", "pending")
+                        task_icon = {"done": "✅", "in_progress": "🔄", "pending": "⬜"}.get(
+                            task_status, "⬜"
+                        )
+                        task_desc = task.get("description", "Task")
+                        st.markdown(f"  {task_icon} {task_desc}")
+                    st.divider()
+
+                # Step details
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    st.markdown(f"**Status:** {step.status}")
+                    commit_hash = getattr(step, "commit_hash", None)
+                    if commit_hash:
+                        st.markdown(f"**Commit:** `{commit_hash[:8]}`")
+                    if retry_count > 0:
+                        st.warning(f"Retries: {retry_count}")
+
+                with col2:
+                    started_at = getattr(step, "started_at", None)
+                    completed_at = getattr(step, "completed_at", None)
+                    if started_at:
+                        st.markdown(f"**Started:** {started_at[:19]}")
+                    if completed_at:
+                        st.markdown(f"**Completed:** {completed_at[:19]}")
+                    if estimated_loc > 0:
+                        st.caption(f"Est. LOC: ~{estimated_loc}")
+
+                with col3:
+                    if dependencies:
+                        st.markdown("**Dependencies:**")
+                        for dep in dependencies:
+                            # Find dep status
+                            dep_step = next((s for s in steps if s.step_id == dep), None)
+                            dep_status = dep_step.status if dep_step else "unknown"
+                            dep_icon = (
+                                "✅"
+                                if dep_status in ["completed", "ci_passed", "reviewed"]
+                                else "⏳"
+                            )
+                            st.caption(f"  {dep_icon} {dep}")
+
+                # Testing requirements
+                if testing_requirements:
+                    st.markdown("**Testing Requirements:**")
+                    for req in testing_requirements:
+                        st.caption(f"  • {req}")
+
+                # Files changed
+                if step.files_changed:
+                    with st.expander("Files Changed", expanded=False):
+                        for f in step.files_changed[:10]:
+                            st.code(f, language=None)
+                        if len(step.files_changed) > 10:
+                            st.caption(f"+ {len(step.files_changed) - 10} more files")
+
+        st.divider()
 
 
 def render_escalations_full(status: DaemonStatus):
-    """Render full escalations page for current project."""
+    """Render full escalations and approvals page for current project."""
     is_archived = st.session_state.get("viewing_archived", False)
     project_name = st.session_state.get("current_project", "Project")
 
@@ -1174,48 +1381,127 @@ def render_escalations_full(status: DaemonStatus):
             st.session_state.project_detail_page = None
             st.rerun()
     with col2:
-        st.title(f"⚠️ Escalations - {project_name}")
+        st.title(f"⚠️ Attention Required - {project_name}")
 
     client = get_client()
     escalations = client.get_escalations()
+    pending_approvals = client.get_pending_approvals()
 
-    if not escalations:
-        st.success("No pending escalations!")
-        return
+    # Use tabs to organize
+    tab_approvals, tab_escalations = st.tabs(
+        [f"🎫 Approvals ({len(pending_approvals)})", f"❓ Escalations ({len(escalations)})"]
+    )
 
-    for esc in escalations:
-        urgency_color = {"high": "red", "medium": "orange", "low": "gray"}.get(esc.urgency, "gray")
+    with tab_approvals:
+        if not pending_approvals:
+            st.success("No pending approval requests")
+        else:
+            st.warning(f"{len(pending_approvals)} request(s) waiting for approval")
 
-        with st.container():
-            st.markdown(f"### {esc.id}")
-            st.markdown(f"**Question:** {esc.question}")
+            for req in pending_approvals:
+                request_id = req.get("id", "unknown")
+                agent_type = req.get("agent_type", "unknown")
+                token_est = req.get("token_estimate", {})
+                est_tokens = token_est.get("total_input", token_est.get("input_tokens", 0))
+                est_output = token_est.get("estimated_output_tokens", 0)
+                est_cost = token_est.get("estimated_cost", 0)
+                created_at = req.get("created_at", "")[:19] if req.get("created_at") else ""
 
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                st.markdown(f"**Type:** {esc.type}")
-            with col2:
-                st.markdown(f"**Urgency:** :{urgency_color}[{esc.urgency.upper()}]")
-            with col3:
-                st.markdown(f"**Step:** {esc.step_id}")
+                with st.container():
+                    st.markdown(f"### 🎫 {agent_type}")
 
-            if esc.context:
-                with st.expander("Context"):
-                    st.text(esc.context)
-
-            if not is_archived:
-                st.markdown("**Options:**")
-                for i, opt in enumerate(esc.options):
-                    col1, col2 = st.columns([3, 1])
+                    col1, col2, col3, col4 = st.columns([2, 1, 1, 2])
                     with col1:
-                        st.markdown(f"**{opt.get('label', f'Option {i}')}**")
+                        st.markdown(f"**Request ID:** `{request_id}`")
+                        if created_at:
+                            st.caption(f"Created: {created_at}")
+                        if req.get("step_id"):
+                            st.caption(f"Step: {req.get('step_id')}")
                     with col2:
-                        if st.button("Select", key=f"esc_{esc.id}_opt_{i}"):
-                            rationale = st.text_input("Rationale (optional)", key=f"rationale_{esc.id}")
-                            if client.resolve_escalation(esc.id, opt.get("id", str(i)), rationale or None):
-                                st.success(f"Resolved {esc.id}")
-                                st.rerun()
+                        st.metric("Est. Tokens", f"{est_tokens:,}")
+                        st.caption(f"+ {est_output:,} max out")
+                    with col3:
+                        st.metric("Est. Cost", f"${est_cost:.3f}")
+                        st.caption(f"Messages: {req.get('messages_count', 0)}")
+                    with col4:
+                        if not is_archived:
+                            col_a, col_r = st.columns(2)
+                            with col_a:
+                                if st.button(
+                                    "✓ Approve",
+                                    key=f"full_appr_{request_id}",
+                                    type="primary",
+                                    use_container_width=True,
+                                ):
+                                    if client.approve_request(request_id):
+                                        st.success("Approved!")
+                                        time.sleep(0.3)
+                                        st.rerun()
+                                    else:
+                                        st.error("Failed")
+                            with col_r:
+                                if st.button(
+                                    "✗ Reject",
+                                    key=f"full_rej_{request_id}",
+                                    use_container_width=True,
+                                ):
+                                    if client.reject_request(request_id, "Rejected via GUI"):
+                                        st.info("Rejected")
+                                        time.sleep(0.3)
+                                        st.rerun()
+                                    else:
+                                        st.error("Failed")
 
-            st.divider()
+                    # Show message preview if available
+                    if req.get("user_message_preview"):
+                        with st.expander("Message Preview"):
+                            st.text(req.get("user_message_preview", ""))
+
+                    st.divider()
+
+    with tab_escalations:
+        if not escalations:
+            st.success("No pending escalations!")
+        else:
+            for esc in escalations:
+                urgency_color = {"high": "red", "medium": "orange", "low": "gray"}.get(
+                    esc.urgency, "gray"
+                )
+
+                with st.container():
+                    st.markdown(f"### {esc.id}")
+                    st.markdown(f"**Question:** {esc.question}")
+
+                    col1, col2, col3 = st.columns(3)
+                    with col1:
+                        st.markdown(f"**Type:** {esc.type}")
+                    with col2:
+                        st.markdown(f"**Urgency:** :{urgency_color}[{esc.urgency.upper()}]")
+                    with col3:
+                        st.markdown(f"**Step:** {esc.step_id}")
+
+                    if esc.context:
+                        with st.expander("Context"):
+                            st.text(esc.context)
+
+                    if not is_archived:
+                        st.markdown("**Options:**")
+                        for i, opt in enumerate(esc.options):
+                            col1, col2 = st.columns([3, 1])
+                            with col1:
+                                st.markdown(f"**{opt.get('label', f'Option {i}')}**")
+                            with col2:
+                                if st.button("Select", key=f"esc_{esc.id}_opt_{i}"):
+                                    rationale = st.text_input(
+                                        "Rationale (optional)", key=f"rationale_{esc.id}"
+                                    )
+                                    if client.resolve_escalation(
+                                        esc.id, opt.get("id", str(i)), rationale or None
+                                    ):
+                                        st.success(f"Resolved {esc.id}")
+                                        st.rerun()
+
+                    st.divider()
 
 
 def render_metrics_full(status: DaemonStatus):
@@ -1321,6 +1607,7 @@ def render_history_full(status: DaemonStatus):
 # ARCHIVE PAGE
 # =============================================================================
 
+
 def render_archive():
     """Render archive page with archived projects."""
     st.title("📦 Archived Projects")
@@ -1361,7 +1648,8 @@ def render_archived_project_card(project: dict):
 # API KEY SETUP
 # =============================================================================
 
-def check_api_key() -> tuple[bool, Optional[str], Optional[str]]:
+
+def check_api_key() -> tuple[bool, str | None, str | None]:
     """
     Check if API key is configured and valid.
 
@@ -1436,7 +1724,9 @@ def render_api_key_setup():
         save_location = st.radio(
             "Save location",
             options=["user", "project"],
-            format_func=lambda x: "User (~/.feud/credentials) - available for all projects" if x == "user" else "Project (.feud/.env) - only this project",
+            format_func=lambda x: "User (~/.feud/credentials) - available for all projects"
+            if x == "user"
+            else "Project (.feud/.env) - only this project",
             index=0,
             help="Where to save the API key for future use",
         )
@@ -1461,7 +1751,9 @@ def render_api_key_setup():
                     st.rerun()
                 else:
                     st.error(f"Failed to save API key: {save_error}")
-                    st.info("You can still use the key for this session by setting the ANTHROPIC_API_KEY environment variable.")
+                    st.info(
+                        "You can still use the key for this session by setting the ANTHROPIC_API_KEY environment variable."
+                    )
             else:
                 st.error(f"Invalid API key: {error}")
 
@@ -1483,6 +1775,7 @@ def render_api_key_setup():
 # =============================================================================
 # SETTINGS PAGE
 # =============================================================================
+
 
 def render_settings():
     """Render settings page."""
@@ -1534,8 +1827,195 @@ def render_settings():
 
 
 # =============================================================================
-# GLOBAL PAGES (All Escalations, All Metrics)
+# GLOBAL PAGES (All Escalations, All Metrics, Approvals)
 # =============================================================================
+
+
+def render_approvals():
+    """Render the token approval management page."""
+    st.title("🎫 Request Approvals")
+
+    client = get_client()
+
+    # Configuration section
+    with st.expander("⚙️ Approval Configuration", expanded=False):
+        config = client.get_approval_config()
+        current_mode = config.get("mode", "always")
+        current_threshold = config.get("threshold", 10000)
+
+        col1, col2 = st.columns(2)
+        with col1:
+            mode = st.selectbox(
+                "Approval Mode",
+                options=["never", "threshold", "always"],
+                index=["never", "threshold", "always"].index(current_mode),
+                help="never: Auto-approve all | threshold: Approve above token limit | always: Manual approval for all",
+            )
+        with col2:
+            threshold = st.number_input(
+                "Token Threshold",
+                min_value=1000,
+                max_value=500000,
+                value=current_threshold,
+                step=1000,
+                help="Requests above this token count require approval (only used in threshold mode)",
+                disabled=(mode != "threshold"),
+            )
+
+        if st.button("Save Configuration", use_container_width=True):
+            if client.set_approval_config(mode=mode, threshold=threshold):
+                st.success("Configuration saved!")
+                time.sleep(0.5)
+                st.rerun()
+            else:
+                st.error("Failed to save configuration")
+
+    st.divider()
+
+    # Pending approvals section
+    st.subheader("📋 Pending Requests")
+
+    pending = client.get_pending_approvals()
+
+    if not pending:
+        st.success("No pending approval requests")
+    else:
+        st.warning(f"{len(pending)} request(s) waiting for approval")
+
+        for req in pending:
+            request_id = req.get("id", "unknown")
+            agent_type = req.get("agent_type", "unknown")
+            token_est = req.get("token_estimate", {})
+            estimated_tokens = token_est.get("total_input", token_est.get("input_tokens", 0))
+            est_output = token_est.get("estimated_output_tokens", 0)
+            est_cost = token_est.get("estimated_cost", 0)
+            created_at = req.get("created_at", "")[:19] if req.get("created_at") else ""
+
+            with st.container():
+                col1, col2, col3, col4 = st.columns([2, 1, 1, 2])
+
+                with col1:
+                    st.markdown(f"**{agent_type}**")
+                    st.caption(f"ID: {request_id[:12]}...")
+                    if created_at:
+                        st.caption(f"⏰ {created_at}")
+                    if req.get("step_id"):
+                        st.caption(f"Step: {req.get('step_id')}")
+
+                with col2:
+                    st.metric("Est. Tokens", f"{estimated_tokens:,}")
+                    st.caption(f"+ {est_output:,} max out")
+
+                with col3:
+                    st.metric("Est. Cost", f"${est_cost:.3f}")
+                    st.caption(f"Messages: {req.get('messages_count', 0)}")
+
+                with col4:
+                    col_approve, col_reject = st.columns(2)
+                    with col_approve:
+                        if st.button(
+                            "✓ Approve",
+                            key=f"approve_{request_id}",
+                            type="primary",
+                            use_container_width=True,
+                        ):
+                            if client.approve_request(request_id):
+                                st.success("Approved!")
+                                time.sleep(0.5)
+                                st.rerun()
+                            else:
+                                st.error("Failed to approve")
+
+                    with col_reject:
+                        if st.button(
+                            "✗ Reject", key=f"reject_{request_id}", use_container_width=True
+                        ):
+                            if client.reject_request(request_id, "Rejected via GUI"):
+                                st.info("Rejected")
+                                time.sleep(0.5)
+                                st.rerun()
+                            else:
+                                st.error("Failed to reject")
+
+                # Show message preview if available
+                if req.get("user_message_preview"):
+                    with st.expander("Message Preview"):
+                        st.text(req.get("user_message_preview", ""))
+
+                st.divider()
+
+    # History and statistics section
+    st.subheader("📊 Token History")
+
+    history_data = client.get_approval_history(limit=50)
+    history = history_data.get("history", [])
+    stats = history_data.get("stats", {})
+    trend = history_data.get("trend", [])
+
+    # Stats row
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("Total Requests", stats.get("total_requests", 0))
+    with col2:
+        st.metric("Auto-Approved", stats.get("auto_approved", 0))
+    with col3:
+        st.metric("Manual Approved", stats.get("manually_approved", 0))
+    with col4:
+        st.metric("Rejected", stats.get("rejected", 0))
+
+    # Token trend chart
+    if trend:
+        st.markdown("**Recent Token Usage:**")
+
+        # Prepare data for chart
+        chart_data = []
+        for item in trend:
+            chart_data.append(
+                {
+                    "request": item.get("request_id", "")[:8],
+                    "tokens": item.get("actual_tokens", item.get("estimated_tokens", 0)),
+                }
+            )
+
+        if chart_data:
+            import pandas as pd
+
+            df = pd.DataFrame(chart_data)
+            st.bar_chart(df.set_index("request")["tokens"])
+
+    # History table
+    if history:
+        st.markdown("**Request History:**")
+
+        for entry in history[:20]:
+            request_id = entry.get("request_id", "unknown")
+            agent_name = entry.get("agent_name", "unknown")
+            status = entry.get("status", "unknown")
+            estimated = entry.get("estimated_tokens", 0)
+            actual = entry.get("actual_tokens")
+            resolved_at = entry.get("resolved_at", "")[:19] if entry.get("resolved_at") else ""
+
+            status_icon = {
+                "approved": "✅",
+                "auto_approved": "🤖",
+                "rejected": "❌",
+            }.get(status, "❓")
+
+            col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
+            with col1:
+                st.text(f"{status_icon} {agent_name}")
+            with col2:
+                st.text(f"Est: {estimated:,}")
+            with col3:
+                if actual is not None:
+                    st.text(f"Act: {actual:,}")
+                else:
+                    st.text("—")
+            with col4:
+                st.text(resolved_at)
+    else:
+        st.info("No request history yet")
+
 
 def render_all_escalations():
     """Render all escalations across all projects."""
@@ -1553,9 +2033,14 @@ def render_all_escalations():
     for esc in escalations:
         urgency_icon = {"high": "🔴", "medium": "🟡", "low": "⚪"}.get(esc.urgency, "⚪")
 
-        with st.expander(f"{urgency_icon} {esc.question[:80]}{'...' if len(esc.question) > 80 else ''}", expanded=False):
+        with st.expander(
+            f"{urgency_icon} {esc.question[:80]}{'...' if len(esc.question) > 80 else ''}",
+            expanded=False,
+        ):
             st.markdown(f"**Question:** {esc.question}")
-            st.markdown(f"**Type:** {esc.type} | **Urgency:** {esc.urgency.upper()} | **Step:** {esc.step_id}")
+            st.markdown(
+                f"**Type:** {esc.type} | **Urgency:** {esc.urgency.upper()} | **Step:** {esc.step_id}"
+            )
 
             if esc.context:
                 st.markdown("**Context:**")
@@ -1566,8 +2051,10 @@ def render_all_escalations():
                 cols = st.columns(len(esc.options[:4]))
                 for j, opt in enumerate(esc.options[:4]):
                     with cols[j]:
-                        label = opt.get("label", f"Option {j+1}")
-                        if st.button(label, key=f"all_esc_{esc.id}_opt_{j}", use_container_width=True):
+                        label = opt.get("label", f"Option {j + 1}")
+                        if st.button(
+                            label, key=f"all_esc_{esc.id}_opt_{j}", use_container_width=True
+                        ):
                             if client.resolve_escalation(esc.id, opt.get("id", str(j))):
                                 st.success("Resolved!")
                                 time.sleep(0.5)
@@ -1590,7 +2077,10 @@ def render_all_metrics():
     with col2:
         st.metric("Estimated Cost", f"${metrics.total_cost:.2f}")
     with col3:
-        st.metric("API Calls", metrics.total_invocations if hasattr(metrics, 'total_invocations') else "N/A")
+        st.metric(
+            "API Calls",
+            metrics.total_invocations if hasattr(metrics, "total_invocations") else "N/A",
+        )
 
     st.divider()
 
@@ -1615,6 +2105,7 @@ def render_all_metrics():
 # =============================================================================
 # MAIN
 # =============================================================================
+
 
 def main():
     """Main entry point for the Streamlit app."""
@@ -1663,6 +2154,8 @@ def main():
 
         if page == "All Projects":
             render_home()
+        elif page == "Approvals":
+            render_approvals()
         elif page == "All Escalations":
             render_all_escalations()
         elif page == "All Metrics":

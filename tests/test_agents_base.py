@@ -1,16 +1,15 @@
 """Tests for base Agent classes."""
 
-import json
-import pytest
-from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from feud.agents.base import (
     Agent,
     AgentError,
     AgentMetrics,
-    Message,
     EphemeralAgent,
+    Message,
     PersistentAgent,
 )
 
@@ -71,6 +70,44 @@ class TestAgentMetrics:
 
         assert metrics.success is False
         assert metrics.error == "API connection failed"
+
+    def test_cache_metrics(self):
+        """Test cache token tracking in metrics."""
+        metrics = AgentMetrics(
+            agent_type="builder",
+            model="claude-opus-4-5-20251101",
+            input_tokens=5000,
+            output_tokens=2000,
+            cache_creation_tokens=3000,
+            cache_read_tokens=0,
+        )
+
+        assert metrics.cache_creation_tokens == 3000
+        assert metrics.cache_read_tokens == 0
+
+    def test_cache_metrics_read(self):
+        """Test cache read metrics."""
+        metrics = AgentMetrics(
+            agent_type="builder",
+            model="claude-opus-4-5-20251101",
+            input_tokens=2000,
+            output_tokens=1500,
+            cache_creation_tokens=0,
+            cache_read_tokens=8000,
+        )
+
+        assert metrics.cache_creation_tokens == 0
+        assert metrics.cache_read_tokens == 8000
+
+    def test_cache_metrics_defaults(self):
+        """Test cache metrics default to zero."""
+        metrics = AgentMetrics(
+            agent_type="test",
+            model="test-model",
+        )
+
+        assert metrics.cache_creation_tokens == 0
+        assert metrics.cache_read_tokens == 0
 
 
 class TestMessage:
@@ -306,7 +343,7 @@ class TestAgentAPICall:
 
     @pytest.mark.asyncio
     async def test_call_api_success(self, agent):
-        """Test successful API call."""
+        """Test successful API call with cache metrics."""
         agent_obj, _ = agent
 
         # Create mock stream
@@ -315,19 +352,27 @@ class TestAgentAPICall:
         mock_final = MagicMock()
         mock_final.usage.input_tokens = 10
         mock_final.usage.output_tokens = 5
+        mock_final.usage.cache_creation_input_tokens = 100
+        mock_final.usage.cache_read_input_tokens = 50
         mock_stream.get_final_message = AsyncMock(return_value=mock_final)
 
         agent_obj.client.messages.stream = MagicMock(return_value=mock_stream)
         mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
         mock_stream.__aexit__ = AsyncMock(return_value=None)
 
-        response, in_tokens, out_tokens = await agent_obj._call_api([{"role": "user", "content": "Hi"}])
+        response, in_tokens, out_tokens, cache_create, cache_read = await agent_obj._call_api(
+            [{"role": "user", "content": "Hi"}]
+        )
 
         assert response == "Hello World"
         assert in_tokens == 10
         assert out_tokens == 5
+        assert cache_create == 100
+        assert cache_read == 50
         assert agent_obj.total_input_tokens == 10
         assert agent_obj.total_output_tokens == 5
+        assert agent_obj.total_cache_creation_tokens == 100
+        assert agent_obj.total_cache_read_tokens == 50
 
     @staticmethod
     async def _async_generator(items):
@@ -644,3 +689,114 @@ class TestPersistentAgentClass:
         """Test that execute_step raises NotImplementedError."""
         with pytest.raises(NotImplementedError):
             await agent.execute_step(None)
+
+
+class TestPromptCaching:
+    """Tests for prompt caching functionality."""
+
+    @pytest.fixture
+    def agent(self):
+        """Create a concrete agent for testing."""
+
+        class TestAgent(Agent):
+            agent_type = "test"
+
+            def _default_system_prompt(self) -> str:
+                return "You are a test agent with a fairly long system prompt that should be cached for efficiency."
+
+        return TestAgent(
+            model="claude-opus-4-5-20251101",
+            system_prompt="Test system prompt for caching",
+        )
+
+    def test_caching_enabled_by_default(self, agent):
+        """Test that prompt caching is enabled by default."""
+        assert agent.use_prompt_caching is True
+
+    def test_cache_tracking_initialized(self, agent):
+        """Test that cache tracking counters are initialized."""
+        assert agent.total_cache_creation_tokens == 0
+        assert agent.total_cache_read_tokens == 0
+
+    def test_format_system_with_caching_enabled(self, agent):
+        """Test system prompt formatting with caching enabled."""
+        formatted = agent._format_system_with_caching()
+
+        assert isinstance(formatted, list)
+        assert len(formatted) == 1
+        assert formatted[0]["type"] == "text"
+        assert formatted[0]["text"] == "Test system prompt for caching"
+        assert formatted[0]["cache_control"] == {"type": "ephemeral"}
+
+    def test_format_system_with_caching_disabled(self, agent):
+        """Test system prompt formatting with caching disabled."""
+        agent.use_prompt_caching = False
+        formatted = agent._format_system_with_caching()
+
+        assert isinstance(formatted, str)
+        assert formatted == "Test system prompt for caching"
+
+    def test_format_messages_with_caching_empty(self, agent):
+        """Test message formatting with empty messages."""
+        formatted = agent._format_messages_with_caching([])
+        assert formatted == []
+
+    def test_format_messages_with_caching_short_message(self, agent):
+        """Test that short messages are not cached."""
+        messages = [{"role": "user", "content": "Short message"}]
+        formatted = agent._format_messages_with_caching(messages)
+
+        # Short message should not be modified
+        assert formatted == messages
+
+    def test_format_messages_with_caching_long_message(self, agent):
+        """Test that long first user message gets cached."""
+        long_content = "A" * 600  # > 500 chars threshold
+        messages = [{"role": "user", "content": long_content}]
+        formatted = agent._format_messages_with_caching(messages)
+
+        assert len(formatted) == 1
+        assert formatted[0]["role"] == "user"
+        assert isinstance(formatted[0]["content"], list)
+        assert formatted[0]["content"][0]["type"] == "text"
+        assert formatted[0]["content"][0]["text"] == long_content
+        assert formatted[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+
+    def test_format_messages_caches_only_first_user_message(self, agent):
+        """Test that only the first substantial user message is cached."""
+        long_content = "B" * 600
+        messages = [
+            {"role": "user", "content": long_content},
+            {"role": "assistant", "content": "Response"},
+            {"role": "user", "content": long_content},  # Second user message
+        ]
+        formatted = agent._format_messages_with_caching(messages)
+
+        # First message should be cached
+        assert isinstance(formatted[0]["content"], list)
+        assert "cache_control" in formatted[0]["content"][0]
+
+        # Second user message should NOT be cached
+        assert formatted[2]["content"] == long_content  # Plain string, not cached
+
+    def test_format_messages_with_caching_disabled(self, agent):
+        """Test message formatting with caching disabled."""
+        agent.use_prompt_caching = False
+        long_content = "C" * 600
+        messages = [{"role": "user", "content": long_content}]
+        formatted = agent._format_messages_with_caching(messages)
+
+        # Should return unmodified
+        assert formatted == messages
+
+    def test_format_messages_preserves_assistant_messages(self, agent):
+        """Test that assistant messages are preserved unchanged."""
+        long_content = "D" * 600
+        messages = [
+            {"role": "user", "content": long_content},
+            {"role": "assistant", "content": "I am an assistant response"},
+        ]
+        formatted = agent._format_messages_with_caching(messages)
+
+        # Assistant message should be unchanged
+        assert formatted[1] == {"role": "assistant", "content": "I am an assistant response"}

@@ -7,24 +7,24 @@ effectiveness metrics throughout the VDD process.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, List
-
 
 # =============================================================================
 # STEP METRICS (GUI Section 9.2.2)
 # =============================================================================
 
+
 @dataclass
 class StepMetrics:
     """Per-step metrics for tracking and refinement"""
+
     step_id: str
     component: str
 
     # Timing
     started_at: datetime
-    build_completed_at: Optional[datetime]
-    review_completed_at: Optional[datetime]
-    total_duration_seconds: Optional[int]
+    build_completed_at: datetime | None
+    review_completed_at: datetime | None
+    total_duration_seconds: int | None
 
     # Token usage (critical for refinement)
     builder_input_tokens: int
@@ -60,17 +60,19 @@ class StepMetrics:
 
     # Batch info (for cost analysis)
     was_batched: bool
-    batch_id: Optional[str]
-    batch_size: Optional[int]
+    batch_id: str | None
+    batch_size: int | None
 
 
 # =============================================================================
 # PROJECT METRICS (Section 10.1)
 # =============================================================================
 
+
 @dataclass
 class ProjectMetrics:
     """Aggregate metrics for entire project"""
+
     project_id: str
 
     # Totals
@@ -95,6 +97,7 @@ class ProjectMetrics:
 @dataclass
 class AgentMetrics:
     """Per-agent token and cost tracking"""
+
     agent_type: str  # "builder" | "spec_adversary" | "code_adversary" | "spec_manager"
     model: str
 
@@ -114,10 +117,11 @@ class AgentMetrics:
 @dataclass
 class StepTrackingRecord:
     """Full tracking record for a step (Section 10.1)"""
+
     step_id: str
     component: str
     started_at: datetime
-    completed_at: Optional[datetime]
+    completed_at: datetime | None
 
     # Builder metrics
     builder_input_tokens: int
@@ -151,11 +155,13 @@ class StepTrackingRecord:
 # GIT METRICS STORE (Section 9.2.3)
 # =============================================================================
 
+
 class GitMetricsStore:
     """Store VDD metrics in git for versioning and analysis"""
 
     def __init__(self, repo_path: "Path", project_id: str):
         import git
+
         self.repo = git.Repo(repo_path)
         self.project_id = project_id
         self.metrics_branch = f"vdd/{project_id}/metrics"
@@ -183,7 +189,7 @@ class GitMetricsStore:
         # Return to main
         self.repo.git.checkout("main")
 
-    def get_project_metrics(self) -> List[StepMetrics]:
+    def get_project_metrics(self) -> list[StepMetrics]:
         """Load all metrics for analysis"""
         import json
         from pathlib import Path
@@ -234,14 +240,16 @@ class GitMetricsStore:
 @dataclass
 class ComparisonReport:
     """Report comparing multiple benchmark runs"""
-    runs: List["BenchmarkRun"]
-    cost_ranking: List["BenchmarkRun"]
-    quality_ranking: List["BenchmarkRun"]
-    speed_ranking: List["BenchmarkRun"]
-    efficiency_ranking: List["BenchmarkRun"]
+
+    runs: list["BenchmarkRun"]
+    cost_ranking: list["BenchmarkRun"]
+    quality_ranking: list["BenchmarkRun"]
+    speed_ranking: list["BenchmarkRun"]
+    efficiency_ranking: list["BenchmarkRun"]
     recommendation: str
 
 
 class BenchmarkRun:
     """Placeholder for benchmark run data"""
+
     pass

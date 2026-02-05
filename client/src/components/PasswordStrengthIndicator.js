@@ -11,7 +11,7 @@ const PasswordStrengthIndicator = ({ password }) => {
       /[0-9]/.test(pwd),
       /[^A-Za-z0-9]/.test(pwd)
     ];
-    
+
     strength = checks.filter(Boolean).length;
     return strength;
   };

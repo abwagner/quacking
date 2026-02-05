@@ -14,50 +14,44 @@ Modules:
 - github_sync: GitHub Projects integration
 """
 
-from .work_scheduler import (
-    BuildQueueItem,
-    ReviewQueueItem,
-    ReviewBatch,
-    CIResults,
-    CIManager,
-    WorkScheduler,
-)
-
-from .context_manager import (
-    BuilderContext,
-    SpecAdvContext,
-    CodeAdvContext,
-    ContextManager,
-)
-
-from .history_manager import (
-    NodeType,
-    HistoryNode,
-    HistoryManager,
-)
-
-from .orchestrator import (
-    VDDOrchestrator,
-    Config,
-    ProjectResult,
-)
-
-from .metrics import (
-    StepMetrics,
-    ProjectMetrics,
-    AgentMetrics,
-    StepTrackingRecord,
-    GitMetricsStore,
-)
-
 from .benchmark import (
     BenchmarkRun,
     BenchmarkSuite,
     ComparisonReport,
 )
-
+from .context_manager import (
+    BuilderContext,
+    CodeAdvContext,
+    ContextManager,
+    SpecAdvContext,
+)
 from .github_sync import (
     GitHubConfig,
     GitHubProjectsSync,
     StatusUpdate,
+)
+from .history_manager import (
+    HistoryManager,
+    HistoryNode,
+    NodeType,
+)
+from .metrics import (
+    AgentMetrics,
+    GitMetricsStore,
+    ProjectMetrics,
+    StepMetrics,
+    StepTrackingRecord,
+)
+from .orchestrator import (
+    Config,
+    ProjectResult,
+    VDDOrchestrator,
+)
+from .work_scheduler import (
+    BuildQueueItem,
+    CIManager,
+    CIResults,
+    ReviewBatch,
+    ReviewQueueItem,
+    WorkScheduler,
 )

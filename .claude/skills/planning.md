@@ -5,12 +5,14 @@ Use this skill when planning new features, components, or significant changes to
 ## Principles
 
 ### 1. Separate Files for Code and Pseudocode
+
 - Write all code and pseudocode to separate, dedicated files
 - Configuration should have its own files, not be embedded in documentation
 - Pseudocode goes in `docs/pseudocode/` before implementation
 - Implementation goes in `src/feud/` with appropriate module structure
 
 ### 2. Comprehensive Test Scoping
+
 - Scope all testing upfront during planning
 - Ensure unit, regression, and integration tests are planned for all components
 - Define test categories:
@@ -20,6 +22,7 @@ Use this skill when planning new features, components, or significant changes to
 - Test files mirror source structure in `tests/unit/`, `tests/integration/`, `tests/regression/`
 
 ### 3. Minimize Document Size
+
 - Optimize for context usage by keeping documents focused
 - Optional or loosely tied subcomponents should have their own documents
 - Large specifications should be split into:

@@ -15,10 +15,9 @@ Each node in the DAG represents an event in the build process:
 
 import json
 import uuid
-from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from feud.core.models import HistoryNode, HistoryNodeType
 
@@ -48,7 +47,7 @@ class HistoryManager:
         self._nodes: dict[str, HistoryNode] = {}
 
         # Current head (most recent node)
-        self._head: Optional[str] = None
+        self._head: str | None = None
 
         # Load existing nodes
         self._load_all_nodes()
@@ -102,7 +101,7 @@ class HistoryManager:
         )
 
     @property
-    def current_head(self) -> Optional[str]:
+    def current_head(self) -> str | None:
         """Get the current head node ID."""
         return self._head
 
@@ -110,10 +109,10 @@ class HistoryManager:
         self,
         event_type: HistoryNodeType,
         data: dict[str, Any],
-        step_id: Optional[str] = None,
-        parent_ids: Optional[list[str]] = None,
-        canonical_spec_hash: Optional[str] = None,
-        builder_spec_snapshot: Optional[str] = None,
+        step_id: str | None = None,
+        parent_ids: list[str] | None = None,
+        canonical_spec_hash: str | None = None,
+        builder_spec_snapshot: str | None = None,
     ) -> str:
         """
         Record an event in the history.
@@ -155,16 +154,13 @@ class HistoryManager:
 
         return node_id
 
-    def get_node(self, node_id: str) -> Optional[HistoryNode]:
+    def get_node(self, node_id: str) -> HistoryNode | None:
         """Get a node by ID."""
         return self._nodes.get(node_id)
 
     def get_children(self, node_id: str) -> list[HistoryNode]:
         """Get all children of a node."""
-        return [
-            node for node in self._nodes.values()
-            if node_id in node.parent_ids
-        ]
+        return [node for node in self._nodes.values() if node_id in node.parent_ids]
 
     def get_ancestors(self, node_id: str) -> list[HistoryNode]:
         """Get all ancestors of a node (parents, grandparents, etc.)."""
@@ -192,18 +188,12 @@ class HistoryManager:
 
     def get_step_history(self, step_id: str) -> list[HistoryNode]:
         """Get all history nodes for a specific step."""
-        nodes = [
-            node for node in self._nodes.values()
-            if node.step_id == step_id
-        ]
+        nodes = [node for node in self._nodes.values() if node.step_id == step_id]
         return sorted(nodes, key=lambda n: n.timestamp)
 
     def get_nodes_by_type(self, event_type: HistoryNodeType) -> list[HistoryNode]:
         """Get all nodes of a specific type."""
-        return [
-            node for node in self._nodes.values()
-            if node.type == event_type
-        ]
+        return [node for node in self._nodes.values() if node.type == event_type]
 
     def get_path_to_root(self, node_id: str) -> list[HistoryNode]:
         """Get the path from a node to the root (first node)."""
@@ -226,8 +216,8 @@ class HistoryManager:
 
     def get_timeline(
         self,
-        start: Optional[datetime] = None,
-        end: Optional[datetime] = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
     ) -> list[HistoryNode]:
         """
         Get nodes in chronological order within a time range.
@@ -271,19 +261,23 @@ class HistoryManager:
         edges = []
 
         for node in self._nodes.values():
-            nodes.append({
-                "id": node.id,
-                "type": node.type.value,
-                "step_id": node.step_id,
-                "timestamp": node.timestamp.isoformat(),
-                "label": f"{node.type.value}{'/' + node.step_id if node.step_id else ''}",
-            })
+            nodes.append(
+                {
+                    "id": node.id,
+                    "type": node.type.value,
+                    "step_id": node.step_id,
+                    "timestamp": node.timestamp.isoformat(),
+                    "label": f"{node.type.value}{'/' + node.step_id if node.step_id else ''}",
+                }
+            )
 
             for parent_id in node.parent_ids:
-                edges.append({
-                    "source": parent_id,
-                    "target": node.id,
-                })
+                edges.append(
+                    {
+                        "source": parent_id,
+                        "target": node.id,
+                    }
+                )
 
         return {"nodes": nodes, "edges": edges}
 
@@ -302,10 +296,7 @@ class HistoryManager:
 
     def find_merge_points(self) -> list[HistoryNode]:
         """Find nodes that have multiple parents (merge points)."""
-        return [
-            node for node in self._nodes.values()
-            if len(node.parent_ids) > 1
-        ]
+        return [node for node in self._nodes.values() if len(node.parent_ids) > 1]
 
     # =========================================================================
     # CONVENIENCE METHODS FOR COMMON EVENTS
@@ -357,7 +348,7 @@ class HistoryManager:
     def record_spec_evaluation(
         self,
         step_id: str,
-        decisions: list[tuple[str, str, Optional[str]]],
+        decisions: list[tuple[str, str, str | None]],
         escalations_count: int,
     ) -> str:
         """Record Specification Adversary evaluation."""
@@ -365,8 +356,7 @@ class HistoryManager:
             HistoryNodeType.SPEC_EVAL,
             {
                 "decisions": [
-                    {"change_id": d[0], "decision": d[1], "reason": d[2]}
-                    for d in decisions
+                    {"change_id": d[0], "decision": d[1], "reason": d[2]} for d in decisions
                 ],
                 "escalations_count": escalations_count,
             },
@@ -379,7 +369,7 @@ class HistoryManager:
         findings_count: int,
         blocking_count: int,
         verdict: str,
-        batch_id: Optional[str] = None,
+        batch_id: str | None = None,
     ) -> str:
         """Record Code Adversary evaluation."""
         return self.record(
@@ -411,7 +401,7 @@ class HistoryManager:
         self,
         step_id: str,
         verdict: str,
-        proceed_to: Optional[str],
+        proceed_to: str | None,
     ) -> str:
         """Record feedback document generation."""
         return self.record(
@@ -428,7 +418,7 @@ class HistoryManager:
         step_id: str,
         escalation_id: str,
         decision: str,
-        rationale: Optional[str],
+        rationale: str | None,
     ) -> str:
         """Record human decision on escalation."""
         return self.record(

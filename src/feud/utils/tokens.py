@@ -5,8 +5,6 @@ Provides approximate token counting for context window management.
 """
 
 import re
-from typing import Optional
-
 
 # Approximate characters per token for different content types
 CHARS_PER_TOKEN_CODE = 3.5
@@ -96,7 +94,7 @@ def truncate_to_tokens(
         # Try to start at a line boundary
         newline_pos = truncated.find("\n")
         if newline_pos > 0 and newline_pos < 100:
-            truncated = truncated[newline_pos + 1:]
+            truncated = truncated[newline_pos + 1 :]
         return "... [truncated]\n" + truncated
     else:
         truncated = content[:target_chars]
@@ -158,8 +156,8 @@ def fits_in_context(
 
 # Import model context limits from centralized config
 from feud.core.config import (
-    get_model_context_limit,
     MODEL_CONTEXT_LIMITS,
+    get_model_context_limit,
 )
 
 # Re-export for backwards compatibility

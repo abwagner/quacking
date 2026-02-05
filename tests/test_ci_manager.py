@@ -1,20 +1,20 @@
 """Tests for CI Manager."""
 
-import pytest
 import tempfile
 from pathlib import Path
-from unittest.mock import AsyncMock, patch, MagicMock
+
+import pytest
 
 from feud.core.ci_manager import (
-    CIManager,
     CIError,
+    CIManager,
     RunResult,
 )
 from feud.core.models import (
     CIConfig,
+    CoverageRequirements,
     HookConfig,
     RunnerConfig,
-    CoverageRequirements,
 )
 
 
@@ -228,7 +228,12 @@ class TestPreCommitHooks:
     @pytest.mark.asyncio
     async def test_run_single_hook_not_found(self, project_dir):
         """Test running non-existent hook raises error."""
-        manager = CIManager(project_dir, config=CIConfig(pre_commit_hooks=[], post_commit_runners=[], coverage_requirements=None))
+        manager = CIManager(
+            project_dir,
+            config=CIConfig(
+                pre_commit_hooks=[], post_commit_runners=[], coverage_requirements=None
+            ),
+        )
 
         with pytest.raises(CIError, match="Hook not found"):
             await manager.run_single_hook("nonexistent")
@@ -381,8 +386,10 @@ class TestCoverageRequirements:
         manager = CIManager(project_dir, config=config)
 
         # Create mock results
-        from feud.core.models import CIResults
         from datetime import datetime
+
+        from feud.core.models import CIResults
+
         results = CIResults(commit_hash="abc", timestamp=datetime.now())
         results.coverage_overall = 85.0
         results.coverage_new_code = 95.0
@@ -402,8 +409,10 @@ class TestCoverageRequirements:
         )
         manager = CIManager(project_dir, config=config)
 
-        from feud.core.models import CIResults
         from datetime import datetime
+
+        from feud.core.models import CIResults
+
         results = CIResults(commit_hash="abc", timestamp=datetime.now())
         results.coverage_overall = 70.0
 

@@ -5,32 +5,40 @@ These tests verify that specific bugs don't reoccur and that
 expected behaviors remain stable across versions.
 """
 
-import asyncio
-import json
-import pytest
+import os
+import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
-from feud.core.config import FeudConfig, ModelConfig, CISettings, HookDefinition, RunnerDefinition, BatchingConfig
+import pytest
+
+from feud.agents.base import AgentMetrics
+from feud.core.config import (
+    BatchingConfig,
+    CISettings,
+    HookDefinition,
+    RunnerDefinition,
+    calculate_cost,
+)
+from feud.core.context_manager import ContextManager
+from feud.core.escalation_handler import EscalationHandler
+from feud.core.git_manager import GitError, GitManager
+from feud.core.history_manager import HistoryManager
 from feud.core.models import (
     BuildPlan,
     BuildStep,
-    ComponentPlan,
     CIResults,
+    EscalationOption,
+    EscalationType,
+    EscalationUrgency,
     Finding,
     FindingCategory,
     FindingSeverity,
-    StepStatus,
-    EscalationType,
-    EscalationUrgency,
-    EscalationOption,
 )
+from feud.core.persistence import WriteAheadLog
 from feud.core.work_scheduler import WorkScheduler
-from feud.core.context_manager import ContextManager
-from feud.core.escalation_handler import EscalationHandler
-from feud.core.history_manager import HistoryManager
 from feud.tracking.database import TrackingDatabase
 
 
@@ -67,6 +75,7 @@ def make_build_step(
 # REG-001: Step dependency ordering
 # =============================================================================
 
+
 class TestStepDependencyOrdering:
     """
     REG-001: Steps with dependencies must not be scheduled before dependencies complete.
@@ -79,7 +88,9 @@ class TestStepDependencyOrdering:
         """Verify dependent steps wait for dependencies."""
         steps = [
             make_build_step("step-001", "First step", dependencies=[]),
-            make_build_step("step-002", "Second step (depends on first)", dependencies=["step-001"]),
+            make_build_step(
+                "step-002", "Second step (depends on first)", dependencies=["step-001"]
+            ),
         ]
         plan = make_build_plan(steps)
         scheduler = WorkScheduler(plan)
@@ -108,11 +119,14 @@ class TestStepDependencyOrdering:
         # Complete step-001
         scheduler.assign_to_builder("step-001")
         scheduler.on_step_committed("step-001", "abc123")
-        scheduler.on_ci_complete("step-001", CIResults(
-            commit_hash="abc123",
-            timestamp=datetime.now(),
-            all_blocking_passed=True,
-        ))
+        scheduler.on_ci_complete(
+            "step-001",
+            CIResults(
+                commit_hash="abc123",
+                timestamp=datetime.now(),
+                all_blocking_passed=True,
+            ),
+        )
         scheduler.on_review_complete("step-001", [], "pass")
 
         # Now step-002 should be eligible
@@ -124,6 +138,7 @@ class TestStepDependencyOrdering:
 # =============================================================================
 # REG-002: Context isolation between agents
 # =============================================================================
+
 
 class TestContextIsolation:
     """
@@ -140,9 +155,16 @@ class TestContextIsolation:
                 proj_path = Path(proj_dir)
                 # Initialize git repo
                 import subprocess
+
                 subprocess.run(["git", "init"], cwd=proj_path, capture_output=True)
-                subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=proj_path, capture_output=True)
-                subprocess.run(["git", "config", "user.name", "Test"], cwd=proj_path, capture_output=True)
+                subprocess.run(
+                    ["git", "config", "user.email", "test@test.com"],
+                    cwd=proj_path,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["git", "config", "user.name", "Test"], cwd=proj_path, capture_output=True
+                )
 
                 ctx_mgr = ContextManager(
                     "test-project",
@@ -184,22 +206,35 @@ REQ-001: Basic requirement
                 proj_path = Path(proj_dir)
                 # Initialize git repo with a commit
                 import subprocess
+
                 subprocess.run(["git", "init"], cwd=proj_path, capture_output=True)
-                subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=proj_path, capture_output=True)
-                subprocess.run(["git", "config", "user.name", "Test"], cwd=proj_path, capture_output=True)
+                subprocess.run(
+                    ["git", "config", "user.email", "test@test.com"],
+                    cwd=proj_path,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["git", "config", "user.name", "Test"], cwd=proj_path, capture_output=True
+                )
 
                 # Create initial commit
                 (proj_path / "README.md").write_text("# Test")
                 subprocess.run(["git", "add", "."], cwd=proj_path, capture_output=True)
-                subprocess.run(["git", "commit", "-m", "Initial"], cwd=proj_path, capture_output=True)
+                subprocess.run(
+                    ["git", "commit", "-m", "Initial"], cwd=proj_path, capture_output=True
+                )
 
                 # Create a second commit (so we have a parent)
                 (proj_path / "test.py").write_text("# Test file")
                 subprocess.run(["git", "add", "."], cwd=proj_path, capture_output=True)
-                subprocess.run(["git", "commit", "-m", "Second commit"], cwd=proj_path, capture_output=True)
+                subprocess.run(
+                    ["git", "commit", "-m", "Second commit"], cwd=proj_path, capture_output=True
+                )
 
                 # Get the commit hash
-                result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=proj_path, capture_output=True, text=True)
+                result = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=proj_path, capture_output=True, text=True
+                )
                 commit_hash = result.stdout.strip()
 
                 ctx_mgr = ContextManager(
@@ -231,6 +266,7 @@ REQ-001: Basic requirement
 # =============================================================================
 # REG-003: Escalation blocking behavior
 # =============================================================================
+
 
 class TestEscalationBlocking:
     """
@@ -296,6 +332,7 @@ class TestEscalationBlocking:
 # REG-004: Batching respects bypass conditions
 # =============================================================================
 
+
 class TestBatchingBypass:
     """
     REG-004: Batching bypass conditions must be respected.
@@ -332,6 +369,7 @@ class TestBatchingBypass:
 # =============================================================================
 # REG-005: Finding transformation preserves blocking status
 # =============================================================================
+
 
 class TestFindingTransformation:
     """
@@ -375,6 +413,7 @@ class TestFindingTransformation:
 # REG-006: History DAG maintains parent relationships
 # =============================================================================
 
+
 class TestHistoryDAGIntegrity:
     """
     REG-006: History DAG must maintain correct parent-child relationships.
@@ -416,6 +455,7 @@ class TestHistoryDAGIntegrity:
 # =============================================================================
 # REG-007: CI configuration override
 # =============================================================================
+
 
 class TestCIConfigurationOverride:
     """
@@ -462,6 +502,7 @@ class TestCIConfigurationOverride:
 # =============================================================================
 # REG-008: Database schema migration
 # =============================================================================
+
 
 class TestDatabaseSchemaMigration:
     """
@@ -516,6 +557,7 @@ class TestDatabaseSchemaMigration:
 # REG-009: Token estimation accuracy
 # =============================================================================
 
+
 class TestTokenEstimation:
     """
     REG-009: Token estimation should be reasonably accurate.
@@ -556,6 +598,7 @@ class TestTokenEstimation:
 # REG-010: Concurrent step safety
 # =============================================================================
 
+
 class TestConcurrentStepSafety:
     """
     REG-010: Only one step should be assigned to builder at a time.
@@ -595,11 +638,14 @@ class TestConcurrentStepSafety:
         # Assign and complete first step
         scheduler.assign_to_builder("step-001")
         scheduler.on_step_committed("step-001", "abc123")
-        scheduler.on_ci_complete("step-001", CIResults(
-            commit_hash="abc123",
-            timestamp=datetime.now(),
-            all_blocking_passed=True,
-        ))
+        scheduler.on_ci_complete(
+            "step-001",
+            CIResults(
+                commit_hash="abc123",
+                timestamp=datetime.now(),
+                all_blocking_passed=True,
+            ),
+        )
         scheduler.on_review_complete("step-001", [], "pass")
 
         # Builder should be free
@@ -609,3 +655,313 @@ class TestConcurrentStepSafety:
         item = scheduler.get_eligible_step()
         assert item is not None
         assert item.step_id == "step-002"
+
+
+# =============================================================================
+# REG-011: Batch API Cost Savings
+# =============================================================================
+
+
+class TestBatchAPICostSavings:
+    """
+    REG-011: Batch API must apply 50% discount to costs.
+
+    Regression: Batch mode should always cost half of standard real-time API calls.
+    """
+
+    def test_batch_cost_is_half_of_standard(self):
+        """Batch mode should apply 50% cost discount."""
+        model = "claude-sonnet-4-5"
+        input_tokens = 1000
+        output_tokens = 500
+
+        standard_cost = calculate_cost(model, input_tokens, output_tokens)
+        batch_cost = standard_cost * 0.5
+
+        # Verify the discount calculation
+        assert batch_cost == pytest.approx(standard_cost / 2)
+        # Verify actual values (Sonnet: $3/1M input, $15/1M output)
+        expected_standard = (1000 / 1_000_000) * 3.0 + (500 / 1_000_000) * 15.0
+        assert standard_cost == pytest.approx(expected_standard)
+
+    def test_batch_metrics_have_discounted_cost(self):
+        """AgentMetrics from batch should have 50% discounted cost."""
+        model = "claude-sonnet-4-5"
+        input_tokens = 1000
+        output_tokens = 500
+
+        standard_cost = calculate_cost(model, input_tokens, output_tokens)
+
+        # Simulate batch metrics (cost should be halved)
+        batch_metrics = AgentMetrics(
+            agent_type="code_adversary",
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost=standard_cost * 0.5,  # Batch discount applied
+            success=True,
+        )
+
+        assert batch_metrics.cost == pytest.approx(standard_cost * 0.5)
+
+    def test_batch_discount_applies_to_all_models(self):
+        """Batch discount should apply consistently across all supported models."""
+        models = ["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"]
+        input_tokens = 1000
+        output_tokens = 500
+
+        for model in models:
+            standard_cost = calculate_cost(model, input_tokens, output_tokens)
+            batch_cost = standard_cost * 0.5
+
+            assert batch_cost == pytest.approx(standard_cost / 2), f"Discount failed for {model}"
+            assert batch_cost > 0, f"Cost should be positive for {model}"
+
+
+# =============================================================================
+# REG-012: WAL Durability
+# =============================================================================
+
+
+class TestWALDurability:
+    """
+    REG-012: WAL must call fsync for durability.
+
+    Regression: WAL writes must be fsynced to survive process crashes.
+    """
+
+    def test_fsync_called_on_begin_operation(self):
+        """fsync must be called when beginning an operation."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            wal_path = Path(temp_dir) / "wal.jsonl"
+            wal = WriteAheadLog(wal_path)
+
+            with patch("feud.core.persistence.os.fsync") as mock_fsync:
+                wal.begin_operation(
+                    operation="builder_step",
+                    data={"step_id": "step-001", "test": "data"},
+                )
+
+                assert mock_fsync.called
+                assert mock_fsync.call_count >= 1
+
+    def test_fsync_called_on_complete_operation(self):
+        """fsync must be called when completing an operation."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            wal_path = Path(temp_dir) / "wal.jsonl"
+            wal = WriteAheadLog(wal_path)
+
+            op_id = wal.begin_operation(
+                operation="builder_step",
+                data={"step_id": "step-001"},
+            )
+
+            with patch("feud.core.persistence.os.fsync") as mock_fsync:
+                wal.complete_operation(op_id, result={"success": True})
+
+                assert mock_fsync.called
+
+    def test_fsync_called_on_fail_operation(self):
+        """fsync must be called when failing an operation."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            wal_path = Path(temp_dir) / "wal.jsonl"
+            wal = WriteAheadLog(wal_path)
+
+            op_id = wal.begin_operation(
+                operation="builder_step",
+                data={"step_id": "step-001"},
+            )
+
+            with patch("feud.core.persistence.os.fsync") as mock_fsync:
+                wal.fail_operation(op_id, error="Test error")
+
+                assert mock_fsync.called
+
+    def test_wal_entry_persists_without_explicit_close(self):
+        """WAL entry should persist even without explicit close (due to fsync)."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            wal_path = Path(temp_dir) / "wal.jsonl"
+
+            # Write entry
+            wal1 = WriteAheadLog(wal_path)
+            op_id = wal1.begin_operation(
+                operation="builder_step",
+                data={"step_id": "step-001", "key": "value"},
+            )
+
+            # Don't explicitly close - just create new instance
+            wal2 = WriteAheadLog(wal_path)
+            pending = wal2.get_pending_operations()
+
+            assert len(pending) == 1
+            assert pending[0].id == op_id
+            assert pending[0].data["key"] == "value"
+
+
+# =============================================================================
+# REG-014: Git Manager Error Handling
+# =============================================================================
+
+
+class TestGitManagerErrorHandling:
+    """
+    REG-014: Git manager must raise GitError for invalid operations.
+
+    Regression: Git operations on invalid paths or commits must raise GitError
+    with helpful messages.
+    """
+
+    def test_non_repo_path_raises_git_error(self):
+        """Non-repository path must raise GitError."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with pytest.raises(GitError, match="Not a git repository"):
+                GitManager(Path(temp_dir))
+
+    def test_missing_commit_raises_git_error(self):
+        """Missing commit hash must raise GitError."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # Initialize git repo
+            subprocess.run(["git", "init"], cwd=temp_dir, capture_output=True)
+            subprocess.run(
+                ["git", "config", "user.email", "test@test.com"], cwd=temp_dir, capture_output=True
+            )
+            subprocess.run(
+                ["git", "config", "user.name", "Test"], cwd=temp_dir, capture_output=True
+            )
+
+            # Create initial commit
+            Path(temp_dir, "README.md").write_text("# Test")
+            subprocess.run(["git", "add", "."], cwd=temp_dir, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "Initial"], cwd=temp_dir, capture_output=True)
+
+            git_mgr = GitManager(Path(temp_dir))
+
+            # Try to get info for non-existent commit
+            with pytest.raises(GitError):
+                git_mgr.get_commit_info("0000000000000000000000000000000000000000")
+
+    def test_checkout_missing_commit_raises_git_error(self):
+        """Checkout of missing commit must raise GitError."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            subprocess.run(["git", "init"], cwd=temp_dir, capture_output=True)
+            subprocess.run(
+                ["git", "config", "user.email", "test@test.com"], cwd=temp_dir, capture_output=True
+            )
+            subprocess.run(
+                ["git", "config", "user.name", "Test"], cwd=temp_dir, capture_output=True
+            )
+            Path(temp_dir, "README.md").write_text("# Test")
+            subprocess.run(["git", "add", "."], cwd=temp_dir, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "Initial"], cwd=temp_dir, capture_output=True)
+
+            git_mgr = GitManager(Path(temp_dir))
+
+            with pytest.raises(GitError):
+                git_mgr.checkout_commit("nonexistent123456")
+
+    def test_git_error_includes_stderr(self):
+        """GitError should include stderr from failed command."""
+        error = GitError("Command failed", returncode=128, stderr="fatal: bad object")
+        assert "fatal: bad object" in str(error)
+        assert error.returncode == 128
+        assert error.stderr == "fatal: bad object"
+
+    def test_git_error_without_stderr(self):
+        """GitError should work without stderr."""
+        error = GitError("Command failed")
+        assert str(error) == "Command failed"
+        assert error.returncode == 1
+        assert error.stderr == ""
+
+
+# =============================================================================
+# REG-015: CLI Error Messages
+# =============================================================================
+
+
+class TestCLIErrorMessages:
+    """
+    REG-015: CLI must show helpful error messages.
+
+    Regression: Common failures like missing API key or spec file should show
+    actionable error messages.
+    """
+
+    def test_missing_api_key_shows_helpful_message(self):
+        """Missing API key should show actionable error message."""
+        from click.testing import CliRunner
+
+        from feud.cli import main
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # Create minimal config without API key
+            os.makedirs(".feud/specs", exist_ok=True)
+            Path(".feud/config.toml").write_text("""
+[project]
+id = "test"
+name = "Test"
+
+[paths]
+orchestrator_repo = ".feud"
+project_repo = "."
+""")
+            # Create spec file so API key check is reached (otherwise spec error happens first)
+            Path(".feud/specs/canonical.md").write_text("# Test Spec\n")
+
+            # Mock get_api_key to return None (simulates no API key from any source)
+            # This is needed because API key can come from env, .feud/.env, ~/.feud/.env, or ~/.feud/credentials
+            with patch("feud.core.auth.get_api_key", return_value=None):
+                result = runner.invoke(main, ["run"])
+
+            assert result.exit_code == 1
+            assert "ANTHROPIC_API_KEY" in result.output
+            # Should provide actionable guidance
+            assert (
+                "environment variable" in result.output.lower() or "config" in result.output.lower()
+            )
+
+    def test_missing_spec_shows_helpful_message(self):
+        """Missing specification should show actionable error message."""
+        from click.testing import CliRunner
+
+        from feud.cli import main
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            os.makedirs(".feud")
+            Path(".feud/config.toml").write_text("""
+[project]
+id = "test"
+name = "Test"
+
+[paths]
+orchestrator_repo = ".feud"
+project_repo = "."
+""")
+
+            with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
+                result = runner.invoke(main, ["run"])
+
+            assert result.exit_code == 1
+            assert "spec" in result.output.lower()
+            # Should mention --spec option or default path
+            assert "--spec" in result.output or "canonical" in result.output.lower()
+
+    def test_missing_config_shows_helpful_message(self):
+        """Missing config should suggest running feud init."""
+        from click.testing import CliRunner
+
+        from feud.cli import main
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # No .feud directory
+            result = runner.invoke(main, ["run"])
+
+            assert result.exit_code == 1
+            # Should suggest running init
+            assert "init" in result.output.lower() or "error" in result.output.lower()

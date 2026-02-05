@@ -2,8 +2,8 @@
 
 ## Task Management Application Specification
 
-**Version:** 1.0  
-**Status:** Benchmark Specification  
+**Version:** 1.0
+**Status:** Benchmark Specification
 **Purpose:** Standardized project for VDD framework evaluation and model comparison
 
 ---
@@ -13,6 +13,7 @@
 ### 1.1 Product Description
 
 TaskFlow is a full-stack task management application consisting of:
+
 - A RESTful API backend
 - A web-based graphical user interface
 - Real-time collaboration features
@@ -20,6 +21,7 @@ TaskFlow is a full-stack task management application consisting of:
 ### 1.2 Benchmark Suitability
 
 This project is designed for VDD benchmarking because:
+
 - **Moderate complexity**: ~15-20 build steps, 2,500-4,000 LOC
 - **Full-stack coverage**: Backend, frontend, database, real-time
 - **Diverse requirement types**: CRUD, auth, business logic, UI/UX
@@ -45,6 +47,7 @@ This project is designed for VDD benchmarking because:
 ### REQ-001: User Authentication
 
 #### Description
+
 JWT-based authentication with email/password, supporting access and refresh tokens.
 
 #### Acceptance Criteria
@@ -108,6 +111,7 @@ JWT-based authentication with email/password, supporting access and refresh toke
 ### REQ-002: Task Management
 
 #### Description
+
 Full CRUD operations for tasks with rich metadata and status workflow.
 
 #### Acceptance Criteria
@@ -198,6 +202,7 @@ stateDiagram-v2
 ### REQ-003: Project Organization
 
 #### Description
+
 Tasks can be organized into projects. Projects have members with role-based access.
 
 #### Acceptance Criteria
@@ -285,6 +290,7 @@ Tasks can be organized into projects. Projects have members with role-based acce
 ### REQ-004: Search and Filtering
 
 #### Description
+
 Advanced task search with multiple filter criteria and full-text search.
 
 #### Acceptance Criteria
@@ -323,6 +329,7 @@ Advanced task search with multiple filter criteria and full-text search.
 ### REQ-005: Real-Time Updates
 
 #### Description
+
 WebSocket-based real-time notifications for task and project changes.
 
 #### Acceptance Criteria
@@ -362,6 +369,7 @@ WebSocket-based real-time notifications for task and project changes.
 ### REQ-006: Analytics Dashboard
 
 #### Description
+
 Basic reporting on task completion, productivity, and project health.
 
 #### Acceptance Criteria
@@ -378,6 +386,7 @@ Basic reporting on task completion, productivity, and project health.
 #### Query Parameters
 
 All analytics endpoints support:
+
 - `project_id`: Filter to specific project
 - `start_date`, `end_date`: Date range (default: last 30 days)
 - `granularity`: `day | week | month` (for time series)
@@ -431,21 +440,21 @@ flowchart TB
         NewBtn["+ New Task"]
         Avatar["User Menu"]
     end
-    
+
     subgraph Main["Main Layout"]
         subgraph Sidebar["Sidebar"]
             Inbox["Inbox"]
             Projects["Projects List"]
             NewProj["+ New Project"]
         end
-        
+
         subgraph Content["Content Area"]
             Today["Today Section"]
             Upcoming["Upcoming Section"]
             TaskList["Task Cards"]
         end
     end
-    
+
     Header --> Main
     Sidebar --> Content
 ```
@@ -620,6 +629,7 @@ Slide-in panel from right (50% width on desktop, full on mobile).
 ### 5.3 Test Data
 
 Provide fixtures for:
+
 - 10 users (various roles)
 - 5 projects (various member configurations)
 - 100 tasks (various statuses, priorities, dates)
@@ -650,6 +660,7 @@ Based on this specification, the Planning Agent should produce approximately:
 | 15 | Integration | E2E tests and final polish |
 
 **Expected Metrics:**
+
 - Total LOC: 3,000-4,500
 - Total tokens: 200K-350K
 - Total cost: $3-8 (model-dependent)

@@ -5,29 +5,36 @@ Feud is a Verification-Driven Development (VDD) Framework - a multi-agent orches
 ## Documentation Index
 
 ### Getting Started
+
 - [Installation](installation.md) - How to install and configure Feud
 - [Quick Start](quickstart.md) - Get started with your first VDD project
 
 ### Configuration
+
 - [Configuration Guide](configuration.md) - Complete configuration reference
 - [CI/CD Configuration](ci_configuration.md) - Setting up hooks and runners
 
 ### Architecture
+
 - [System Architecture](architecture.md) - Overview of the VDD system
 - [Agent Roles](agents.md) - Description of each agent type
 
 ### API Reference
+
 - [CLI Reference](cli_reference.md) - Command line interface documentation
 - [WebSocket Protocol](websocket_protocol.md) - Daemon mode WebSocket API specification
 
 ### GUI
+
 - [GUI Design](Feud_GUI_Design.md) - Dashboard and interface design
 - [Troubleshooting](Troubleshooting.md) - Common issues and solutions
 
 ### Integrations
+
 - [GitHub Projects](Feud_GitHub_Projects_Integration.md) - Optional GitHub Projects integration
 
 ### Development
+
 - [Contributing](contributing.md) - How to contribute to Feud
 - [Testing](testing.md) - Running and writing tests
 

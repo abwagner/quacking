@@ -1,7 +1,8 @@
 # Feud TDD - Remaining Work Items
 
-**Last Updated:** January 22, 2026
+**Last Updated:** February 5, 2026
 ---
+
 DO NOT UNDER ANY CIRCUMSTANCES USE THIS AS A CHECKLIST
 DO NOT ADD CHECKBOXES
 DO NOT LEAVE COMPLETED TASKS ON THIS LIST
@@ -25,16 +26,8 @@ These will be determined after running the benchmark project:
 
 ### Integration Tests - Missing Scenarios
 
-#### Batch API Integration
-- End-to-end batch submission and polling
-- Batch recovery after daemon restart
-- Batch timeout handling
-
-#### WAL Recovery Integration
-- Orchestrator crash during Builder step
-- Recovery from pending WAL operations
-
 #### Multi-step Build Flow
+
 - Current integration test covers basic 2-step flow; needs:
   - Steps with multiple dependencies (diamond pattern)
   - Parallel step execution (when dependencies allow)
@@ -42,34 +35,16 @@ These will be determined after running the benchmark project:
   - Maximum retry limit handling
 
 #### Escalation Flow Integration
+
 - Escalation blocking build progress
 - Escalation resolution continuing build
 - Multiple simultaneous escalations
 
 #### CLI-to-Daemon Integration
+
 - `feud run` starting daemon and orchestration
 - `feud status` querying running daemon
 - `feud escalations` resolving blocking escalation
-
-### Regression Tests - Additional Coverage
-
-#### REG-011: Batch API Cost Savings
-- Verify batch mode applies 50% discount to costs
-- Verify non-batch mode uses full pricing
-
-#### REG-012: WAL Durability
-- Verify fsync called on WAL writes
-- Verify WAL survives process kill (SIGKILL)
-
-#### REG-014: Git Manager Error Handling
-- Verify non-repo path raises GitError
-- Verify missing commit raises GitError
-- Verify merge conflict detection
-
-#### REG-015: CLI Error Messages
-- Verify missing API key shows helpful message
-- Verify missing spec file shows helpful message
-- Verify daemon connection failure shows helpful message
 
 ## Deferred / Future Work
 

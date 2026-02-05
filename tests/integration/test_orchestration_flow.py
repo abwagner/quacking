@@ -5,39 +5,36 @@ These tests verify that all components work together correctly,
 using mock API responses to simulate the Anthropic API.
 """
 
-import asyncio
-import json
-import pytest
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from feud.agents.base import AgentMetrics
+from feud.agents.builder import BuilderStepResult, FileChange
+from feud.agents.code_adversary import CodeReviewResult
+from feud.agents.planning import PlanningResult
+from feud.agents.spec_manager import FeedbackGenerationResult
 from feud.core.config import FeudConfig, ModelConfig
-from feud.core.orchestrator import VDDOrchestrator, ProjectResult
 from feud.core.models import (
     BuildPlan,
     BuildStep,
     CIConfig,
-    ComponentPlan,
     CIResults,
     CoverageRequirements,
-    SuiteResults,
+    EscalationOption,
     EscalationType,
     EscalationUrgency,
-    EscalationOption,
+    SuiteResults,
 )
-from feud.agents.planning import PlanningAgent, PlanningResult
-from feud.agents.builder import BuilderAgent, BuilderStepResult, FileChange
-from feud.agents.code_adversary import CodeAdversaryAgent, CodeReviewResult
-from feud.agents.spec_adversary import SpecAdversaryAgent, SpecEvaluationResult
-from feud.agents.spec_manager import SpecManagerAgent, FeedbackGenerationResult
-from feud.agents.base import AgentMetrics
-
+from feud.core.orchestrator import VDDOrchestrator
 
 # =============================================================================
 # Fixtures
 # =============================================================================
+
 
 @pytest.fixture
 def temp_dirs():
@@ -49,6 +46,7 @@ def temp_dirs():
 
             # Initialize git repo
             import subprocess
+
             subprocess.run(["git", "init"], cwd=proj_path, capture_output=True)
             subprocess.run(
                 ["git", "config", "user.email", "test@test.com"],
@@ -116,6 +114,7 @@ The system shall provide a function `greet(name)` that returns "Hello, {name}!" 
 # =============================================================================
 # Mock Responses
 # =============================================================================
+
 
 def create_mock_plan_response():
     """Create mock planning agent response."""
@@ -246,6 +245,7 @@ def create_mock_feedback_response(step_id: str):
 # Integration Tests
 # =============================================================================
 
+
 class TestOrchestrationFlow:
     """Integration tests for the full orchestration flow."""
 
@@ -276,45 +276,49 @@ class TestOrchestrationFlow:
 
         # Setup planning mock
         mock_planning = MagicMock()
-        mock_planning.create_plan = AsyncMock(return_value=PlanningResult(
-            build_plan=BuildPlan(
-                project_id=config.project_id,
-                created_at=datetime.now(),
-                components=[],
-                steps=[
-                    BuildStep(
-                        step_id=s["step_id"],
-                        component="core",
-                        description=s["description"],
-                        requirements=s["requirements"],
-                        dependencies=s["dependencies"],
-                    )
-                    for s in plan_data["build_plan"]["steps"]
-                ],
-            ),
-            ci_config=CIConfig(
-                pre_commit_hooks=[],
-                post_commit_runners=[],
-                coverage_requirements=CoverageRequirements(),
-            ),
-            builder_spec=plan_data["builder_spec"],
-            metrics=AgentMetrics(
-                agent_type="planning",
-                model="claude-sonnet-4-5",
-                input_tokens=100,
-                output_tokens=200,
-                duration_seconds=1.0,
-                success=True,
-            ),
-        ))
+        mock_planning.create_plan = AsyncMock(
+            return_value=PlanningResult(
+                build_plan=BuildPlan(
+                    project_id=config.project_id,
+                    created_at=datetime.now(),
+                    components=[],
+                    steps=[
+                        BuildStep(
+                            step_id=s["step_id"],
+                            component="core",
+                            description=s["description"],
+                            requirements=s["requirements"],
+                            dependencies=s["dependencies"],
+                        )
+                        for s in plan_data["build_plan"]["steps"]
+                    ],
+                ),
+                ci_config=CIConfig(
+                    pre_commit_hooks=[],
+                    post_commit_runners=[],
+                    coverage_requirements=CoverageRequirements(),
+                ),
+                builder_spec=plan_data["builder_spec"],
+                metrics=AgentMetrics(
+                    agent_type="planning",
+                    model="claude-sonnet-4-5",
+                    input_tokens=100,
+                    output_tokens=200,
+                    duration_seconds=1.0,
+                    success=True,
+                ),
+            )
+        )
         orchestrator._planning_agent = mock_planning
 
         # Setup builder mock
         mock_builder = MagicMock()
+
         async def mock_execute_step(context, sub_tasks=None):
             step_id = context.current_step.step_id
             data = create_mock_builder_response(step_id)
             from feud.agents.builder import BuilderOutput
+
             return BuilderStepResult(
                 step_id=step_id,
                 output=BuilderOutput(
@@ -343,7 +347,9 @@ class TestOrchestrationFlow:
                 ),
                 success=True,
             )
+
         mock_builder.execute_step = mock_execute_step
+
         # Mock analyze_step for chunked workflow
         async def mock_analyze_step(context):
             return {
@@ -351,7 +357,9 @@ class TestOrchestrationFlow:
                 "proposed_files": [],
                 "complexity": "low",
             }
+
         mock_builder.analyze_step = mock_analyze_step
+
         # Create a proper mock for apply_file_changes that works as instance method
         def mock_apply_file_changes(changes, project_path):
             for change in changes:
@@ -360,13 +368,16 @@ class TestOrchestrationFlow:
                 if change.content:
                     file_path.write_text(change.content)
             return [c.path for c in changes]
+
         mock_builder.apply_file_changes = mock_apply_file_changes
         orchestrator._builder_agent = mock_builder
 
         # Setup spec manager mock
         mock_spec_mgr = MagicMock()
+
         async def mock_spec_process(context):
             from feud.core.models import SpecManagerOutput
+
             return FeedbackGenerationResult(
                 output=SpecManagerOutput(
                     step_id=context.step_id,
@@ -386,13 +397,16 @@ class TestOrchestrationFlow:
                     success=True,
                 ),
             )
+
         mock_spec_mgr.process = mock_spec_process
         orchestrator._spec_manager = mock_spec_mgr
 
         # Setup code adversary mock - need to patch the property since it returns new instance each time
         code_adv_mock = MagicMock()
+
         async def mock_code_eval(context):
             from feud.core.models import CodeAdversaryOutput
+
             return CodeReviewResult(
                 output=CodeAdversaryOutput(
                     step_id=context.step_id,
@@ -410,6 +424,7 @@ class TestOrchestrationFlow:
                     success=True,
                 ),
             )
+
         code_adv_mock.evaluate = mock_code_eval
 
         # Mock CI manager and code_adversary property
@@ -430,7 +445,11 @@ class TestOrchestrationFlow:
             )
 
             # Patch code_adversary property at class level
-            with patch.object(VDDOrchestrator, "code_adversary", new_callable=lambda: property(lambda self: code_adv_mock)):
+            with patch.object(
+                VDDOrchestrator,
+                "code_adversary",
+                new_callable=lambda: property(lambda self: code_adv_mock),
+            ):
                 # Run orchestration
                 result = await orchestrator.run_project(sample_spec)
 
@@ -446,69 +465,76 @@ class TestOrchestrationFlow:
 
         # Setup planning mock by setting private attribute
         mock_planning = MagicMock()
-        mock_planning.create_plan = AsyncMock(return_value=PlanningResult(
-            build_plan=BuildPlan(
-                project_id=config.project_id,
-                created_at=datetime.now(),
-                components=[],
-                steps=[
-                    BuildStep(
-                        step_id="step-001",
-                        component="core",
-                        description="Test step",
-                        requirements=["REQ-001"],
-                        dependencies=[],
-                    ),
-                ],
-            ),
-            ci_config=CIConfig(
-                pre_commit_hooks=[],
-                post_commit_runners=[],
-                coverage_requirements=CoverageRequirements(),
-            ),
-            builder_spec="# Builder Spec",
-            metrics=AgentMetrics(
-                agent_type="planning",
-                model="claude-sonnet-4-5",
-                input_tokens=100,
-                output_tokens=200,
-                duration_seconds=1.0,
-                success=True,
-            ),
-        ))
+        mock_planning.create_plan = AsyncMock(
+            return_value=PlanningResult(
+                build_plan=BuildPlan(
+                    project_id=config.project_id,
+                    created_at=datetime.now(),
+                    components=[],
+                    steps=[
+                        BuildStep(
+                            step_id="step-001",
+                            component="core",
+                            description="Test step",
+                            requirements=["REQ-001"],
+                            dependencies=[],
+                        ),
+                    ],
+                ),
+                ci_config=CIConfig(
+                    pre_commit_hooks=[],
+                    post_commit_runners=[],
+                    coverage_requirements=CoverageRequirements(),
+                ),
+                builder_spec="# Builder Spec",
+                metrics=AgentMetrics(
+                    agent_type="planning",
+                    model="claude-sonnet-4-5",
+                    input_tokens=100,
+                    output_tokens=200,
+                    duration_seconds=1.0,
+                    success=True,
+                ),
+            )
+        )
         orchestrator._planning_agent = mock_planning
 
         # Setup builder mock
         mock_builder = MagicMock()
         from feud.agents.builder import BuilderOutput
-        mock_builder.execute_step = AsyncMock(return_value=BuilderStepResult(
-            step_id="step-001",
-            output=BuilderOutput(
+
+        mock_builder.execute_step = AsyncMock(
+            return_value=BuilderStepResult(
                 step_id="step-001",
-                files_created=["src/test.py"],
-                files_modified=[],
-                tests_created=[],
+                output=BuilderOutput(
+                    step_id="step-001",
+                    files_created=["src/test.py"],
+                    files_modified=[],
+                    tests_created=[],
+                    commit_message="test commit",
+                ),
+                file_changes=[
+                    FileChange(path="src/test.py", action="create", content="# test"),
+                ],
                 commit_message="test commit",
-            ),
-            file_changes=[
-                FileChange(path="src/test.py", action="create", content="# test"),
-            ],
-            commit_message="test commit",
-            metrics=AgentMetrics(
-                agent_type="builder",
-                model="claude-sonnet-4-5",
-                input_tokens=100,
-                output_tokens=100,
-                duration_seconds=1.0,
+                metrics=AgentMetrics(
+                    agent_type="builder",
+                    model="claude-sonnet-4-5",
+                    input_tokens=100,
+                    output_tokens=100,
+                    duration_seconds=1.0,
+                    success=True,
+                ),
                 success=True,
-            ),
-            success=True,
-        ))
-        mock_builder.analyze_step = AsyncMock(return_value={
-            "understanding": "Mock analysis",
-            "proposed_files": [],
-            "complexity": "low",
-        })
+            )
+        )
+        mock_builder.analyze_step = AsyncMock(
+            return_value={
+                "understanding": "Mock analysis",
+                "proposed_files": [],
+                "complexity": "low",
+            }
+        )
 
         def apply_changes(changes, path):
             for c in changes:
@@ -548,6 +574,7 @@ class TestOrchestrationFlow:
             build_item = orchestrator.scheduler.get_build_item("step-001")
             # Check status instead of ci_passed (attribute doesn't exist)
             from feud.core.models import StepStatus
+
             assert build_item.status == StepStatus.CI_FAILED
 
 
@@ -651,66 +678,73 @@ class TestErrorRecovery:
 
         # Setup planning mock by setting private attribute
         mock_planning = MagicMock()
-        mock_planning.create_plan = AsyncMock(return_value=PlanningResult(
-            build_plan=BuildPlan(
-                project_id=config.project_id,
-                created_at=datetime.now(),
-                components=[],
-                steps=[
-                    BuildStep(
-                        step_id="step-001",
-                        component="core",
-                        description="Test step",
-                        requirements=["REQ-001"],
-                        dependencies=[],
-                    ),
-                ],
-            ),
-            ci_config=CIConfig(
-                pre_commit_hooks=[],
-                post_commit_runners=[],
-                coverage_requirements=CoverageRequirements(),
-            ),
-            builder_spec="# Builder Spec",
-            metrics=AgentMetrics(
-                agent_type="planning",
-                model="claude-sonnet-4-5",
-                input_tokens=100,
-                output_tokens=200,
-                duration_seconds=1.0,
-                success=True,
-            ),
-        ))
+        mock_planning.create_plan = AsyncMock(
+            return_value=PlanningResult(
+                build_plan=BuildPlan(
+                    project_id=config.project_id,
+                    created_at=datetime.now(),
+                    components=[],
+                    steps=[
+                        BuildStep(
+                            step_id="step-001",
+                            component="core",
+                            description="Test step",
+                            requirements=["REQ-001"],
+                            dependencies=[],
+                        ),
+                    ],
+                ),
+                ci_config=CIConfig(
+                    pre_commit_hooks=[],
+                    post_commit_runners=[],
+                    coverage_requirements=CoverageRequirements(),
+                ),
+                builder_spec="# Builder Spec",
+                metrics=AgentMetrics(
+                    agent_type="planning",
+                    model="claude-sonnet-4-5",
+                    input_tokens=100,
+                    output_tokens=200,
+                    duration_seconds=1.0,
+                    success=True,
+                ),
+            )
+        )
         orchestrator._planning_agent = mock_planning
 
         # Setup builder mock that fails
         mock_builder = MagicMock()
         from feud.agents.builder import BuilderOutput
-        mock_builder.execute_step = AsyncMock(return_value=BuilderStepResult(
-            step_id="step-001",
-            output=BuilderOutput(
+
+        mock_builder.execute_step = AsyncMock(
+            return_value=BuilderStepResult(
                 step_id="step-001",
-                files_created=[],
-                files_modified=[],
-                tests_created=[],
+                output=BuilderOutput(
+                    step_id="step-001",
+                    files_created=[],
+                    files_modified=[],
+                    tests_created=[],
+                    commit_message="",
+                ),
+                file_changes=[],
                 commit_message="",
-            ),
-            file_changes=[],
-            commit_message="",
-            metrics=AgentMetrics(
-                agent_type="builder",
-                model="claude-sonnet-4-5",
+                metrics=AgentMetrics(
+                    agent_type="builder",
+                    model="claude-sonnet-4-5",
+                    success=False,
+                    error="API error",
+                ),
                 success=False,
                 error="API error",
-            ),
-            success=False,
-            error="API error",
-        ))
-        mock_builder.analyze_step = AsyncMock(return_value={
-            "understanding": "Mock analysis",
-            "proposed_files": [],
-            "complexity": "low",
-        })
+            )
+        )
+        mock_builder.analyze_step = AsyncMock(
+            return_value={
+                "understanding": "Mock analysis",
+                "proposed_files": [],
+                "complexity": "low",
+            }
+        )
         orchestrator._builder_agent = mock_builder
 
         plan_result = await orchestrator._run_planning(sample_spec)
@@ -725,6 +759,7 @@ class TestErrorRecovery:
         assert build_item is not None
         # Builder failure causes CI_FAILED status
         from feud.core.models import StepStatus
+
         assert build_item.status == StepStatus.CI_FAILED
 
     @pytest.mark.asyncio

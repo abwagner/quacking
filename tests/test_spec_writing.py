@@ -5,27 +5,25 @@ These tests cover the SpecWriterSkill class, state management,
 helper functions, and serialization.
 """
 
+from unittest.mock import MagicMock, patch
+
 import pytest
-from datetime import datetime
-from pathlib import Path
-from unittest.mock import MagicMock, patch, AsyncMock
 
 from feud.skills.spec_writing import (
-    SpecWriterPhase,
-    Requirement,
     Component,
-    SpecWriterState,
+    Requirement,
+    SpecWriterPhase,
     SpecWriterSkill,
-    generate_spec_template,
+    SpecWriterState,
     generate_architecture_mermaid,
+    generate_spec_template,
     parse_conversation_to_spec,
-    SPEC_GENERATION_PROMPT,
 )
-
 
 # =============================================================================
 # Enum Tests
 # =============================================================================
+
 
 class TestSpecWriterPhase:
     """Tests for SpecWriterPhase enum."""
@@ -51,6 +49,7 @@ class TestSpecWriterPhase:
 # =============================================================================
 # Dataclass Tests
 # =============================================================================
+
 
 class TestRequirement:
     """Tests for Requirement dataclass."""
@@ -140,6 +139,7 @@ class TestSpecWriterState:
 # Helper Function Tests
 # =============================================================================
 
+
 class TestGenerateArchitectureMermaid:
     """Tests for generate_architecture_mermaid function."""
 
@@ -175,7 +175,9 @@ class TestGenerateArchitectureMermaid:
         state = SpecWriterState()
         state.components = [
             Component(name="User Service", description="Handles users"),
-            Component(name="Auth Service", description="Authentication", dependencies=["User Service"]),
+            Component(
+                name="Auth Service", description="Authentication", dependencies=["User Service"]
+            ),
         ]
 
         result = generate_architecture_mermaid(state)
@@ -336,6 +338,7 @@ class TestParseConversationToSpec:
 # =============================================================================
 # SpecWriterSkill Tests
 # =============================================================================
+
 
 class TestSpecWriterSkillInit:
     """Tests for SpecWriterSkill initialization."""
@@ -841,6 +844,7 @@ class TestSpecWriterSkillSerialization:
 # =============================================================================
 # Integration Tests
 # =============================================================================
+
 
 class TestSpecWriterWorkflow:
     """Integration tests for complete spec writing workflows."""

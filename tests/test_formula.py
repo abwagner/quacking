@@ -1,18 +1,16 @@
 """Tests for Formula system."""
 
-import pytest
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from feud.core.formula import (
     Formula,
-    FormulaVariable,
-    FormulaStep,
-    FormulaTrap,
-    FormulaCIHook,
-    FormulaCIRunner,
-    FormulaManager,
     FormulaError,
+    FormulaManager,
+    FormulaStep,
+    FormulaVariable,
 )
 
 
@@ -96,7 +94,7 @@ class TestFormula:
 
     def test_load_basic_formula(self, formula_dir):
         """Test loading a basic formula from TOML."""
-        formula_content = '''
+        formula_content = """
 formula = "basic-test"
 description = "A basic test formula"
 version = 1
@@ -105,7 +103,7 @@ version = 1
 id = "step-1"
 title = "First Step"
 description = "Do the first thing"
-'''
+"""
         formula_file = formula_dir / "basic-test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -119,7 +117,7 @@ description = "Do the first thing"
 
     def test_load_formula_with_variables(self, formula_dir):
         """Test loading a formula with variable definitions."""
-        formula_content = '''
+        formula_content = """
 formula = "with-vars"
 description = "Formula with variables"
 version = 1
@@ -136,7 +134,7 @@ default = "3000"
 id = "step-1"
 title = "Setup {{project_name}}"
 description = "Initialize {{project_name}} on port {{port}}"
-'''
+"""
         formula_file = formula_dir / "with-vars.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -148,7 +146,7 @@ description = "Initialize {{project_name}} on port {{port}}"
 
     def test_load_formula_with_traps(self, formula_dir):
         """Test loading a formula with traps."""
-        formula_content = '''
+        formula_content = """
 formula = "with-traps"
 description = "Formula with traps"
 version = 1
@@ -162,7 +160,7 @@ description = "Do something"
 id = "trap-1"
 description = "Hidden edge case"
 hidden = true
-'''
+"""
         formula_file = formula_dir / "with-traps.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -174,7 +172,7 @@ hidden = true
 
     def test_load_formula_with_ci(self, formula_dir):
         """Test loading a formula with CI configuration."""
-        formula_content = '''
+        formula_content = """
 formula = "with-ci"
 description = "Formula with CI"
 version = 1
@@ -195,7 +193,7 @@ timeout_seconds = 60
 name = "test"
 command = "npm test"
 produces_coverage = true
-'''
+"""
         formula_file = formula_dir / "with-ci.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -252,7 +250,7 @@ template = """
 
     def test_validate_variables_all_provided(self, formula_dir):
         """Test validation when all required variables provided."""
-        formula_content = '''
+        formula_content = """
 formula = "test"
 description = "Test"
 version = 1
@@ -264,7 +262,7 @@ required = true
 [vars.optional_var]
 description = "Optional"
 required = false
-'''
+"""
         formula_file = formula_dir / "test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -275,7 +273,7 @@ required = false
 
     def test_validate_variables_missing_required(self, formula_dir):
         """Test validation when required variable missing."""
-        formula_content = '''
+        formula_content = """
 formula = "test"
 description = "Test"
 version = 1
@@ -283,7 +281,7 @@ version = 1
 [vars.required_var]
 description = "Required"
 required = true
-'''
+"""
         formula_file = formula_dir / "test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -295,7 +293,7 @@ required = true
 
     def test_render_substitutes_variables(self, formula_dir):
         """Test that render substitutes variables."""
-        formula_content = '''
+        formula_content = """
 formula = "render-test"
 description = "{{project_name}} project"
 version = 1
@@ -308,7 +306,7 @@ required = true
 id = "step-1"
 title = "Setup {{project_name}}"
 description = "Initialize {{project_name}}"
-'''
+"""
         formula_file = formula_dir / "render-test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -321,7 +319,7 @@ description = "Initialize {{project_name}}"
 
     def test_render_uses_defaults(self, formula_dir):
         """Test that render uses default values."""
-        formula_content = '''
+        formula_content = """
 formula = "default-test"
 description = "Port: {{port}}"
 version = 1
@@ -329,7 +327,7 @@ version = 1
 [vars.port]
 description = "Port"
 default = "8080"
-'''
+"""
         formula_file = formula_dir / "default-test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -340,7 +338,7 @@ default = "8080"
 
     def test_render_overrides_defaults(self, formula_dir):
         """Test that provided variables override defaults."""
-        formula_content = '''
+        formula_content = """
 formula = "override-test"
 description = "Port: {{port}}"
 version = 1
@@ -348,7 +346,7 @@ version = 1
 [vars.port]
 description = "Port"
 default = "8080"
-'''
+"""
         formula_file = formula_dir / "override-test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -359,7 +357,7 @@ default = "8080"
 
     def test_to_build_plan_steps(self, formula_dir):
         """Test conversion to build plan steps."""
-        formula_content = '''
+        formula_content = """
 formula = "plan-test"
 description = "Test"
 version = 1
@@ -375,7 +373,7 @@ title = "Second"
 description = "Second step"
 needs = ["step-1"]
 adversary_focus = "security"
-'''
+"""
         formula_file = formula_dir / "plan-test.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -432,11 +430,11 @@ class TestFormulaManager:
         manager = FormulaManager(feud_dir)
 
         # Create a formula
-        formula_content = '''
+        formula_content = """
 formula = "project-formula"
 description = "Project-level formula"
 version = 1
-'''
+"""
         formula_file = manager.project_formulas_dir / "project-formula.formula.toml"
         formula_file.write_text(formula_content)
 
@@ -452,16 +450,16 @@ version = 1
         manager = FormulaManager(feud_dir, user_dir=user_dir)
 
         # Create same-named formula in both places
-        project_content = '''
+        project_content = """
 formula = "shared-name"
 description = "Project version"
 version = 1
-'''
-        user_content = '''
+"""
+        user_content = """
 formula = "shared-name"
 description = "User version"
 version = 1
-'''
+"""
         user_formulas_dir = user_dir / "formulas"
         user_formulas_dir.mkdir()
 
@@ -480,7 +478,7 @@ version = 1
         """Test getting a formula by name."""
         manager = FormulaManager(feud_dir)
 
-        formula_content = '''
+        formula_content = """
 formula = "get-test"
 description = "Test formula"
 version = 1
@@ -489,7 +487,7 @@ version = 1
 id = "step-1"
 title = "Step"
 description = "Do something"
-'''
+"""
         (manager.project_formulas_dir / "get-test.formula.toml").write_text(formula_content)
 
         formula = manager.get_formula("get-test")
@@ -508,7 +506,7 @@ description = "Do something"
         """Test cook method validates and renders."""
         manager = FormulaManager(feud_dir)
 
-        formula_content = '''
+        formula_content = """
 formula = "cook-test"
 description = "{{app_name}} app"
 version = 1
@@ -521,7 +519,7 @@ required = true
 id = "step-1"
 title = "Setup {{app_name}}"
 description = "Initialize"
-'''
+"""
         (manager.project_formulas_dir / "cook-test.formula.toml").write_text(formula_content)
 
         rendered = manager.cook("cook-test", {"app_name": "MyApp"})
@@ -533,7 +531,7 @@ description = "Initialize"
         """Test cook fails when required variable missing."""
         manager = FormulaManager(feud_dir)
 
-        formula_content = '''
+        formula_content = """
 formula = "cook-fail"
 description = "Test"
 version = 1
@@ -541,7 +539,7 @@ version = 1
 [vars.required_var]
 description = "Required"
 required = true
-'''
+"""
         (manager.project_formulas_dir / "cook-fail.formula.toml").write_text(formula_content)
 
         with pytest.raises(FormulaError, match="Invalid variables"):

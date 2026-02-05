@@ -9,13 +9,12 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import structlog
 
 
 def configure_logging(
-    log_dir: Optional[Path] = None,
+    log_dir: Path | None = None,
     level: str = "INFO",
     json_logs: bool = False,
 ) -> None:
@@ -53,7 +52,8 @@ def configure_logging(
 
     # Configure structlog
     structlog.configure(
-        processors=shared_processors + [
+        processors=shared_processors
+        + [
             structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),

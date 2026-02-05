@@ -7,8 +7,9 @@ not during collection, to avoid affecting other tests.
 """
 
 import sys
-import pytest
 from unittest.mock import MagicMock
+
+import pytest
 
 
 class MockSessionState(dict):
@@ -122,7 +123,7 @@ def install_mocks():
     global _original_modules, _mocks_installed
 
     # Save original modules
-    for mod_name in ['streamlit', 'feud.gui.client', 'feud.skills.spec_writing', 'feud.gui.app']:
+    for mod_name in ["streamlit", "feud.gui.client", "feud.skills.spec_writing", "feud.gui.app"]:
         if mod_name in sys.modules:
             _original_modules[mod_name] = sys.modules[mod_name]
 
@@ -145,13 +146,13 @@ def install_mocks():
     mock_skills_module.SpecWriterPhase = MagicMock()
 
     # Install mocks
-    sys.modules['streamlit'] = mock_st
-    sys.modules['feud.gui.client'] = mock_client_module
-    sys.modules['feud.skills.spec_writing'] = mock_skills_module
+    sys.modules["streamlit"] = mock_st
+    sys.modules["feud.gui.client"] = mock_client_module
+    sys.modules["feud.skills.spec_writing"] = mock_skills_module
 
     # Remove cached app module so it reimports with mocks
-    if 'feud.gui.app' in sys.modules:
-        del sys.modules['feud.gui.app']
+    if "feud.gui.app" in sys.modules:
+        del sys.modules["feud.gui.app"]
 
     _mocks_installed = True
 
@@ -162,7 +163,7 @@ def install_mocks():
         sys.modules[mod_name] = original
 
     # Remove mocked modules that weren't originally there
-    for mod_name in ['streamlit', 'feud.gui.client', 'feud.skills.spec_writing', 'feud.gui.app']:
+    for mod_name in ["streamlit", "feud.gui.client", "feud.skills.spec_writing", "feud.gui.app"]:
         if mod_name not in _original_modules and mod_name in sys.modules:
             del sys.modules[mod_name]
 

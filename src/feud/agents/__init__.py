@@ -10,10 +10,10 @@ This module contains the agent base classes and implementations for:
 """
 
 from feud.agents.base import Agent, AgentError
-from feud.agents.planning import PlanningAgent
 from feud.agents.builder import BuilderAgent
-from feud.agents.spec_adversary import SpecAdversaryAgent
 from feud.agents.code_adversary import CodeAdversaryAgent
+from feud.agents.planning import PlanningAgent
+from feud.agents.spec_adversary import SpecAdversaryAgent
 from feud.agents.spec_manager import SpecManagerAgent
 
 __all__ = [

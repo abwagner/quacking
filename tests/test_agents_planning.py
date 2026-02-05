@@ -1,23 +1,21 @@
 """Tests for Planning Agent."""
 
 import json
-import pytest
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
+from feud.agents.base import AgentError, AgentMetrics
 from feud.agents.planning import (
     PlanningAgent,
     PlanningResult,
 )
-from feud.agents.base import AgentMetrics, AgentError
 from feud.core.models import (
     BuildPlan,
     BuildStep,
     CIConfig,
-    ComponentPlan,
     CoverageRequirements,
-    HookConfig,
-    RunnerConfig,
 )
 
 
@@ -81,43 +79,60 @@ class TestPlanningCreatePlan:
 
     @pytest.mark.asyncio
     async def test_create_plan_success(self, agent):
-        mock_response = json.dumps({
-            "build_plan": {
-                "project_id": "my-project",
-                "components": [
-                    {"name": "auth", "description": "Authentication", "steps": ["step-1"], "dependencies": []},
-                ],
-                "steps": [
-                    {
-                        "step_id": "step-1",
-                        "component": "auth",
-                        "description": "Implement login",
-                        "requirements": ["REQ-001"],
-                        "dependencies": [],
-                        "estimated_loc": 200,
-                        "estimated_hours": 2.0,
-                    }
-                ],
-            },
-            "ci_config": {
-                "pre_commit_hooks": [
-                    {"name": "lint", "command": "ruff check", "blocking": True, "timeout": 30}
-                ],
-                "post_commit_runners": [
-                    {"name": "tests", "command": "pytest", "blocking": True, "timeout": 300, "produces_coverage": True}
-                ],
-                "coverage_requirements": {
-                    "minimum_overall": 80.0,
-                    "minimum_new_code": 90.0,
-                    "fail_on_decrease": True,
+        mock_response = json.dumps(
+            {
+                "build_plan": {
+                    "project_id": "my-project",
+                    "components": [
+                        {
+                            "name": "auth",
+                            "description": "Authentication",
+                            "steps": ["step-1"],
+                            "dependencies": [],
+                        },
+                    ],
+                    "steps": [
+                        {
+                            "step_id": "step-1",
+                            "component": "auth",
+                            "description": "Implement login",
+                            "requirements": ["REQ-001"],
+                            "dependencies": [],
+                            "estimated_loc": 200,
+                            "estimated_hours": 2.0,
+                        }
+                    ],
                 },
-            },
-            "builder_spec": "# Builder Spec\n\nImplement authentication.",
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="planning", model="test", input_tokens=500, output_tokens=1000)
-        ))
+                "ci_config": {
+                    "pre_commit_hooks": [
+                        {"name": "lint", "command": "ruff check", "blocking": True, "timeout": 30}
+                    ],
+                    "post_commit_runners": [
+                        {
+                            "name": "tests",
+                            "command": "pytest",
+                            "blocking": True,
+                            "timeout": 300,
+                            "produces_coverage": True,
+                        }
+                    ],
+                    "coverage_requirements": {
+                        "minimum_overall": 80.0,
+                        "minimum_new_code": 90.0,
+                        "fail_on_decrease": True,
+                    },
+                },
+                "builder_spec": "# Builder Spec\n\nImplement authentication.",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="planning", model="test", input_tokens=500, output_tokens=1000
+                ),
+            )
+        )
 
         result = await agent.create_plan("# Canonical Spec\n\nREQ-001: User login")
 
@@ -136,15 +151,20 @@ class TestPlanningCreatePlan:
 
     @pytest.mark.asyncio
     async def test_create_plan_with_project_context(self, agent):
-        mock_response = json.dumps({
-            "build_plan": {"project_id": "py-project", "components": [], "steps": []},
-            "ci_config": {"pre_commit_hooks": [], "post_commit_runners": [], "coverage_requirements": {}},
-            "builder_spec": "# Builder Spec",
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="planning", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "build_plan": {"project_id": "py-project", "components": [], "steps": []},
+                "ci_config": {
+                    "pre_commit_hooks": [],
+                    "post_commit_runners": [],
+                    "coverage_requirements": {},
+                },
+                "builder_spec": "# Builder Spec",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="planning", model="test"))
+        )
 
         project_context = {"language": "python", "framework": "fastapi"}
         result = await agent.create_plan("# Spec", project_context=project_context)
@@ -156,10 +176,12 @@ class TestPlanningCreatePlan:
 
     @pytest.mark.asyncio
     async def test_create_plan_parse_error(self, agent):
-        agent.invoke = AsyncMock(return_value=(
-            "invalid json response",
-            AgentMetrics(agent_type="planning", model="test")
-        ))
+        agent.invoke = AsyncMock(
+            return_value=(
+                "invalid json response",
+                AgentMetrics(agent_type="planning", model="test"),
+            )
+        )
 
         with pytest.raises(AgentError, match="Failed to parse"):
             await agent.create_plan("# Spec")
@@ -178,7 +200,12 @@ class TestPlanningResultParsing:
             "build_plan": {
                 "project_id": "test",
                 "components": [
-                    {"name": "api", "description": "API layer", "steps": ["step-1", "step-2"], "dependencies": ["db"]},
+                    {
+                        "name": "api",
+                        "description": "API layer",
+                        "steps": ["step-1", "step-2"],
+                        "dependencies": ["db"],
+                    },
                 ],
                 "steps": [
                     {
@@ -205,11 +232,22 @@ class TestPlanningResultParsing:
             },
             "ci_config": {
                 "pre_commit_hooks": [
-                    {"name": "format", "command": "ruff format --check", "blocking": True, "timeout": 20},
+                    {
+                        "name": "format",
+                        "command": "ruff format --check",
+                        "blocking": True,
+                        "timeout": 20,
+                    },
                     {"name": "lint", "command": "ruff check", "blocking": True, "timeout": 30},
                 ],
                 "post_commit_runners": [
-                    {"name": "unit_tests", "command": "pytest -v", "blocking": True, "timeout": 600, "produces_coverage": True},
+                    {
+                        "name": "unit_tests",
+                        "command": "pytest -v",
+                        "blocking": True,
+                        "timeout": 600,
+                        "produces_coverage": True,
+                    },
                 ],
                 "coverage_requirements": {
                     "minimum_overall": 85.0,
@@ -441,7 +479,9 @@ class TestCreateSubTasks:
             ],
         }
 
-        sub_tasks, metrics = await agent.create_sub_tasks(step, builder_analysis, max_files_per_task=3)
+        sub_tasks, metrics = await agent.create_sub_tasks(
+            step, builder_analysis, max_files_per_task=3
+        )
 
         assert sub_tasks == []
 
@@ -460,31 +500,44 @@ class TestCreateSubTasks:
             "dependencies": {"src/api/handlers.py": ["src/models.py"]},
         }
 
-        mock_response = json.dumps({
-            "sub_tasks": [
-                {
-                    "id": "sub-1",
-                    "description": "Create data models",
-                    "files": [{"path": "src/models.py", "action": "create", "description": "Models"}],
-                    "depends_on": [],
-                },
-                {
-                    "id": "sub-2",
-                    "description": "Create API layer",
-                    "files": [
-                        {"path": "src/api/routes.py", "action": "create", "description": "Routes"},
-                        {"path": "src/api/handlers.py", "action": "create", "description": "Handlers"},
-                    ],
-                    "depends_on": ["sub-1"],
-                },
-            ],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="planning", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "sub_tasks": [
+                    {
+                        "id": "sub-1",
+                        "description": "Create data models",
+                        "files": [
+                            {"path": "src/models.py", "action": "create", "description": "Models"}
+                        ],
+                        "depends_on": [],
+                    },
+                    {
+                        "id": "sub-2",
+                        "description": "Create API layer",
+                        "files": [
+                            {
+                                "path": "src/api/routes.py",
+                                "action": "create",
+                                "description": "Routes",
+                            },
+                            {
+                                "path": "src/api/handlers.py",
+                                "action": "create",
+                                "description": "Handlers",
+                            },
+                        ],
+                        "depends_on": ["sub-1"],
+                    },
+                ],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="planning", model="test"))
+        )
 
-        sub_tasks, metrics = await agent.create_sub_tasks(step, builder_analysis, max_files_per_task=3)
+        sub_tasks, metrics = await agent.create_sub_tasks(
+            step, builder_analysis, max_files_per_task=3
+        )
 
         assert len(sub_tasks) == 2
         assert sub_tasks[0]["id"] == "sub-1"
@@ -504,12 +557,13 @@ class TestCreateSubTasks:
             ],
         }
 
-        agent.invoke = AsyncMock(return_value=(
-            "invalid json",
-            AgentMetrics(agent_type="planning", model="test")
-        ))
+        agent.invoke = AsyncMock(
+            return_value=("invalid json", AgentMetrics(agent_type="planning", model="test"))
+        )
 
-        sub_tasks, metrics = await agent.create_sub_tasks(step, builder_analysis, max_files_per_task=2)
+        sub_tasks, metrics = await agent.create_sub_tasks(
+            step, builder_analysis, max_files_per_task=2
+        )
 
         # Should fall back to simple chunking
         assert len(sub_tasks) == 3  # 5 files / 2 per task = 3 tasks
@@ -610,7 +664,9 @@ class TestSimpleChunkFiles:
             {"path": "file5.py"},
         ]
 
-        sub_tasks = agent._simple_chunk_files(proposed_files, max_files_per_task=2, step_id="step-1")
+        sub_tasks = agent._simple_chunk_files(
+            proposed_files, max_files_per_task=2, step_id="step-1"
+        )
 
         assert len(sub_tasks) == 3
         assert len(sub_tasks[0]["files"]) == 2
@@ -620,7 +676,9 @@ class TestSimpleChunkFiles:
     def test_generates_correct_ids(self, agent):
         proposed_files = [{"path": f"file{i}.py"} for i in range(4)]
 
-        sub_tasks = agent._simple_chunk_files(proposed_files, max_files_per_task=2, step_id="my-step")
+        sub_tasks = agent._simple_chunk_files(
+            proposed_files, max_files_per_task=2, step_id="my-step"
+        )
 
         assert sub_tasks[0]["id"] == "my-step-sub-1"
         assert sub_tasks[1]["id"] == "my-step-sub-2"
@@ -628,7 +686,9 @@ class TestSimpleChunkFiles:
     def test_sets_dependencies(self, agent):
         proposed_files = [{"path": f"file{i}.py"} for i in range(6)]
 
-        sub_tasks = agent._simple_chunk_files(proposed_files, max_files_per_task=2, step_id="step-1")
+        sub_tasks = agent._simple_chunk_files(
+            proposed_files, max_files_per_task=2, step_id="step-1"
+        )
 
         assert sub_tasks[0]["depends_on"] == []
         assert sub_tasks[1]["depends_on"] == ["step-1-sub-1"]
@@ -641,7 +701,9 @@ class TestSimpleChunkFiles:
     def test_files_less_than_max(self, agent):
         proposed_files = [{"path": "file1.py"}, {"path": "file2.py"}]
 
-        sub_tasks = agent._simple_chunk_files(proposed_files, max_files_per_task=5, step_id="step-1")
+        sub_tasks = agent._simple_chunk_files(
+            proposed_files, max_files_per_task=5, step_id="step-1"
+        )
 
         assert len(sub_tasks) == 1
         assert len(sub_tasks[0]["files"]) == 2
@@ -757,9 +819,7 @@ class TestSuggestFormulas:
         Pydantic models for validation.
         """
 
-        formula, suggestions = agent._get_auto_formula(
-            spec, feud_dir, confidence_threshold=0.3
-        )
+        formula, suggestions = agent._get_auto_formula(spec, feud_dir, confidence_threshold=0.3)
 
         assert formula is not None
         assert formula.name == "python-ci"
@@ -773,9 +833,7 @@ class TestSuggestFormulas:
         This is a simple project with basic functionality.
         """
 
-        formula, suggestions = agent._get_auto_formula(
-            spec, feud_dir, confidence_threshold=0.5
-        )
+        formula, suggestions = agent._get_auto_formula(spec, feud_dir, confidence_threshold=0.5)
 
         # Should not auto-select due to low confidence
         assert formula is None

@@ -16,10 +16,9 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
 
 from feud.agents.base import Agent, AgentError, AgentMetrics
-from feud.core.formula import Formula, FormulaManager, FormulaError
+from feud.core.formula import Formula, FormulaError, FormulaManager
 from feud.core.logging import get_logger
 from feud.core.models import (
     BuildPlan,
@@ -37,16 +36,18 @@ logger = get_logger(__name__)
 @dataclass
 class PlanningResult:
     """Result of the planning phase."""
+
     build_plan: BuildPlan
     ci_config: CIConfig
     builder_spec: str
     metrics: AgentMetrics
-    suggested_formula: Optional[str] = None  # Formula that was auto-suggested
+    suggested_formula: str | None = None  # Formula that was auto-suggested
 
 
 @dataclass
 class FormulaSuggestion:
     """A formula suggestion with relevance score."""
+
     name: str
     description: str
     score: float  # 0.0 to 1.0
@@ -57,30 +58,64 @@ class FormulaSuggestion:
 # Maps formula names to keywords/patterns that suggest relevance
 FORMULA_KEYWORDS: dict[str, list[str]] = {
     "python-ci": [
-        r"\bpython\b", r"\bpytest\b", r"\bruff\b", r"\bmypy\b",
-        r"\bpip\b", r"\bvenv\b", r"\b\.py\b", r"\bdjango\b",
-        r"\bflask\b", r"\bfastapi\b", r"\bpydantic\b",
+        r"\bpython\b",
+        r"\bpytest\b",
+        r"\bruff\b",
+        r"\bmypy\b",
+        r"\bpip\b",
+        r"\bvenv\b",
+        r"\b\.py\b",
+        r"\bdjango\b",
+        r"\bflask\b",
+        r"\bfastapi\b",
+        r"\bpydantic\b",
     ],
     "node-ci": [
-        r"\bnode\b", r"\bnpm\b", r"\byarn\b", r"\bjavascript\b",
-        r"\btypescript\b", r"\b\.js\b", r"\b\.ts\b", r"\breact\b",
-        r"\bvue\b", r"\bangular\b", r"\bnext\.js\b", r"\bjest\b",
+        r"\bnode\b",
+        r"\bnpm\b",
+        r"\byarn\b",
+        r"\bjavascript\b",
+        r"\btypescript\b",
+        r"\b\.js\b",
+        r"\b\.ts\b",
+        r"\breact\b",
+        r"\bvue\b",
+        r"\bangular\b",
+        r"\bnext\.js\b",
+        r"\bjest\b",
         r"\beslint\b",
     ],
     "rest-api": [
-        r"\brest\s*api\b", r"\bendpoint\b", r"\bcrud\b",
-        r"\bget\b.*\bpost\b", r"\bhttp\b", r"\bjson\b",
-        r"\brequest\b.*\bresponse\b", r"\bapi\b",
+        r"\brest\s*api\b",
+        r"\bendpoint\b",
+        r"\bcrud\b",
+        r"\bget\b.*\bpost\b",
+        r"\bhttp\b",
+        r"\bjson\b",
+        r"\brequest\b.*\bresponse\b",
+        r"\bapi\b",
     ],
     "auth-jwt": [
-        r"\bjwt\b", r"\bauthentication\b", r"\bauth\b",
-        r"\blogin\b", r"\btoken\b", r"\bsession\b",
-        r"\bpassword\b", r"\bcredential\b", r"\boauth\b",
+        r"\bjwt\b",
+        r"\bauthentication\b",
+        r"\bauth\b",
+        r"\blogin\b",
+        r"\btoken\b",
+        r"\bsession\b",
+        r"\bpassword\b",
+        r"\bcredential\b",
+        r"\boauth\b",
     ],
     "security-review": [
-        r"\bsecurity\b", r"\bowasp\b", r"\bvulnerabil\b",
-        r"\binjection\b", r"\bxss\b", r"\bsql\s*injection\b",
-        r"\baudit\b", r"\bpenetration\b", r"\bthreat\b",
+        r"\bsecurity\b",
+        r"\bowasp\b",
+        r"\bvulnerabil\b",
+        r"\binjection\b",
+        r"\bxss\b",
+        r"\bsql\s*injection\b",
+        r"\baudit\b",
+        r"\bpenetration\b",
+        r"\bthreat\b",
     ],
 }
 
@@ -192,15 +227,17 @@ You must respond with valid JSON containing:
                 # Score is proportion of keywords matched, with diminishing returns
                 raw_score = len(matched) / len(keywords)
                 # Apply sqrt to reward breadth of matches
-                score = min(1.0, raw_score ** 0.5)
+                score = min(1.0, raw_score**0.5)
 
                 if score >= min_score:
-                    suggestions.append(FormulaSuggestion(
-                        name=name,
-                        description=description,
-                        score=score,
-                        matched_keywords=matched,
-                    ))
+                    suggestions.append(
+                        FormulaSuggestion(
+                            name=name,
+                            description=description,
+                            score=score,
+                            matched_keywords=matched,
+                        )
+                    )
 
         # Sort by score descending
         suggestions.sort(key=lambda s: s.score, reverse=True)
@@ -220,7 +257,7 @@ You must respond with valid JSON containing:
         canonical_spec: str,
         feud_dir: Path,
         confidence_threshold: float = 0.5,
-    ) -> tuple[Optional[Formula], list[FormulaSuggestion]]:
+    ) -> tuple[Formula | None, list[FormulaSuggestion]]:
         """
         Auto-select a formula if confidence is high enough.
 
@@ -257,10 +294,10 @@ You must respond with valid JSON containing:
     async def create_plan(
         self,
         canonical_spec: str,
-        project_context: Optional[dict] = None,
-        formula_name: Optional[str] = None,
-        formula_variables: Optional[dict[str, str]] = None,
-        feud_dir: Optional[Path] = None,
+        project_context: dict | None = None,
+        formula_name: str | None = None,
+        formula_variables: dict[str, str] | None = None,
+        feud_dir: Path | None = None,
     ) -> PlanningResult:
         """
         Create a complete build plan from the canonical specification.
@@ -280,9 +317,9 @@ You must respond with valid JSON containing:
             context_str = f"\n\nProject Context:\n{json.dumps(project_context, indent=2)}"
 
         # Load and render formula if specified, or auto-suggest
-        formula: Optional[Formula] = None
+        formula: Formula | None = None
         formula_context = ""
-        suggested_formula_name: Optional[str] = None
+        suggested_formula_name: str | None = None
         suggestions: list[FormulaSuggestion] = []
 
         if formula_name and feud_dir:
@@ -309,7 +346,9 @@ You must respond with valid JSON containing:
             if formula:
                 suggested_formula_name = formula.name
                 formula_context = self._build_formula_context(formula)
-                formula_context += "\n\n*Note: This formula was auto-suggested based on spec analysis.*"
+                formula_context += (
+                    "\n\n*Note: This formula was auto-suggested based on spec analysis.*"
+                )
             elif suggestions:
                 # Include suggestions in context even if none auto-selected
                 formula_context = self._build_suggestions_context(suggestions)
@@ -380,7 +419,9 @@ Respond ONLY with the JSON object, no additional text."""
             for trap in formula.traps:
                 parts.append(f"- **{trap.id}**: {trap.description}")
             parts.append("")
-            parts.append("Note: Include these traps in the Canonical Specification but withhold from Builder Specification.")
+            parts.append(
+                "Note: Include these traps in the Canonical Specification but withhold from Builder Specification."
+            )
             parts.append("")
 
         if formula.ci_hooks or formula.ci_runners:
@@ -411,7 +452,9 @@ Respond ONLY with the JSON object, no additional text."""
             parts.append("```")
             parts.append("")
 
-        parts.append("Incorporate the formula's workflow steps, CI configuration, and traps into your plan.")
+        parts.append(
+            "Incorporate the formula's workflow steps, CI configuration, and traps into your plan."
+        )
 
         return "\n".join(parts)
 
@@ -430,11 +473,13 @@ Respond ONLY with the JSON object, no additional text."""
 
         for i, s in enumerate(suggestions[:3]):  # Top 3 suggestions
             confidence = "high" if s.score >= 0.5 else "medium" if s.score >= 0.3 else "low"
-            parts.append(f"{i+1}. **{s.name}** ({confidence} confidence)")
+            parts.append(f"{i + 1}. **{s.name}** ({confidence} confidence)")
             parts.append(f"   {s.description}")
             parts.append("")
 
-        parts.append("Consider incorporating patterns from these formulas into your CI configuration.")
+        parts.append(
+            "Consider incorporating patterns from these formulas into your CI configuration."
+        )
 
         return "\n".join(parts)
 
@@ -442,8 +487,8 @@ Respond ONLY with the JSON object, no additional text."""
         self,
         data: dict,
         metrics: AgentMetrics,
-        formula: Optional[Formula] = None,
-        suggested_formula: Optional[str] = None,
+        formula: Formula | None = None,
+        suggested_formula: str | None = None,
     ) -> PlanningResult:
         """Parse the planning result from JSON."""
         # Parse build plan
@@ -451,26 +496,30 @@ Respond ONLY with the JSON object, no additional text."""
 
         components = []
         for comp in plan_data.get("components", []):
-            components.append(ComponentPlan(
-                name=comp.get("name", ""),
-                description=comp.get("description", ""),
-                steps=comp.get("steps", []),
-                dependencies=comp.get("dependencies", []),
-            ))
+            components.append(
+                ComponentPlan(
+                    name=comp.get("name", ""),
+                    description=comp.get("description", ""),
+                    steps=comp.get("steps", []),
+                    dependencies=comp.get("dependencies", []),
+                )
+            )
 
         steps = []
         for step in plan_data.get("steps", []):
-            steps.append(BuildStep(
-                step_id=step.get("step_id", ""),
-                component=step.get("component", ""),
-                description=step.get("description", ""),
-                requirements=step.get("requirements", []),
-                dependencies=step.get("dependencies", []),
-                estimated_loc=step.get("estimated_loc", 0),
-                estimated_hours=step.get("estimated_hours", 0.0),
-                parallelizable=step.get("parallelizable", True),
-                testing_requirements=step.get("testing_requirements", []),
-            ))
+            steps.append(
+                BuildStep(
+                    step_id=step.get("step_id", ""),
+                    component=step.get("component", ""),
+                    description=step.get("description", ""),
+                    requirements=step.get("requirements", []),
+                    dependencies=step.get("dependencies", []),
+                    estimated_loc=step.get("estimated_loc", 0),
+                    estimated_hours=step.get("estimated_hours", 0.0),
+                    parallelizable=step.get("parallelizable", True),
+                    testing_requirements=step.get("testing_requirements", []),
+                )
+            )
 
         build_plan = BuildPlan(
             project_id=plan_data.get("project_id", "project"),
@@ -492,46 +541,54 @@ Respond ONLY with the JSON object, no additional text."""
 
         if formula:
             for fh in formula.ci_hooks:
-                hooks.append(HookConfig(
-                    name=fh.name,
-                    command=fh.command,
-                    blocking=fh.blocking,
-                    timeout_seconds=fh.timeout_seconds,
-                ))
+                hooks.append(
+                    HookConfig(
+                        name=fh.name,
+                        command=fh.command,
+                        blocking=fh.blocking,
+                        timeout_seconds=fh.timeout_seconds,
+                    )
+                )
                 hook_names.add(fh.name)
 
             for fr in formula.ci_runners:
-                runners.append(RunnerConfig(
-                    name=fr.name,
-                    command=fr.command,
-                    blocking=fr.blocking,
-                    timeout_seconds=fr.timeout_seconds,
-                    produces_coverage=fr.produces_coverage,
-                ))
+                runners.append(
+                    RunnerConfig(
+                        name=fr.name,
+                        command=fr.command,
+                        blocking=fr.blocking,
+                        timeout_seconds=fr.timeout_seconds,
+                        produces_coverage=fr.produces_coverage,
+                    )
+                )
                 runner_names.add(fr.name)
 
         # Add AI-generated hooks/runners that don't duplicate formula ones
         for h in ci_data.get("pre_commit_hooks", []):
             name = h.get("name", "")
             if name and name not in hook_names:
-                hooks.append(HookConfig(
-                    name=name,
-                    command=h.get("command", ""),
-                    blocking=h.get("blocking", True),
-                    timeout_seconds=h.get("timeout", 30),
-                ))
+                hooks.append(
+                    HookConfig(
+                        name=name,
+                        command=h.get("command", ""),
+                        blocking=h.get("blocking", True),
+                        timeout_seconds=h.get("timeout", 30),
+                    )
+                )
                 hook_names.add(name)
 
         for r in ci_data.get("post_commit_runners", []):
             name = r.get("name", "")
             if name and name not in runner_names:
-                runners.append(RunnerConfig(
-                    name=name,
-                    command=r.get("command", ""),
-                    blocking=r.get("blocking", False),
-                    timeout_seconds=r.get("timeout", 300),
-                    produces_coverage=r.get("produces_coverage", False),
-                ))
+                runners.append(
+                    RunnerConfig(
+                        name=name,
+                        command=r.get("command", ""),
+                        blocking=r.get("blocking", False),
+                        timeout_seconds=r.get("timeout", 300),
+                        produces_coverage=r.get("produces_coverage", False),
+                    )
+                )
                 runner_names.add(name)
 
         cov_data = ci_data.get("coverage_requirements", {})
@@ -616,7 +673,7 @@ Respond ONLY with the JSON object, no additional text."""
             result_lines.append(line)
 
         # Add header indicating this is the Builder Spec
-        header = f"""# Builder Specification
+        header = """# Builder Specification
 
 > This specification is derived from the Canonical Specification.
 > Some requirements and edge cases are intentionally withheld to verify
@@ -659,7 +716,9 @@ Respond ONLY with the JSON object, no additional text."""
             )
             return [], AgentMetrics(agent_type="planning", model=self.model)
 
-        logger.info("planner_creating_subtasks", step_id=step.step_id, file_count=len(proposed_files))
+        logger.info(
+            "planner_creating_subtasks", step_id=step.step_id, file_count=len(proposed_files)
+        )
 
         prompt = self._build_sub_task_prompt(step, builder_analysis, max_files_per_task)
         response, metrics = await self.invoke(prompt)
@@ -667,7 +726,9 @@ Respond ONLY with the JSON object, no additional text."""
         try:
             data = self._parse_json_response(response)
             sub_tasks = data.get("sub_tasks", [])
-            logger.info("planner_subtasks_created", step_id=step.step_id, subtask_count=len(sub_tasks))
+            logger.info(
+                "planner_subtasks_created", step_id=step.step_id, subtask_count=len(sub_tasks)
+            )
             return sub_tasks, metrics
         except AgentError:
             # Fallback: simple chunking by file count
@@ -688,10 +749,10 @@ Respond ONLY with the JSON object, no additional text."""
         prompt_parts = [
             f"# Create Sub-Tasks for Step: {step.step_id}",
             "",
-            f"## Step Description",
+            "## Step Description",
             step.description,
             "",
-            f"## Builder's Understanding",
+            "## Builder's Understanding",
             builder_analysis.get("understanding", ""),
             "",
             f"## Proposed Files ({len(proposed_files)} total)",
@@ -704,35 +765,39 @@ Respond ONLY with the JSON object, no additional text."""
             prompt_parts.append(f"- `{path}`: {desc} (~{lines} lines)")
 
         if dependencies:
-            prompt_parts.extend([
-                "",
-                "## File Dependencies",
-                json.dumps(dependencies, indent=2),
-            ])
+            prompt_parts.extend(
+                [
+                    "",
+                    "## File Dependencies",
+                    json.dumps(dependencies, indent=2),
+                ]
+            )
 
-        prompt_parts.extend([
-            "",
-            f"## Instructions",
-            f"Chunk these files into sub-tasks with at most {max_files_per_task} files each.",
-            "",
-            "Respond with JSON containing:",
-            "- `sub_tasks`: Array of sub-tasks, each with:",
-            "  - `id`: Sub-task identifier (e.g., 'sub-1')",
-            "  - `description`: What this sub-task accomplishes",
-            "  - `files`: Array of file objects, each with `path`, `action`, `description`",
-            "  - `depends_on`: Array of sub-task IDs this depends on",
-            "",
-            "Example file object format:",
-            '  {"path": "backend/main.py", "action": "create", "description": "FastAPI app entry"}',
-            "",
-            "Guidelines:",
-            "- Group related files together (e.g., model + its tests)",
-            "- Respect dependencies (base classes before derived)",
-            "- Keep sub-tasks independently testable when possible",
-            "- Order sub-tasks by dependency (independent ones first)",
-            "",
-            "Respond ONLY with the JSON object.",
-        ])
+        prompt_parts.extend(
+            [
+                "",
+                "## Instructions",
+                f"Chunk these files into sub-tasks with at most {max_files_per_task} files each.",
+                "",
+                "Respond with JSON containing:",
+                "- `sub_tasks`: Array of sub-tasks, each with:",
+                "  - `id`: Sub-task identifier (e.g., 'sub-1')",
+                "  - `description`: What this sub-task accomplishes",
+                "  - `files`: Array of file objects, each with `path`, `action`, `description`",
+                "  - `depends_on`: Array of sub-task IDs this depends on",
+                "",
+                "Example file object format:",
+                '  {"path": "backend/main.py", "action": "create", "description": "FastAPI app entry"}',
+                "",
+                "Guidelines:",
+                "- Group related files together (e.g., model + its tests)",
+                "- Respect dependencies (base classes before derived)",
+                "- Keep sub-tasks independently testable when possible",
+                "- Order sub-tasks by dependency (independent ones first)",
+                "",
+                "Respond ONLY with the JSON object.",
+            ]
+        )
 
         return "\n".join(prompt_parts)
 
@@ -745,11 +810,13 @@ Respond ONLY with the JSON object, no additional text."""
         """Simple fallback chunking by file count."""
         sub_tasks = []
         for i in range(0, len(proposed_files), max_files_per_task):
-            chunk = proposed_files[i:i + max_files_per_task]
-            sub_tasks.append({
-                "id": f"{step_id}-sub-{len(sub_tasks)+1}",
-                "description": f"Files {i+1}-{i+len(chunk)}",
-                "files": chunk,
-                "depends_on": [sub_tasks[-1]["id"]] if sub_tasks else [],
-            })
+            chunk = proposed_files[i : i + max_files_per_task]
+            sub_tasks.append(
+                {
+                    "id": f"{step_id}-sub-{len(sub_tasks) + 1}",
+                    "description": f"Files {i + 1}-{i + len(chunk)}",
+                    "files": chunk,
+                    "depends_on": [sub_tasks[-1]["id"]] if sub_tasks else [],
+                }
+            )
         return sub_tasks

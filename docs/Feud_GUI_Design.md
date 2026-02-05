@@ -88,6 +88,7 @@ flowchart TB
 See `pseudocode/metrics.py` for the `StepMetrics` dataclass definition.
 
 Key metrics tracked per step:
+
 - **Timing**: started_at, build_completed_at, review_completed_at, total_duration_seconds
 - **Token usage**: Per-agent input/output tokens (Builder, Spec Adversary, Code Adversary, Spec Manager)
 - **Cost**: builder_cost, adversary_cost, total_cost
@@ -197,6 +198,7 @@ flowchart TB
 7. User can iterate or approve to start VDD build
 
 **Quick Prompts:**
+
 - Pre-defined prompts help users add common requirements
 - Examples: rate limiting, authentication, database components, error handling
 
@@ -332,6 +334,7 @@ The first implementation uses Streamlit for rapid development:
 | Styling | Streamlit + Custom CSS | Quick theming |
 
 **Advantages:**
+
 - Single language (Python) - matches rest of codebase
 - No build step required
 - Easy deployment
@@ -384,11 +387,13 @@ The GUI communicates with the orchestrator through the following interface:
 ### 6.3 Data Models
 
 See `pseudocode/metrics.py` for:
+
 - `StepMetrics` - Per-step metrics
 - `ProjectMetrics` - Aggregate project metrics
 - `AgentMetrics` - Per-agent tracking
 
 See `pseudocode/history_manager.py` for:
+
 - `HistoryNode` - Process history DAG nodes
 - `NodeType` - Event types in the history
 
@@ -401,6 +406,7 @@ See `pseudocode/history_manager.py` for:
 The initial GUI is implemented using Streamlit and provides:
 
 **Features Implemented:**
+
 - Dashboard with phase indicator and progress
 - **Conversational spec creation** with natural language input
 - **Markdown/Mermaid rendering** for spec preview
@@ -415,6 +421,7 @@ The initial GUI is implemented using Streamlit and provides:
 - Spec download and save functionality
 
 **File Structure:**
+
 ```
 src/feud/gui/
 ├── __init__.py      # Package exports
@@ -424,12 +431,14 @@ src/feud/gui/
 ```
 
 **Spec Writing Integration:**
+
 ```
 src/feud/skills/
 └── spec_writing.py   # SpecWriterSkill for conversational spec generation
 ```
 
 **Launch Commands:**
+
 ```bash
 # Start daemon first
 feud daemon

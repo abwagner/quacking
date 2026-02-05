@@ -10,11 +10,11 @@ See: https://docs.anthropic.com/en/docs/build-with-claude/batch-processing
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional
 from uuid import uuid4
 
 import anthropic
@@ -26,16 +26,18 @@ logger = get_logger(__name__)
 
 class BatchStatus(str, Enum):
     """Status of a batch."""
-    PENDING = "pending"        # Not yet submitted
-    SUBMITTED = "submitted"    # Submitted to API, processing
-    COMPLETED = "completed"    # All requests completed
-    FAILED = "failed"          # Batch failed
-    EXPIRED = "expired"        # Batch expired (24h limit)
+
+    PENDING = "pending"  # Not yet submitted
+    SUBMITTED = "submitted"  # Submitted to API, processing
+    COMPLETED = "completed"  # All requests completed
+    FAILED = "failed"  # Batch failed
+    EXPIRED = "expired"  # Batch expired (24h limit)
 
 
 @dataclass
 class BatchRequest:
     """A single request in a batch."""
+
     custom_id: str
     model: str
     max_tokens: int
@@ -48,26 +50,28 @@ class BatchRequest:
 @dataclass
 class BatchResult:
     """Result of a single request in a batch."""
+
     custom_id: str
     success: bool
-    content: Optional[str] = None
+    content: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
-    error: Optional[str] = None
-    stop_reason: Optional[str] = None
+    error: str | None = None
+    stop_reason: str | None = None
 
 
 @dataclass
 class Batch:
     """A batch of requests."""
+
     batch_id: str
     status: BatchStatus
     requests: list[BatchRequest]
     results: dict[str, BatchResult] = field(default_factory=dict)
-    api_batch_id: Optional[str] = None  # Anthropic's batch ID
+    api_batch_id: str | None = None  # Anthropic's batch ID
     created_at: datetime = field(default_factory=datetime.now)
-    completed_at: Optional[datetime] = None
-    error: Optional[str] = None
+    completed_at: datetime | None = None
+    error: str | None = None
 
 
 @dataclass
@@ -78,6 +82,7 @@ class PendingBatchInfo:
     Stored when a batch is submitted so it can be recovered if the daemon
     restarts before the batch completes.
     """
+
     api_batch_id: str  # Anthropic's batch ID (e.g., 'msgbatch_...')
     batch_id: str  # Our internal batch ID
     step_id: str  # The step this batch is for
@@ -118,8 +123,8 @@ class BatchAPIClient:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        storage_dir: Optional[Path] = None,
+        api_key: str | None = None,
+        storage_dir: Path | None = None,
     ):
         """
         Initialize the batch API client.
@@ -158,7 +163,7 @@ class BatchAPIClient:
         messages: list[dict],
         max_tokens: int,
         temperature: float = 0.7,
-        metadata: Optional[dict] = None,
+        metadata: dict | None = None,
     ) -> None:
         """
         Add a request to the current batch.
@@ -192,9 +197,9 @@ class BatchAPIClient:
 
     async def submit_batch(
         self,
-        step_id: Optional[str] = None,
-        phase: Optional[str] = None,
-        agent_type: Optional[str] = None,
+        step_id: str | None = None,
+        phase: str | None = None,
+        agent_type: str | None = None,
     ) -> str:
         """
         Submit the current batch of requests.
@@ -222,16 +227,18 @@ class BatchAPIClient:
         # Format requests for Anthropic API
         api_requests = []
         for req in self._current_requests:
-            api_requests.append({
-                "custom_id": req.custom_id,
-                "params": {
-                    "model": req.model,
-                    "max_tokens": req.max_tokens,
-                    "temperature": req.temperature,
-                    "system": req.system,
-                    "messages": req.messages,
+            api_requests.append(
+                {
+                    "custom_id": req.custom_id,
+                    "params": {
+                        "model": req.model,
+                        "max_tokens": req.max_tokens,
+                        "temperature": req.temperature,
+                        "system": req.system,
+                        "messages": req.messages,
+                    },
                 }
-            })
+            )
 
         # Get custom_id from first request for tracking
         custom_id = self._current_requests[0].custom_id if self._current_requests else ""
@@ -304,7 +311,7 @@ class BatchAPIClient:
                 batch.status = BatchStatus.FAILED
                 batch.error = "Batch processing failed"
 
-        except Exception as e:
+        except Exception:
             # Don't fail on status check errors
             pass
 
@@ -315,7 +322,7 @@ class BatchAPIClient:
         batch_id: str,
         poll_interval: float = 30.0,
         timeout: float = 86400.0,  # 24 hours (Anthropic batch limit)
-        on_progress: Optional[Callable[[Batch], None]] = None,
+        on_progress: Callable[[Batch], None] | None = None,
     ) -> dict[str, BatchResult]:
         """
         Wait for batch to complete and return results.
@@ -379,7 +386,9 @@ class BatchAPIClient:
                     batch.results[custom_id] = BatchResult(
                         custom_id=custom_id,
                         success=False,
-                        error=str(result.result.error) if hasattr(result.result, "error") else "Unknown error",
+                        error=str(result.result.error)
+                        if hasattr(result.result, "error")
+                        else "Unknown error",
                     )
 
         except Exception as e:
@@ -443,7 +452,9 @@ class BatchAPIClient:
                     status=BatchStatus(data["status"]),
                     requests=[],  # Don't reload full requests
                     created_at=datetime.fromisoformat(data["created_at"]),
-                    completed_at=datetime.fromisoformat(data["completed_at"]) if data.get("completed_at") else None,
+                    completed_at=datetime.fromisoformat(data["completed_at"])
+                    if data.get("completed_at")
+                    else None,
                     error=data.get("error"),
                 )
 
@@ -464,7 +475,7 @@ class BatchAPIClient:
                 # Skip corrupted batch files
                 pass
 
-    async def recover_batch(self, api_batch_id: str) -> Optional[dict[str, BatchResult]]:
+    async def recover_batch(self, api_batch_id: str) -> dict[str, BatchResult] | None:
         """
         Recover results from an Anthropic batch by its API batch ID.
 
@@ -516,7 +527,9 @@ class BatchAPIClient:
                         results[custom_id] = BatchResult(
                             custom_id=custom_id,
                             success=False,
-                            error=str(result.result.error) if hasattr(result.result, "error") else "Unknown error",
+                            error=str(result.result.error)
+                            if hasattr(result.result, "error")
+                            else "Unknown error",
                         )
 
                 return results
@@ -541,19 +554,23 @@ class BatchAPIClient:
         """
         batches = []
         for batch in self.client.messages.batches.list(limit=limit):
-            batches.append({
-                "id": batch.id,
-                "processing_status": batch.processing_status,
-                "created_at": batch.created_at.isoformat() if batch.created_at else None,
-                "ended_at": batch.ended_at.isoformat() if batch.ended_at else None,
-                "request_counts": {
-                    "processing": batch.request_counts.processing,
-                    "succeeded": batch.request_counts.succeeded,
-                    "errored": batch.request_counts.errored,
-                    "canceled": batch.request_counts.canceled,
-                    "expired": batch.request_counts.expired,
-                } if batch.request_counts else None,
-            })
+            batches.append(
+                {
+                    "id": batch.id,
+                    "processing_status": batch.processing_status,
+                    "created_at": batch.created_at.isoformat() if batch.created_at else None,
+                    "ended_at": batch.ended_at.isoformat() if batch.ended_at else None,
+                    "request_counts": {
+                        "processing": batch.request_counts.processing,
+                        "succeeded": batch.request_counts.succeeded,
+                        "errored": batch.request_counts.errored,
+                        "canceled": batch.request_counts.canceled,
+                        "expired": batch.request_counts.expired,
+                    }
+                    if batch.request_counts
+                    else None,
+                }
+            )
         return batches
 
     # =========================================================================
@@ -656,7 +673,7 @@ class BatchAPIClient:
         """
         return list(self._pending_batches.values())
 
-    def get_pending_batch_for_step(self, step_id: str) -> Optional[PendingBatchInfo]:
+    def get_pending_batch_for_step(self, step_id: str) -> PendingBatchInfo | None:
         """
         Get pending batch info for a specific step.
 
@@ -694,9 +711,9 @@ class BatchAPIClient:
 
     def get_recovered_result(
         self,
-        step_id: Optional[str],
-        phase: Optional[str],
-    ) -> Optional[BatchResult]:
+        step_id: str | None,
+        phase: str | None,
+    ) -> BatchResult | None:
         """
         Get a cached recovered result if available.
 

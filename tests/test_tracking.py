@@ -1,8 +1,9 @@
 """Tests for Feud tracking module."""
 
-import pytest
 import tempfile
 from pathlib import Path
+
+import pytest
 
 from feud.tracking.database import TrackingDatabase
 from feud.tracking.metrics import MetricsTracker

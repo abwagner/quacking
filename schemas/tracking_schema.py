@@ -11,6 +11,7 @@ from dataclasses import dataclass
 @dataclass
 class ProjectMetrics:
     """Aggregate metrics for an entire VDD project run"""
+
     project_id: str
     run_id: str  # For A/B comparisons
 
@@ -78,6 +79,7 @@ class ProjectMetrics:
 @dataclass
 class StepEfficiencyMetrics:
     """Per-step metrics for granular analysis"""
+
     step_id: str
 
     # Retry tracking

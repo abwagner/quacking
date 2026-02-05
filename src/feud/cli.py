@@ -7,11 +7,9 @@ managing escalations, and monitoring the build process.
 
 import asyncio
 import json
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import click
 from rich.console import Console
@@ -22,10 +20,9 @@ from rich.tree import Tree
 
 from feud.core.config import FeudConfig, load_config
 from feud.core.escalation_handler import EscalationHandler
-from feud.core.formula import FormulaManager, FormulaError
+from feud.core.formula import FormulaError, FormulaManager
 from feud.core.logging import configure_logging, get_logger
-from feud.core.orchestrator import VDDOrchestrator, OrchestratorError
-
+from feud.core.orchestrator import OrchestratorError, VDDOrchestrator
 
 console = Console()
 logger = get_logger(__name__)
@@ -35,13 +32,22 @@ logger = get_logger(__name__)
 # Main CLI Group
 # ============================================================================
 
+
 @click.group()
 @click.version_option(version="0.1.0", prog_name="feud")
 @click.option("--config", "-c", type=click.Path(), help="Path to config file")
-@click.option("--log-level", "-l", type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"]), default="INFO", help="Log level")
-@click.option("--log-dir", type=click.Path(), help="Directory for log files (defaults to .feud/logs)")
+@click.option(
+    "--log-level",
+    "-l",
+    type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"]),
+    default="INFO",
+    help="Log level",
+)
+@click.option(
+    "--log-dir", type=click.Path(), help="Directory for log files (defaults to .feud/logs)"
+)
 @click.pass_context
-def main(ctx: click.Context, config: Optional[str], log_level: str, log_dir: Optional[str]) -> None:
+def main(ctx: click.Context, config: str | None, log_level: str, log_dir: str | None) -> None:
     """
     Feud - Verification-Driven Development Framework.
 
@@ -64,11 +70,12 @@ def main(ctx: click.Context, config: Optional[str], log_level: str, log_dir: Opt
 # init command
 # ============================================================================
 
+
 @main.command()
 @click.argument("project_name", required=False)
 @click.option("--spec", "-s", type=click.Path(exists=True), help="Path to canonical specification")
 @click.pass_context
-def init(ctx: click.Context, project_name: Optional[str], spec: Optional[str]) -> None:
+def init(ctx: click.Context, project_name: str | None, spec: str | None) -> None:
     """
     Initialize a new Feud project.
 
@@ -162,12 +169,13 @@ timeout_seconds = 300
 # run command
 # ============================================================================
 
+
 @main.command()
 @click.option("--spec", "-s", type=click.Path(exists=True), help="Path to canonical specification")
 @click.option("--resume", "-r", is_flag=True, help="Resume from last checkpoint")
 @click.option("--dry-run", is_flag=True, help="Plan only, don't execute")
 @click.pass_context
-def run(ctx: click.Context, spec: Optional[str], resume: bool, dry_run: bool) -> None:
+def run(ctx: click.Context, spec: str | None, resume: bool, dry_run: bool) -> None:
     """
     Run the VDD orchestration process.
 
@@ -211,12 +219,14 @@ def run(ctx: click.Context, spec: Optional[str], resume: bool, dry_run: bool) ->
         on_step_complete=_handle_step_complete,
     )
 
-    console.print(Panel(
-        f"[bold]Feud VDD Orchestrator[/bold]\n"
-        f"Project: {config.project_id}\n"
-        f"Models: Planning={config.models.planning}, Builder={config.models.builder}",
-        title="Starting",
-    ))
+    console.print(
+        Panel(
+            f"[bold]Feud VDD Orchestrator[/bold]\n"
+            f"Project: {config.project_id}\n"
+            f"Models: Planning={config.models.planning}, Builder={config.models.builder}",
+            title="Starting",
+        )
+    )
 
     # Run orchestration
     try:
@@ -262,10 +272,12 @@ def _display_results(result) -> None:
 
     # Status panel
     status_color = "green" if result.status == "complete" else "red"
-    console.print(Panel(
-        f"[bold {status_color}]{result.status.upper()}[/bold {status_color}]",
-        title="Build Status",
-    ))
+    console.print(
+        Panel(
+            f"[bold {status_color}]{result.status.upper()}[/bold {status_color}]",
+            title="Build Status",
+        )
+    )
 
     # Metrics table
     metrics = result.metrics
@@ -309,6 +321,7 @@ def _display_results(result) -> None:
 # ============================================================================
 # status command
 # ============================================================================
+
 
 @main.command()
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
@@ -356,10 +369,12 @@ def status(ctx: click.Context, as_json: bool) -> None:
         "failed": "red",
     }
 
-    console.print(Panel(
-        f"[bold {phase_colors.get(phase, 'white')}]{phase.upper()}[/bold {phase_colors.get(phase, 'white')}]",
-        title="Current Phase",
-    ))
+    console.print(
+        Panel(
+            f"[bold {phase_colors.get(phase, 'white')}]{phase.upper()}[/bold {phase_colors.get(phase, 'white')}]",
+            title="Current Phase",
+        )
+    )
 
     # Progress
     completed = state.get("steps_completed", 0)
@@ -382,6 +397,7 @@ def status(ctx: click.Context, as_json: bool) -> None:
 # ============================================================================
 # pause/resume commands
 # ============================================================================
+
 
 @main.command()
 @click.pass_context
@@ -458,7 +474,7 @@ def resume(ctx: click.Context, recover: bool) -> None:
             if entry.data.get("step_id"):
                 details = f"step={entry.data['step_id']}"
             if entry.agent_state:
-                details += f" (has agent state)"
+                details += " (has agent state)"
 
             table.add_row(
                 entry.id,
@@ -478,7 +494,9 @@ def resume(ctx: click.Context, recover: bool) -> None:
         if build_plan_path.exists():
             console.print("\n[green]Build plan found.[/green] You can resume with 'feud daemon'")
         else:
-            console.print("\n[yellow]No build plan found.[/yellow] You may need to start fresh with 'feud run'")
+            console.print(
+                "\n[yellow]No build plan found.[/yellow] You may need to start fresh with 'feud run'"
+            )
 
     else:
         # Standard pause/resume
@@ -496,6 +514,7 @@ def resume(ctx: click.Context, recover: bool) -> None:
 # escalations command
 # ============================================================================
 
+
 @main.command()
 @click.option("--resolve", "-r", type=str, help="Resolve escalation by ID")
 @click.option("--decision", "-d", type=int, help="Decision option index (0-based)")
@@ -503,9 +522,9 @@ def resume(ctx: click.Context, recover: bool) -> None:
 @click.pass_context
 def escalations(
     ctx: click.Context,
-    resolve: Optional[str],
-    decision: Optional[int],
-    rationale: Optional[str],
+    resolve: str | None,
+    decision: int | None,
+    rationale: str | None,
 ) -> None:
     """
     View and resolve escalations.
@@ -537,7 +556,7 @@ def escalations(
             sys.exit(1)
 
         if decision < 0 or decision >= len(esc.options):
-            console.print(f"[red]Invalid decision.[/red] Options: 0-{len(esc.options)-1}")
+            console.print(f"[red]Invalid decision.[/red] Options: 0-{len(esc.options) - 1}")
             sys.exit(1)
 
         selected = esc.options[decision]
@@ -560,13 +579,17 @@ def escalations(
         }
         urgency_color = urgency_colors.get(esc.urgency.value, "white")
 
-        console.print(Panel(
-            f"[bold]{esc.question}[/bold]\n\n"
-            f"Type: {esc.type.value}\n"
-            f"Step: {esc.step_id}\n"
-            f"Context: {esc.context[:200]}..." if len(esc.context) > 200 else esc.context,
-            title=f"[{urgency_color}]{esc.id}[/{urgency_color}] ({esc.urgency.value} urgency)",
-        ))
+        console.print(
+            Panel(
+                f"[bold]{esc.question}[/bold]\n\n"
+                f"Type: {esc.type.value}\n"
+                f"Step: {esc.step_id}\n"
+                f"Context: {esc.context[:200]}..."
+                if len(esc.context) > 200
+                else esc.context,
+                title=f"[{urgency_color}]{esc.id}[/{urgency_color}] ({esc.urgency.value} urgency)",
+            )
+        )
 
         console.print("Options:")
         for i, opt in enumerate(esc.options):
@@ -579,6 +602,7 @@ def escalations(
 # ============================================================================
 # wal command group
 # ============================================================================
+
 
 @main.group()
 def wal() -> None:
@@ -631,15 +655,19 @@ def wal_list(ctx: click.Context, limit: int, pending: bool) -> None:
     if pending:
         entries = wal.get_pending_operations()
         if not entries:
-            console.print("[green]No pending operations.[/green] All operations completed successfully.")
+            console.print(
+                "[green]No pending operations.[/green] All operations completed successfully."
+            )
             return
-        console.print(f"[yellow]Found {len(entries)} pending operation(s) that may need recovery:[/yellow]\n")
+        console.print(
+            f"[yellow]Found {len(entries)} pending operation(s) that may need recovery:[/yellow]\n"
+        )
     else:
         entries = wal.list_entries(limit=limit)
         if not entries:
             console.print("[yellow]No WAL entries found.[/yellow]")
             return
-        console.print(f"[bold]Recent WAL entries (newest first):[/bold]\n")
+        console.print("[bold]Recent WAL entries (newest first):[/bold]\n")
 
     table = Table(show_header=True, header_style="bold")
     table.add_column("ID", style="cyan")
@@ -681,6 +709,7 @@ def wal_list(ctx: click.Context, limit: int, pending: bool) -> None:
 # ============================================================================
 # formula command group
 # ============================================================================
+
 
 @main.group()
 def formula() -> None:
@@ -749,7 +778,7 @@ def formula_list(ctx: click.Context, as_json: bool) -> None:
         )
 
     console.print(table)
-    console.print(f"\n[dim]Use 'feud formula show <name>' for details[/dim]")
+    console.print("\n[dim]Use 'feud formula show <name>' for details[/dim]")
 
 
 @formula.command("show")
@@ -805,12 +834,10 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
                 for s in f.steps
             ],
             "ci_hooks": [
-                {"name": h.name, "command": h.command, "blocking": h.blocking}
-                for h in f.ci_hooks
+                {"name": h.name, "command": h.command, "blocking": h.blocking} for h in f.ci_hooks
             ],
             "ci_runners": [
-                {"name": r.name, "command": r.command, "blocking": r.blocking}
-                for r in f.ci_runners
+                {"name": r.name, "command": r.command, "blocking": r.blocking} for r in f.ci_runners
             ],
             "traps": [{"id": t.id, "description": t.description} for t in f.traps],
         }
@@ -818,10 +845,12 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
         return
 
     # Header
-    console.print(Panel(
-        f"[bold]{f.name}[/bold] (v{f.version})\n\n{f.description}",
-        title="Formula",
-    ))
+    console.print(
+        Panel(
+            f"[bold]{f.name}[/bold] (v{f.version})\n\n{f.description}",
+            title="Formula",
+        )
+    )
 
     # Variables
     if f.variables:
@@ -849,7 +878,11 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
                 step_label += f" [dim](needs: {', '.join(step.needs)})[/dim]"
             step_node = step_tree.add(step_label)
             if step.description:
-                step_node.add(f"[dim]{step.description[:80]}...[/dim]" if len(step.description) > 80 else f"[dim]{step.description}[/dim]")
+                step_node.add(
+                    f"[dim]{step.description[:80]}...[/dim]"
+                    if len(step.description) > 80
+                    else f"[dim]{step.description}[/dim]"
+                )
             if step.adversary_focus:
                 step_node.add(f"[yellow]Adversary focus: {step.adversary_focus}[/yellow]")
         console.print(step_tree)
@@ -888,7 +921,9 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
 
     # Traps
     if f.traps:
-        console.print(f"\n[yellow]Traps ({len(f.traps)}):[/yellow] Hidden requirements for adversary verification")
+        console.print(
+            f"\n[yellow]Traps ({len(f.traps)}):[/yellow] Hidden requirements for adversary verification"
+        )
         for trap in f.traps[:3]:
             console.print(f"  - {trap.id}: {trap.description[:60]}...")
         if len(f.traps) > 3:
@@ -905,7 +940,7 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
 @click.option("--var", "-v", multiple=True, help="Variable in key=value format")
 @click.option("--output", "-o", type=click.Path(), help="Write rendered spec to file")
 @click.pass_context
-def formula_cook(ctx: click.Context, name: str, var: tuple, output: Optional[str]) -> None:
+def formula_cook(ctx: click.Context, name: str, var: tuple, output: str | None) -> None:
     """
     Render a formula with variable substitution.
 
@@ -971,7 +1006,7 @@ def formula_cook(ctx: click.Context, name: str, var: tuple, output: Optional[str
 @click.option("--var", "-v", multiple=True, help="Variable in key=value format")
 @click.option("--spec-output", "-s", type=click.Path(), help="Write rendered spec to file")
 @click.pass_context
-def formula_apply(ctx: click.Context, name: str, var: tuple, spec_output: Optional[str]) -> None:
+def formula_apply(ctx: click.Context, name: str, var: tuple, spec_output: str | None) -> None:
     """
     Apply a formula's CI configuration to the current project.
 
@@ -1011,6 +1046,7 @@ def formula_apply(ctx: click.Context, name: str, var: tuple, spec_output: Option
 
     # Save updated config
     import toml
+
     config_data = {
         "project": {
             "id": config.project_id,
@@ -1058,12 +1094,328 @@ def formula_apply(ctx: click.Context, name: str, var: tuple, spec_output: Option
         Path(spec_output).write_text(rendered.spec_template)
         console.print(f"\n[green]✓[/green] Wrote rendered spec to {spec_output}")
     elif rendered.spec_template and not spec_output:
-        console.print(f"\n[dim]Tip: Use --spec-output to save the rendered spec template[/dim]")
+        console.print("\n[dim]Tip: Use --spec-output to save the rendered spec template[/dim]")
+
+
+# ============================================================================
+# approve command group - Token approval management
+# ============================================================================
+
+
+@main.group()
+def approve() -> None:
+    """
+    Manage token approval requests.
+
+    View pending approvals, approve/reject requests, configure approval settings,
+    and view request history with token usage trends.
+    """
+    pass
+
+
+@approve.command("list")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def approve_list(as_json: bool) -> None:
+    """List pending approval requests."""
+    from feud.core.approval import get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized. Start the daemon first.[/yellow]")
+        return
+
+    pending = mgr.get_pending()
+
+    if as_json:
+        console.print(json.dumps([p.to_dict() for p in pending], indent=2))
+        return
+
+    if not pending:
+        console.print("[dim]No pending approval requests.[/dim]")
+        return
+
+    table = Table(title="Pending Approval Requests")
+    table.add_column("ID", style="cyan")
+    table.add_column("Agent", style="magenta")
+    table.add_column("Step", style="green")
+    table.add_column("Est. Tokens", style="yellow", justify="right")
+    table.add_column("Est. Cost", style="red", justify="right")
+    table.add_column("Messages", justify="right")
+    table.add_column("Created", style="dim")
+
+    for p in pending:
+        table.add_row(
+            p.id,
+            p.agent_type,
+            p.step_id or "-",
+            f"{p.token_estimate.input_tokens:,}",
+            f"${p.token_estimate.estimated_cost:.4f}",
+            str(p.messages_count),
+            p.created_at.strftime("%H:%M:%S"),
+        )
+
+    console.print(table)
+
+
+@approve.command("show")
+@click.argument("request_id")
+def approve_show(request_id: str) -> None:
+    """Show details of a pending request."""
+    from feud.core.approval import get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized.[/yellow]")
+        return
+
+    pending = mgr.get_pending_by_id(request_id)
+    if not pending:
+        console.print(f"[red]Request not found: {request_id}[/red]")
+        return
+
+    console.print(Panel(f"[bold]Request {pending.id}[/bold]", style="cyan"))
+    console.print(f"[bold]Agent:[/bold] {pending.agent_type}")
+    console.print(f"[bold]Model:[/bold] {pending.model}")
+    console.print(f"[bold]Step:[/bold] {pending.step_id or 'N/A'}")
+    console.print(f"[bold]Phase:[/bold] {pending.phase or 'N/A'}")
+    console.print(f"[bold]Messages in conversation:[/bold] {pending.messages_count}")
+    console.print()
+    console.print("[bold]Token Estimate:[/bold]")
+    console.print(f"  Input tokens: {pending.token_estimate.input_tokens:,}")
+    console.print(f"  Cached tokens: {pending.token_estimate.cached_tokens:,}")
+    console.print(f"  Max output: {pending.token_estimate.estimated_output_tokens:,}")
+    console.print(f"  Estimated cost: ${pending.token_estimate.estimated_cost:.4f}")
+    console.print()
+    console.print("[bold]System Prompt Preview:[/bold]")
+    console.print(f"[dim]{pending.system_prompt_preview}[/dim]")
+    console.print()
+    console.print("[bold]User Message Preview:[/bold]")
+    console.print(f"{pending.user_message_preview}")
+
+
+@approve.command("yes")
+@click.argument("request_id")
+def approve_yes(request_id: str) -> None:
+    """Approve a pending request."""
+    from feud.core.approval import get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized.[/yellow]")
+        return
+
+    if mgr.approve(request_id, resolved_by="cli"):
+        console.print(f"[green]✓ Approved request {request_id}[/green]")
+    else:
+        console.print(f"[red]Request not found: {request_id}[/red]")
+
+
+@approve.command("no")
+@click.argument("request_id")
+@click.option("--reason", "-r", default="Rejected via CLI", help="Rejection reason")
+def approve_no(request_id: str, reason: str) -> None:
+    """Reject a pending request."""
+    from feud.core.approval import get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized.[/yellow]")
+        return
+
+    if mgr.reject(request_id, reason=reason, resolved_by="cli"):
+        console.print(f"[red]✗ Rejected request {request_id}[/red]")
+    else:
+        console.print(f"[red]Request not found: {request_id}[/red]")
+
+
+@approve.command("history")
+@click.option("--limit", "-n", default=20, help="Number of entries to show")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def approve_history(limit: int, as_json: bool) -> None:
+    """Show request history with token usage."""
+    from feud.core.approval import get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized.[/yellow]")
+        return
+
+    history = mgr.get_history(limit)
+    stats = mgr.get_stats()
+
+    if as_json:
+        console.print(
+            json.dumps(
+                {
+                    "history": [e.to_dict() for e in history],
+                    "stats": stats,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    # Show stats summary
+    console.print(Panel("[bold]Token Usage Summary[/bold]", style="cyan"))
+    console.print(f"Total requests: {stats['total_requests']:,}")
+    console.print(f"Total input tokens: {stats['total_input_tokens']:,}")
+    console.print(f"Total output tokens: {stats['total_output_tokens']:,}")
+    console.print(f"Total cost: ${stats['total_cost']:.4f}")
+    console.print(f"Rejected requests: {stats['rejected_requests']}")
+    console.print()
+
+    if not history:
+        console.print("[dim]No request history.[/dim]")
+        return
+
+    table = Table(title=f"Recent Requests (last {limit})")
+    table.add_column("Time", style="dim")
+    table.add_column("Agent", style="magenta")
+    table.add_column("Step", style="green")
+    table.add_column("Input", justify="right")
+    table.add_column("Output", justify="right")
+    table.add_column("Cache", justify="right", style="cyan")
+    table.add_column("Cost", justify="right", style="yellow")
+    table.add_column("Status")
+
+    for e in history:
+        cache_info = ""
+        if e.cache_read_tokens > 0:
+            cache_info = f"R:{e.cache_read_tokens:,}"
+        if e.cache_write_tokens > 0:
+            cache_info += (
+                f" W:{e.cache_write_tokens:,}" if cache_info else f"W:{e.cache_write_tokens:,}"
+            )
+
+        status = "[green]✓[/green]" if e.success else "[red]✗[/red]"
+
+        table.add_row(
+            e.timestamp.strftime("%H:%M:%S"),
+            e.agent_type,
+            e.step_id or "-",
+            f"{e.input_tokens:,}",
+            f"{e.output_tokens:,}",
+            cache_info or "-",
+            f"${e.cost:.4f}",
+            status,
+        )
+
+    console.print(table)
+
+
+@approve.command("config")
+@click.option("--mode", type=click.Choice(["never", "always", "threshold"]), help="Approval mode")
+@click.option("--threshold", type=int, help="Token threshold for approval (threshold mode)")
+def approve_config(mode: str | None, threshold: int | None) -> None:
+    """View or configure approval settings."""
+    from feud.core.approval import ApprovalMode, get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized.[/yellow]")
+        return
+
+    # Update if options provided
+    if mode:
+        mgr.mode = ApprovalMode(mode)
+        console.print(f"[green]✓ Set approval mode to: {mode}[/green]")
+
+    if threshold is not None:
+        mgr.token_threshold = threshold
+        console.print(f"[green]✓ Set token threshold to: {threshold:,}[/green]")
+
+    # Show current config
+    console.print()
+    console.print("[bold]Current Approval Configuration:[/bold]")
+    console.print(f"  Mode: [cyan]{mgr.mode.value}[/cyan]")
+    console.print(f"  Token threshold: [yellow]{mgr.token_threshold:,}[/yellow]")
+    console.print()
+    console.print("[dim]Modes:[/dim]")
+    console.print("  never     - No approval required (fully automated)")
+    console.print("  always    - Every request requires approval")
+    console.print("  threshold - Require approval when tokens exceed threshold")
+
+
+@approve.command("watch")
+@click.option("--auto-approve", is_flag=True, help="Auto-approve requests under threshold")
+def approve_watch(auto_approve: bool) -> None:
+    """
+    Watch for pending approvals interactively.
+
+    Shows real-time approval requests and prompts for decisions.
+    """
+    import time
+
+    from feud.core.approval import get_approval_manager
+
+    mgr = get_approval_manager()
+    if not mgr:
+        console.print("[yellow]Approval manager not initialized. Start the daemon first.[/yellow]")
+        return
+
+    console.print("[bold]Watching for approval requests...[/bold]")
+    console.print("Press Ctrl+C to stop\n")
+
+    try:
+        while True:
+            pending = mgr.get_pending()
+
+            if pending:
+                for p in pending:
+                    console.print(f"\n[bold yellow]New approval request: {p.id}[/bold yellow]")
+                    console.print(f"Agent: {p.agent_type} | Step: {p.step_id or 'N/A'}")
+                    console.print(
+                        f"Estimated tokens: {p.token_estimate.input_tokens:,} | Cost: ${p.token_estimate.estimated_cost:.4f}"
+                    )
+                    console.print(f"Messages: {p.messages_count}")
+                    console.print(f"\n[dim]{p.user_message_preview[:200]}...[/dim]\n")
+
+                    if auto_approve and p.token_estimate.input_tokens < mgr.token_threshold:
+                        mgr.approve(p.id, resolved_by="cli-auto")
+                        console.print("[green]✓ Auto-approved (under threshold)[/green]")
+                    else:
+                        # Interactive prompt
+                        response = click.prompt(
+                            "Approve? [y]es / [n]o / [s]how more",
+                            type=click.Choice(["y", "n", "s"], case_sensitive=False),
+                            default="y",
+                        )
+
+                        if response == "y":
+                            mgr.approve(p.id, resolved_by="cli")
+                            console.print("[green]✓ Approved[/green]")
+                        elif response == "n":
+                            reason = click.prompt("Rejection reason", default="Rejected via CLI")
+                            mgr.reject(p.id, reason=reason, resolved_by="cli")
+                            console.print("[red]✗ Rejected[/red]")
+                        elif response == "s":
+                            console.print(
+                                f"\n[bold]Full message:[/bold]\n{p.full_user_message[:2000]}"
+                            )
+                            if len(p.full_user_message) > 2000:
+                                console.print("[dim]... (truncated)[/dim]")
+                            response2 = click.prompt(
+                                "Approve?",
+                                type=click.Choice(["y", "n"], case_sensitive=False),
+                                default="y",
+                            )
+                            if response2 == "y":
+                                mgr.approve(p.id, resolved_by="cli")
+                                console.print("[green]✓ Approved[/green]")
+                            else:
+                                mgr.reject(p.id, reason="Rejected after review", resolved_by="cli")
+                                console.print("[red]✗ Rejected[/red]")
+
+            time.sleep(1)  # Poll every second
+
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Stopped watching.[/yellow]")
 
 
 # ============================================================================
 # doctor command
 # ============================================================================
+
 
 @main.command()
 @click.pass_context
@@ -1078,10 +1430,13 @@ def doctor(ctx: click.Context) -> None:
     # Check Python version
     py_version = sys.version_info
     py_ok = py_version >= (3, 11)
-    checks.append(("Python >= 3.11", py_ok, f"{py_version.major}.{py_version.minor}.{py_version.micro}"))
+    checks.append(
+        ("Python >= 3.11", py_ok, f"{py_version.major}.{py_version.minor}.{py_version.micro}")
+    )
 
     # Check for git
     import shutil
+
     git_path = shutil.which("git")
     checks.append(("Git installed", git_path is not None, git_path or "not found"))
 
@@ -1097,7 +1452,9 @@ def doctor(ctx: click.Context) -> None:
     # Check for config file
     config_path = ctx.obj.get("config_path")
     config_exists = config_path.exists() if config_path else False
-    checks.append(("Config file exists", config_exists, str(config_path) if config_exists else "not found"))
+    checks.append(
+        ("Config file exists", config_exists, str(config_path) if config_exists else "not found")
+    )
 
     # Check .feud directory
     feud_dir = Path.cwd() / ".feud"
@@ -1138,6 +1495,7 @@ def doctor(ctx: click.Context) -> None:
 # daemon command
 # ============================================================================
 
+
 @main.command()
 @click.option("--port", "-p", type=int, default=8765, help="WebSocket port")
 @click.option("--host", type=str, default="localhost", help="Host to bind to")
@@ -1175,13 +1533,67 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
         console.print("Install with: pip install websockets")
         sys.exit(1)
 
+    from feud.core.approval import (
+        ApprovalManager,
+        ApprovalMode,
+        PendingRequest,
+        set_approval_manager,
+    )
     from feud.core.orchestrator import VDDOrchestrator
+    from feud.core.persistence import PersistentOrchestrator
 
     clients = set()
     daemon_state = {
         "orchestrator": None,
         "orchestrator_task": None,
     }
+
+    # Initialize daemon-level persistence for approvals
+    # This uses the orchestrator_repo since approvals happen before project-specific orchestrator exists
+    daemon_persistence = PersistentOrchestrator(config.orchestrator_repo)
+
+    # Track WAL operation IDs for approvals (approval_id -> wal_op_id)
+    approval_wal_ops: dict[str, str] = {}
+
+    # Initialize approval manager
+    history_file = config.orchestrator_repo / "approval_history.json"
+    approval_manager = ApprovalManager(
+        mode=ApprovalMode.ALWAYS,  # Require approval for all requests
+        history_file=history_file,
+    )
+    set_approval_manager(approval_manager)
+
+    def on_approval_needed(pending: PendingRequest):
+        """Callback when a new approval is needed."""
+        asyncio.create_task(
+            broadcast(
+                {
+                    "type": "event",
+                    "event": "approval.needed",
+                    "data": pending.to_dict(),
+                }
+            )
+        )
+
+    def on_approval_persisted(pending: PendingRequest):
+        """Callback to persist approval to WAL for crash recovery."""
+        approval_data = pending.to_dict()
+        # Also include full_user_message for proper restoration
+        approval_data["full_user_message"] = pending.full_user_message
+        wal_op_id = daemon_persistence.begin_approval(approval_data)
+        approval_wal_ops[pending.id] = wal_op_id
+        console.print(f"[dim]Approval {pending.id} persisted to WAL[/dim]")
+
+    # Set the callbacks
+    approval_manager.on_approval_needed = on_approval_needed
+    approval_manager.on_approval_persisted = on_approval_persisted
+
+    # Restore any pending approvals from previous daemon session
+    for approval_data in daemon_persistence.get_pending_approvals():
+        approval_manager.restore_pending(approval_data)
+        console.print(
+            f"[yellow]Restored pending approval: {approval_data.get('id')} ({approval_data.get('agent_type')})[/yellow]"
+        )
 
     async def broadcast(event: dict):
         """Broadcast event to all connected clients."""
@@ -1191,21 +1603,31 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
 
     def on_escalation(escalation):
         """Callback when escalation is created."""
-        asyncio.create_task(broadcast({
-            "type": "event",
-            "event": "escalation.new",
-            "data": {"id": escalation.id, "question": escalation.question},
-        }))
+        asyncio.create_task(
+            broadcast(
+                {
+                    "type": "event",
+                    "event": "escalation.new",
+                    "data": {"id": escalation.id, "question": escalation.question},
+                }
+            )
+        )
 
     def on_step_complete(step_id, commit_hash):
         """Callback when step completes."""
-        asyncio.create_task(broadcast({
-            "type": "event",
-            "event": "step.complete",
-            "data": {"step_id": step_id, "commit_hash": commit_hash},
-        }))
+        asyncio.create_task(
+            broadcast(
+                {
+                    "type": "event",
+                    "event": "step.complete",
+                    "data": {"step_id": step_id, "commit_hash": commit_hash},
+                }
+            )
+        )
 
-    async def run_orchestration(spec_content: str, project_name: str = None, project_folder: str = None):
+    async def run_orchestration(
+        spec_content: str, project_name: str = None, project_folder: str = None
+    ):
         """Run the orchestration process in background."""
         project_dir = config.orchestrator_repo / "projects" / config.project_id
         project_name = project_name or config.project_id
@@ -1215,14 +1637,16 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
         try:
             # Check API key first
             if not config.anthropic_api_key:
-                raise ValueError("ANTHROPIC_API_KEY not set. Export the environment variable first.")
+                raise ValueError(
+                    "ANTHROPIC_API_KEY not set. Export the environment variable first."
+                )
 
             # Override project_repo if custom folder specified
             if project_folder:
                 config.project_repo = Path(project_folder)
                 console.print(f"[cyan]Using custom project folder: {project_folder}[/cyan]")
 
-            console.print(f"[cyan]Creating orchestrator...[/cyan]")
+            console.print("[cyan]Creating orchestrator...[/cyan]")
             console.print(f"[dim]  Project repo: {config.project_repo / project_name}[/dim]")
             console.print(f"[dim]  Orchestrator repo: {config.orchestrator_repo}[/dim]")
 
@@ -1239,48 +1663,65 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
 
             # Update state file with full persistence info
             state_file = project_dir / "state.json"
-            state_file.write_text(json.dumps({
-                "phase": "planning",
-                "project_id": config.project_id,
-                "project_name": project_name,
-                "started_at": datetime.now().isoformat(),
-                "steps_completed": 0,
-                "steps_total": 0,
-                "project_repo": str(orchestrator.proj_repo),
-                "orchestrator_repo": str(orchestrator.orch_repo),
-                "spec_file": str(canonical_spec_file),
-            }))
+            state_file.write_text(
+                json.dumps(
+                    {
+                        "phase": "planning",
+                        "project_id": config.project_id,
+                        "project_name": project_name,
+                        "started_at": datetime.now().isoformat(),
+                        "steps_completed": 0,
+                        "steps_total": 0,
+                        "project_repo": str(orchestrator.proj_repo),
+                        "orchestrator_repo": str(orchestrator.orch_repo),
+                        "spec_file": str(canonical_spec_file),
+                    }
+                )
+            )
 
             await broadcast({"type": "event", "event": "orchestration.started"})
 
-            console.print(f"[cyan]Running Planning Agent...[/cyan]")
+            console.print("[cyan]Running Planning Agent...[/cyan]")
 
             # Run the project with progress logging
-            result = await orchestrator.run_project(spec_content, on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]"))
+            result = await orchestrator.run_project(
+                spec_content, on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
+            )
 
             # Update final state with full persistence info
-            state_file.write_text(json.dumps({
-                "phase": result.status,
-                "project_id": config.project_id,
-                "project_name": project_name,
-                "completed_at": datetime.now().isoformat(),
-                "steps_completed": orchestrator.metrics.steps_completed,
-                "steps_total": orchestrator.metrics.total_steps,
-                "project_repo": str(orchestrator.proj_repo),
-                "orchestrator_repo": str(orchestrator.orch_repo),
-            }))
+            state_file.write_text(
+                json.dumps(
+                    {
+                        "phase": result.status,
+                        "project_id": config.project_id,
+                        "project_name": project_name,
+                        "completed_at": datetime.now().isoformat(),
+                        "steps_completed": orchestrator.metrics.steps_completed,
+                        "steps_total": orchestrator.metrics.total_steps,
+                        "project_repo": str(orchestrator.proj_repo),
+                        "orchestrator_repo": str(orchestrator.orch_repo),
+                    }
+                )
+            )
 
-            await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+            await broadcast(
+                {"type": "event", "event": "orchestration.complete", "status": result.status}
+            )
 
         except Exception as e:
             import traceback
+
             console.print(f"[red]Orchestration error:[/red] {e}")
             console.print(f"[red]{traceback.format_exc()}[/red]")
             state_file = project_dir / "state.json"
-            state_file.write_text(json.dumps({
-                "phase": "failed",
-                "error": str(e),
-            }))
+            state_file.write_text(
+                json.dumps(
+                    {
+                        "phase": "failed",
+                        "error": str(e),
+                    }
+                )
+            )
             await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
 
         finally:
@@ -1293,8 +1734,13 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             async for message in websocket:
                 data = json.loads(message)
                 response = await _handle_daemon_message(
-                    data, config, daemon_state, run_orchestration,
-                    on_escalation, on_step_complete, broadcast
+                    data,
+                    config,
+                    daemon_state,
+                    run_orchestration,
+                    on_escalation,
+                    on_step_complete,
+                    broadcast,
                 )
                 # Echo back request_id for client correlation
                 if "request_id" in data:
@@ -1315,7 +1761,7 @@ async def _handle_daemon_message(
     run_orchestration,
     on_escalation,
     on_step_complete,
-    broadcast
+    broadcast,
 ) -> dict:
     """Handle a daemon WebSocket message."""
     action = data.get("action")
@@ -1340,8 +1786,16 @@ async def _handle_daemon_message(
                 },
             }
 
-        # Otherwise read from state file (persisted state)
-        state_file = project_dir / "state.json"
+        # Determine which directory to look for state files
+        # Prefer loaded project's .feud/ directory if a project is loaded
+        loaded_project_folder = daemon_state.get("project_folder")
+        if loaded_project_folder:
+            state_dir = Path(loaded_project_folder) / ".feud"
+        else:
+            state_dir = project_dir
+
+        # Try to read from state file (persisted state)
+        state_file = state_dir / "state.json"
         if state_file.exists():
             state_data = json.loads(state_file.read_text())
             # Ensure key fields are present for GUI
@@ -1350,16 +1804,45 @@ async def _handle_daemon_message(
             state_data.setdefault("pending_escalations", 0)
             state_data.setdefault("builder_busy", False)
             # Include project_folder from daemon_state if available
-            if daemon_state.get("project_folder"):
-                state_data["project_folder"] = daemon_state["project_folder"]
+            if loaded_project_folder:
+                state_data["project_folder"] = loaded_project_folder
             return {"type": "status", "data": state_data}
+
+        # If we have a loaded project with a build plan, construct status from that
+        if loaded_project_folder:
+            build_plan_file = state_dir / "build_plan.json"
+            if build_plan_file.exists():
+                try:
+                    build_plan = json.loads(build_plan_file.read_text())
+                    steps = build_plan.get("steps", [])
+                    completed = sum(1 for s in steps if s.get("status") == "completed")
+                    failed = sum(1 for s in steps if s.get("status") == "failed")
+                    phase = (
+                        "failed"
+                        if failed > 0
+                        else ("completed" if completed == len(steps) else "building")
+                    )
+                    return {
+                        "type": "status",
+                        "data": {
+                            "phase": phase,
+                            "steps_completed": completed,
+                            "steps_total": len(steps),
+                            "pending_escalations": 0,
+                            "builder_busy": False,
+                            "project_name": daemon_state.get("project_name"),
+                            "project_folder": loaded_project_folder,
+                        },
+                    }
+                except Exception:
+                    pass
 
         # Return basic status with project info from daemon_state if available
         status_data = {"phase": "not_started"}
         if daemon_state.get("project_name"):
             status_data["project_name"] = daemon_state["project_name"]
-        if daemon_state.get("project_folder"):
-            status_data["project_folder"] = daemon_state["project_folder"]
+        if loaded_project_folder:
+            status_data["project_folder"] = loaded_project_folder
         return {"type": "status", "data": status_data}
 
     elif action == "start":
@@ -1395,7 +1878,9 @@ async def _handle_daemon_message(
             daemon_state["project_folder"] = project_folder
 
             # Start orchestration in background
-            task = asyncio.create_task(run_orchestration(spec_content, project_name, project_folder))
+            task = asyncio.create_task(
+                run_orchestration(spec_content, project_name, project_folder)
+            )
             daemon_state["orchestrator_task"] = task
 
             # Add callback to log any unhandled exceptions
@@ -1454,29 +1939,90 @@ async def _handle_daemon_message(
         # Return step progress from orchestrator or file
         if orchestrator and orchestrator.build_plan:
             steps = []
+            current_step_id = getattr(orchestrator, "current_step_id", None)
+
             for step in orchestrator.build_plan.steps:
                 step_status = "pending"
+                started_at = None
+                completed_at = None
+                commit_hash = None
+                retry_count = 0
+                files_changed = []
+
                 if orchestrator.scheduler:
                     try:
                         item = orchestrator.scheduler.get_build_item(step.step_id)
                         step_status = item.status.value
+                        if item.assigned_at:
+                            started_at = item.assigned_at.isoformat()
+                        if item.committed_at:
+                            completed_at = item.committed_at.isoformat()
+                        commit_hash = item.commit_hash
+                        retry_count = item.retry_count
                     except Exception:
                         pass
 
-                steps.append({
-                    "step_id": step.step_id,
-                    "description": step.description,
-                    "status": step_status,
-                    "component": step.component,
-                    "dependencies": step.dependencies,
-                })
+                # Determine current activity for in-progress steps
+                current_activity = None
+                sub_tasks = []
+                if step.step_id == current_step_id and step_status == "in_progress":
+                    current_activity = getattr(orchestrator, "current_activity", "Working...")
+                    sub_tasks = getattr(orchestrator, "current_sub_tasks", [])
+
+                steps.append(
+                    {
+                        "step_id": step.step_id,
+                        "description": step.description,
+                        "status": step_status,
+                        "component": step.component,
+                        "dependencies": step.dependencies,
+                        "estimated_loc": step.estimated_loc,
+                        "testing_requirements": step.testing_requirements,
+                        "started_at": started_at,
+                        "completed_at": completed_at,
+                        "commit_hash": commit_hash,
+                        "retry_count": retry_count,
+                        "current_activity": current_activity,
+                        "sub_tasks": sub_tasks,
+                        "files_changed": files_changed,
+                    }
+                )
             return {"type": "progress", "data": {"steps": steps}}
 
-        # Fall back to file
-        steps_file = project_dir / "steps.json"
+        # Determine which directory to look for state files
+        # Prefer loaded project's .feud/ directory if a project is loaded
+        loaded_project_folder = daemon_state.get("project_folder")
+        if loaded_project_folder:
+            state_dir = Path(loaded_project_folder) / ".feud"
+        else:
+            state_dir = project_dir
+
+        # Try steps.json first
+        steps_file = state_dir / "steps.json"
         if steps_file.exists():
             steps = json.loads(steps_file.read_text())
             return {"type": "progress", "data": {"steps": steps}}
+
+        # Fall back to build_plan.json if available
+        build_plan_file = state_dir / "build_plan.json"
+        if build_plan_file.exists():
+            try:
+                build_plan = json.loads(build_plan_file.read_text())
+                steps = []
+                for step in build_plan.get("steps", []):
+                    steps.append(
+                        {
+                            "step_id": step.get("step_id", ""),
+                            "description": step.get("description", ""),
+                            "status": step.get("status", "pending"),
+                            "component": step.get("component", ""),
+                            "dependencies": step.get("dependencies", []),
+                        }
+                    )
+                return {"type": "progress", "data": {"steps": steps}}
+            except Exception:
+                pass
+
         return {"type": "progress", "data": {"steps": []}}
 
     elif action == "metrics":
@@ -1597,13 +2143,22 @@ async def _handle_daemon_message(
                     )
 
                     console.print(f"[green]Project resumed and completed: {result.status}[/green]")
-                    await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+                    await broadcast(
+                        {
+                            "type": "event",
+                            "event": "orchestration.complete",
+                            "status": result.status,
+                        }
+                    )
 
                 except Exception as e:
                     import traceback
+
                     console.print(f"[red]Resume failed:[/red] {e}")
                     console.print(f"[red]{traceback.format_exc()}[/red]")
-                    await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+                    await broadcast(
+                        {"type": "event", "event": "orchestration.failed", "error": str(e)}
+                    )
 
                 finally:
                     daemon_state["orchestrator"] = None
@@ -1641,7 +2196,9 @@ async def _handle_daemon_message(
 
             # Update config with the loaded project
             config.project_id = project_id
-            config.project_repo = proj_path.parent  # Parent dir since proj_repo/project_id = full path
+            config.project_repo = (
+                proj_path.parent
+            )  # Parent dir since proj_repo/project_id = full path
 
             # Store project info in daemon state
             daemon_state["project_name"] = project_id
@@ -1671,14 +2228,25 @@ async def _handle_daemon_message(
                             on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
                         )
 
-                        console.print(f"[green]Project loaded and completed: {result.status}[/green]")
-                        await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+                        console.print(
+                            f"[green]Project loaded and completed: {result.status}[/green]"
+                        )
+                        await broadcast(
+                            {
+                                "type": "event",
+                                "event": "orchestration.complete",
+                                "status": result.status,
+                            }
+                        )
 
                     except Exception as e:
                         import traceback
+
                         console.print(f"[red]Load/resume failed:[/red] {e}")
                         console.print(f"[red]{traceback.format_exc()}[/red]")
-                        await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+                        await broadcast(
+                            {"type": "event", "event": "orchestration.failed", "error": str(e)}
+                        )
 
                     finally:
                         daemon_state["orchestrator"] = None
@@ -1687,12 +2255,22 @@ async def _handle_daemon_message(
                 task = asyncio.create_task(resume_loaded_project())
                 daemon_state["orchestrator_task"] = task
 
-                return {"type": "ack", "action": "load_project", "project_id": project_id, "has_build_plan": True}
+                return {
+                    "type": "ack",
+                    "action": "load_project",
+                    "project_id": project_id,
+                    "has_build_plan": True,
+                }
             else:
                 # No build plan - just load project info for viewing
                 # User may need to re-plan or start fresh with a spec
                 console.print(f"[yellow]Project loaded (no build plan): {project_id}[/yellow]")
-                return {"type": "ack", "action": "load_project", "project_id": project_id, "has_build_plan": False}
+                return {
+                    "type": "ack",
+                    "action": "load_project",
+                    "project_id": project_id,
+                    "has_build_plan": False,
+                }
 
         except Exception as e:
             return {"type": "error", "message": str(e)}
@@ -1707,6 +2285,7 @@ async def _handle_daemon_message(
 
         # Check for spec and build plan files in project's .feud/ directory
         from pathlib import Path
+
         feud_data_dir = Path(project_folder) / ".feud" if project_folder else None
 
         if feud_data_dir and feud_data_dir.exists():
@@ -1719,7 +2298,9 @@ async def _handle_daemon_message(
 
             # Debug logging
             console.print(f"[dim]project_info: feud_data_dir={feud_data_dir}[/dim]")
-            console.print(f"[dim]project_info: has_spec={has_spec}, has_build_plan={has_build_plan}[/dim]")
+            console.print(
+                f"[dim]project_info: has_spec={has_spec}, has_build_plan={has_build_plan}[/dim]"
+            )
 
             return {
                 "type": "project_info",
@@ -1729,13 +2310,15 @@ async def _handle_daemon_message(
                     "project_folder": project_folder,
                     "has_spec": has_spec,
                     "has_build_plan": has_build_plan,
-                    "spec_path": str(spec_path if spec_path.exists() else alt_spec_path) if has_spec else None,
+                    "spec_path": str(spec_path if spec_path.exists() else alt_spec_path)
+                    if has_spec
+                    else None,
                     "feud_data_dir": str(feud_data_dir),
-                }
+                },
             }
         else:
             # No .feud directory yet
-            console.print(f"[dim]project_info: no .feud directory found[/dim]")
+            console.print("[dim]project_info: no .feud directory found[/dim]")
             return {
                 "type": "project_info",
                 "data": {
@@ -1744,7 +2327,7 @@ async def _handle_daemon_message(
                     "project_folder": project_folder,
                     "has_spec": False,
                     "has_build_plan": False,
-                }
+                },
             }
 
     elif action == "start_planning":
@@ -1764,6 +2347,7 @@ async def _handle_daemon_message(
 
         # Find the spec file - check new location first, then old location for backwards compat
         from pathlib import Path
+
         spec_path = None
 
         # New location: project_folder/.feud/canonical-spec.md
@@ -1809,18 +2393,26 @@ async def _handle_daemon_message(
                     console.print("[dim]Orchestrator created, starting run...[/dim]")
 
                     result = await orch.run_project(
-                        spec_content,
-                        on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
+                        spec_content, on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]")
                     )
 
                     console.print(f"[green]Project completed: {result.status}[/green]")
-                    await broadcast({"type": "event", "event": "orchestration.complete", "status": result.status})
+                    await broadcast(
+                        {
+                            "type": "event",
+                            "event": "orchestration.complete",
+                            "status": result.status,
+                        }
+                    )
 
                 except Exception as e:
                     import traceback
+
                     console.print(f"[red]Planning failed:[/red] {e}")
                     console.print(f"[red]{traceback.format_exc()}[/red]")
-                    await broadcast({"type": "event", "event": "orchestration.failed", "error": str(e)})
+                    await broadcast(
+                        {"type": "event", "event": "orchestration.failed", "error": str(e)}
+                    )
 
                 finally:
                     daemon_state["orchestrator"] = None
@@ -1836,12 +2428,126 @@ async def _handle_daemon_message(
         except Exception as e:
             return {"type": "error", "message": str(e)}
 
+    # =========================================================================
+    # Approval System Actions
+    # =========================================================================
+
+    elif action == "approval_pending":
+        # Get list of pending approvals
+        from feud.core.approval import get_approval_manager
+
+        mgr = get_approval_manager()
+        if not mgr:
+            return {"type": "approval_pending", "data": []}
+        pending = mgr.get_pending()
+        return {
+            "type": "approval_pending",
+            "data": [p.to_dict() for p in pending],
+        }
+
+    elif action == "approval_approve":
+        # Approve a pending request
+        approval_id = data.get("approval_id")
+        if not approval_id:
+            return {"type": "error", "message": "approval_id required"}
+
+        from feud.core.approval import get_approval_manager
+
+        mgr = get_approval_manager()
+        if not mgr:
+            return {"type": "error", "message": "Approval manager not initialized"}
+
+        success = mgr.approve(approval_id, resolved_by="daemon")
+        if success:
+            # Complete the WAL operation
+            if approval_id in approval_wal_ops:
+                daemon_persistence.complete_approval(
+                    approval_wal_ops.pop(approval_id),
+                    status="approved",
+                    resolved_by="daemon",
+                )
+            return {"type": "ack", "action": "approval_approve", "approval_id": approval_id}
+        else:
+            return {"type": "error", "message": f"Request not found: {approval_id}"}
+
+    elif action == "approval_reject":
+        # Reject a pending request
+        approval_id = data.get("approval_id")
+        reason = data.get("reason", "Rejected via daemon API")
+        if not approval_id:
+            return {"type": "error", "message": "approval_id required"}
+
+        from feud.core.approval import get_approval_manager
+
+        mgr = get_approval_manager()
+        if not mgr:
+            return {"type": "error", "message": "Approval manager not initialized"}
+
+        success = mgr.reject(approval_id, reason=reason, resolved_by="daemon")
+        if success:
+            # Complete the WAL operation
+            if approval_id in approval_wal_ops:
+                daemon_persistence.complete_approval(
+                    approval_wal_ops.pop(approval_id),
+                    status="rejected",
+                    resolved_by="daemon",
+                )
+            return {"type": "ack", "action": "approval_reject", "approval_id": approval_id}
+        else:
+            return {"type": "error", "message": f"Request not found: {approval_id}"}
+
+    elif action == "approval_history":
+        # Get request history
+        limit = data.get("limit", 50)
+        from feud.core.approval import get_approval_manager
+
+        mgr = get_approval_manager()
+        if not mgr:
+            return {"type": "approval_history", "data": {"history": [], "stats": {}}}
+
+        return {
+            "type": "approval_history",
+            "data": {
+                "history": [e.to_dict() for e in mgr.get_history(limit)],
+                "stats": mgr.get_stats(),
+                "trend": mgr.get_token_trend(20),
+            },
+        }
+
+    elif action == "approval_config":
+        # Get/set approval configuration
+        from feud.core.approval import ApprovalMode, get_approval_manager
+
+        mgr = get_approval_manager()
+        if not mgr:
+            return {"type": "error", "message": "Approval manager not initialized"}
+
+        # Update config if parameters provided
+        if "mode" in data:
+            mode_str = data["mode"]
+            try:
+                mgr.mode = ApprovalMode(mode_str)
+            except ValueError:
+                return {"type": "error", "message": f"Invalid mode: {mode_str}"}
+
+        if "threshold" in data:
+            mgr.token_threshold = int(data["threshold"])
+
+        return {
+            "type": "approval_config",
+            "data": {
+                "mode": mgr.mode.value,
+                "threshold": mgr.token_threshold,
+            },
+        }
+
     return {"type": "error", "message": f"Unknown action: {action}"}
 
 
 # ============================================================================
 # ci command group
 # ============================================================================
+
 
 @main.group()
 def ci():
@@ -1856,7 +2562,7 @@ def ci():
 @ci.command(name="pre-commit")
 @click.option("--commit", "-c", type=str, help="Commit hash to check")
 @click.pass_context
-def ci_pre_commit(ctx: click.Context, commit: Optional[str]) -> None:
+def ci_pre_commit(ctx: click.Context, commit: str | None) -> None:
     """
     Run pre-commit hooks.
 
@@ -1991,6 +2697,7 @@ def ci_post_commit(ctx: click.Context, commit_hash: str) -> None:
 # history command
 # ============================================================================
 
+
 @main.command()
 @click.option("--format", "fmt", type=click.Choice(["tree", "json", "table"]), default="tree")
 @click.option("--limit", "-n", type=int, default=20, help="Number of events to show")
@@ -2069,9 +2776,12 @@ def history(ctx: click.Context, fmt: str, limit: int) -> None:
 # gui command
 # ============================================================================
 
+
 @main.command()
 @click.option("--port", "-p", type=int, default=8501, help="Port for Streamlit server")
-@click.option("--daemon-url", type=str, default="ws://localhost:8765", help="Feud daemon WebSocket URL")
+@click.option(
+    "--daemon-url", type=str, default="ws://localhost:8765", help="Feud daemon WebSocket URL"
+)
 @click.option("--browser/--no-browser", default=True, help="Open browser automatically")
 def gui(port: int, daemon_url: str, browser: bool) -> None:
     """
@@ -2106,7 +2816,8 @@ def gui(port: int, daemon_url: str, browser: bool) -> None:
 
     # Build streamlit command
     args = [
-        "streamlit", "run",
+        "streamlit",
+        "run",
         str(gui_app_path),
         f"--server.port={port}",
         "--server.headless=true" if not browser else "",
@@ -2128,11 +2839,12 @@ def gui(port: int, daemon_url: str, browser: bool) -> None:
 # metrics command
 # ============================================================================
 
+
 @main.command()
 @click.option("--project", "-p", type=str, help="Project name to show metrics for")
 @click.option("--all", "show_all", is_flag=True, help="Show all projects")
 @click.pass_context
-def metrics(ctx: click.Context, project: Optional[str], show_all: bool) -> None:
+def metrics(ctx: click.Context, project: str | None, show_all: bool) -> None:
     """
     View token usage and cost metrics.
 
@@ -2194,15 +2906,17 @@ def metrics(ctx: click.Context, project: Optional[str], show_all: bool) -> None:
         summary = tracker.get_summary()
 
         # Main stats
-        console.print(Panel(
-            f"[bold]Project:[/bold] {project_name}\n"
-            f"[bold]Total Tokens:[/bold] {summary.total_tokens:,}\n"
-            f"  Input: {summary.total_input_tokens:,}\n"
-            f"  Output: {summary.total_output_tokens:,}\n"
-            f"[bold]Total Cost:[/bold] ${summary.total_cost:.4f}\n"
-            f"[bold]API Calls:[/bold] {summary.total_invocations}",
-            title="Token Usage Summary",
-        ))
+        console.print(
+            Panel(
+                f"[bold]Project:[/bold] {project_name}\n"
+                f"[bold]Total Tokens:[/bold] {summary.total_tokens:,}\n"
+                f"  Input: {summary.total_input_tokens:,}\n"
+                f"  Output: {summary.total_output_tokens:,}\n"
+                f"[bold]Total Cost:[/bold] ${summary.total_cost:.4f}\n"
+                f"[bold]API Calls:[/bold] {summary.total_invocations}",
+                title="Token Usage Summary",
+            )
+        )
 
         # By agent breakdown
         if summary.by_agent:
@@ -2229,13 +2943,16 @@ def metrics(ctx: click.Context, project: Optional[str], show_all: bool) -> None:
 # test-flow command
 # ============================================================================
 
+
 @main.command(name="test-flow")
 @click.option("--daemon-url", default="ws://localhost:8765", help="Daemon WebSocket URL")
 @click.option("--start-daemon", is_flag=True, help="Start daemon in background")
 @click.option("--quick", is_flag=True, help="Quick test (status only, no planning)")
 @click.option("--timeout", type=int, default=60, help="Timeout in seconds for planning")
 @click.pass_context
-def test_flow(ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bool, timeout: int) -> None:
+def test_flow(
+    ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bool, timeout: int
+) -> None:
     """
     Test the daemon flow end-to-end.
 
@@ -2250,9 +2967,9 @@ def test_flow(ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bo
         feud test-flow                   # Full test with planning
         feud test-flow --start-daemon    # Start daemon first, then test
     """
+    import signal
     import subprocess
     import time
-    import signal
 
     config_path = ctx.obj.get("config_path")
 
@@ -2292,6 +3009,7 @@ def test_flow(ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bo
         console.print("\n[bold]Testing daemon connection...[/bold]")
         try:
             from feud.gui.client import FeudDaemonClient
+
             client = FeudDaemonClient(url=daemon_url)
             record("Import client", True)
         except Exception as e:
@@ -2310,6 +3028,7 @@ def test_flow(ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bo
         console.print("\n[bold]Testing status responsiveness...[/bold]")
         try:
             import time as t
+
             start = t.time()
             status = client.get_status()
             elapsed = t.time() - start
@@ -2340,7 +3059,7 @@ def test_flow(ctx: click.Context, daemon_url: str, start_daemon: bool, quick: bo
             if failures == 0:
                 record("Rapid status requests", True, "5/5 succeeded")
             else:
-                record("Rapid status requests", False, f"{5-failures}/5 succeeded")
+                record("Rapid status requests", False, f"{5 - failures}/5 succeeded")
         except Exception as e:
             record("Rapid status requests", False, str(e))
 
@@ -2362,8 +3081,7 @@ A simple CLI tool that prints "Hello, World!".
 """
             try:
                 success, error = client.start(
-                    spec_content=minimal_spec,
-                    project_name="test-flow-project"
+                    spec_content=minimal_spec, project_name="test-flow-project"
                 )
                 if not success:
                     record("Start planning", False, error or "Unknown error")

@@ -1,19 +1,17 @@
 """Tests for Specification Manager Agent."""
 
 import json
-import pytest
-from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
+from feud.agents.base import AgentMetrics
 from feud.agents.spec_manager import (
-    SpecManagerAgent,
     FeedbackGenerationResult,
+    SpecManagerAgent,
 )
-from feud.agents.base import AgentMetrics, AgentError
 from feud.core.models import (
     CodeAdversaryOutput,
-    CodeLocation,
-    Escalation,
     EscalationType,
     EscalationUrgency,
     Finding,
@@ -101,17 +99,23 @@ class TestSpecManagerProcess:
 
     @pytest.mark.asyncio
     async def test_process_json_response(self, agent, context):
-        mock_response = json.dumps({
-            "spec_updates": ["Update section 2.1"],
-            "verdict": "pass",
-            "proceed_to": "step-2",
-            "feedback_document": "# Feedback\n\nAll checks passed.",
-            "escalations": [],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="spec_manager", model="test", input_tokens=200, output_tokens=100)
-        ))
+        mock_response = json.dumps(
+            {
+                "spec_updates": ["Update section 2.1"],
+                "verdict": "pass",
+                "proceed_to": "step-2",
+                "feedback_document": "# Feedback\n\nAll checks passed.",
+                "escalations": [],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="spec_manager", model="test", input_tokens=200, output_tokens=100
+                ),
+            )
+        )
 
         result = await agent.process(context)
 
@@ -123,10 +127,12 @@ class TestSpecManagerProcess:
     @pytest.mark.asyncio
     async def test_process_plain_text_fallback(self, agent, context):
         # When JSON parsing fails, should use plain text as feedback
-        agent.invoke = AsyncMock(return_value=(
-            "# Feedback\n\nThe implementation looks good.",
-            AgentMetrics(agent_type="spec_manager", model="test")
-        ))
+        agent.invoke = AsyncMock(
+            return_value=(
+                "# Feedback\n\nThe implementation looks good.",
+                AgentMetrics(agent_type="spec_manager", model="test"),
+            )
+        )
 
         result = await agent.process(context)
 
@@ -158,10 +164,12 @@ class TestSpecManagerProcess:
             step_id="step-1",
         )
 
-        agent.invoke = AsyncMock(return_value=(
-            "Please fix the critical issue.",
-            AgentMetrics(agent_type="spec_manager", model="test")
-        ))
+        agent.invoke = AsyncMock(
+            return_value=(
+                "Please fix the critical issue.",
+                AgentMetrics(agent_type="spec_manager", model="test"),
+            )
+        )
 
         result = await agent.process(context)
 
@@ -169,26 +177,27 @@ class TestSpecManagerProcess:
 
     @pytest.mark.asyncio
     async def test_process_with_escalations(self, agent, context):
-        mock_response = json.dumps({
-            "spec_updates": [],
-            "verdict": "fail",
-            "proceed_to": None,
-            "feedback_document": "# Feedback\n\nEscalation required.",
-            "escalations": [
-                {
-                    "id": "ESC-001",
-                    "type": "subjective_decision",
-                    "urgency": "high",
-                    "context": "Ambiguous requirement",
-                    "question": "How should we handle edge case X?",
-                    "options": ["Option A", "Option B"],
-                }
-            ],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="spec_manager", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "spec_updates": [],
+                "verdict": "fail",
+                "proceed_to": None,
+                "feedback_document": "# Feedback\n\nEscalation required.",
+                "escalations": [
+                    {
+                        "id": "ESC-001",
+                        "type": "subjective_decision",
+                        "urgency": "high",
+                        "context": "Ambiguous requirement",
+                        "question": "How should we handle edge case X?",
+                        "options": ["Option A", "Option B"],
+                    }
+                ],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="spec_manager", model="test"))
+        )
 
         result = await agent.process(context)
 
@@ -616,7 +625,9 @@ class TestParseProcessResult:
             "feedback_document": "# Feedback",
             "escalations": [],
         }
-        metrics = AgentMetrics(agent_type="spec_manager", model="test", input_tokens=100, output_tokens=50)
+        metrics = AgentMetrics(
+            agent_type="spec_manager", model="test", input_tokens=100, output_tokens=50
+        )
 
         result = agent._parse_process_result(context, data, metrics)
 

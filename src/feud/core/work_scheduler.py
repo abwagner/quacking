@@ -6,19 +6,16 @@ The scheduler determines which steps are eligible for the Builder and when
 reviews should be batched for cost efficiency.
 """
 
-from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Optional
 import uuid
+from dataclasses import dataclass
+from datetime import datetime
 
 from feud.core.config import BatchingConfig
 from feud.core.models import (
     BatchStatus,
     BuildPlan,
     BuildQueueItem,
-    BuildStep,
     CIResults,
-    CodeAdversaryOutput,
     Finding,
     ReviewBatch,
     ReviewQueueItem,
@@ -29,20 +26,22 @@ from feud.core.models import (
 
 class SchedulerError(Exception):
     """Raised when a scheduling operation fails."""
+
     pass
 
 
 @dataclass
 class SchedulerState:
     """Current state of the work scheduler."""
+
     build_queue_size: int
     review_queue_size: int
     pending_builds: int
     pending_reviews: int
     batched_reviews: int
     builder_busy: bool
-    current_step: Optional[str]
-    current_batch: Optional[str]
+    current_step: str | None
+    current_batch: str | None
 
 
 class WorkScheduler:
@@ -59,7 +58,7 @@ class WorkScheduler:
     def __init__(
         self,
         build_plan: BuildPlan,
-        batching_config: Optional[BatchingConfig] = None,
+        batching_config: BatchingConfig | None = None,
     ):
         """
         Initialize the work scheduler.
@@ -77,10 +76,10 @@ class WorkScheduler:
 
         # Current state
         self.builder_busy = False
-        self.current_step_id: Optional[str] = None
+        self.current_step_id: str | None = None
 
         # Batching
-        self.current_batch: Optional[ReviewBatch] = None
+        self.current_batch: ReviewBatch | None = None
         self.completed_batches: list[ReviewBatch] = []
 
         # Initialize build queue from plan
@@ -89,11 +88,13 @@ class WorkScheduler:
     def _initialize_build_queue(self) -> None:
         """Initialize the build queue from the plan."""
         for step in self.plan.steps:
-            self.build_queue.append(BuildQueueItem(
-                step_id=step.step_id,
-                component=step.component,
-                dependencies=step.dependencies.copy(),
-            ))
+            self.build_queue.append(
+                BuildQueueItem(
+                    step_id=step.step_id,
+                    component=step.component,
+                    dependencies=step.dependencies.copy(),
+                )
+            )
 
     # =========================================================================
     # BUILD QUEUE MANAGEMENT
@@ -106,7 +107,7 @@ class WorkScheduler:
                 return item
         raise SchedulerError(f"Step not found in build queue: {step_id}")
 
-    def get_eligible_step(self) -> Optional[BuildQueueItem]:
+    def get_eligible_step(self) -> BuildQueueItem | None:
         """
         Find the next step the Builder can work on.
 
@@ -124,8 +125,7 @@ class WorkScheduler:
 
             # Check all dependencies are reviewed
             deps_satisfied = all(
-                self.get_step_status(dep) == StepStatus.REVIEWED
-                for dep in item.dependencies
+                self.get_step_status(dep) == StepStatus.REVIEWED for dep in item.dependencies
             )
 
             if deps_satisfied:
@@ -141,9 +141,7 @@ class WorkScheduler:
         """Mark a step as assigned to the Builder."""
         item = self.get_build_item(step_id)
         if item.status != StepStatus.PENDING:
-            raise SchedulerError(
-                f"Cannot assign step {step_id}: status is {item.status}"
-            )
+            raise SchedulerError(f"Cannot assign step {step_id}: status is {item.status}")
 
         item.status = StepStatus.IN_PROGRESS
         item.assigned_at = datetime.now()
@@ -163,9 +161,7 @@ class WorkScheduler:
         """
         item = self.get_build_item(step_id)
         if item.status != StepStatus.IN_PROGRESS:
-            raise SchedulerError(
-                f"Cannot commit step {step_id}: status is {item.status}"
-            )
+            raise SchedulerError(f"Cannot commit step {step_id}: status is {item.status}")
 
         item.status = StepStatus.COMMITTED
         item.committed_at = datetime.now()
@@ -237,7 +233,7 @@ class WorkScheduler:
                 return item
         raise SchedulerError(f"Step not found in review queue: {step_id}")
 
-    def get_next_review(self) -> Optional[ReviewQueueItem]:
+    def get_next_review(self) -> ReviewQueueItem | None:
         """Get the next item ready for review."""
         for item in self.review_queue:
             if item.status == ReviewStatus.PENDING:
@@ -246,10 +242,7 @@ class WorkScheduler:
 
     def get_pending_reviews(self) -> list[ReviewQueueItem]:
         """Get all pending review items."""
-        return [
-            item for item in self.review_queue
-            if item.status == ReviewStatus.PENDING
-        ]
+        return [item for item in self.review_queue if item.status == ReviewStatus.PENDING]
 
     # =========================================================================
     # BATCHING
@@ -315,7 +308,7 @@ class WorkScheduler:
         per_step_tokens = 5000
         return base_tokens + (len(step_ids) * per_step_tokens)
 
-    def add_to_batch(self, item: ReviewQueueItem) -> Optional[ReviewBatch]:
+    def add_to_batch(self, item: ReviewQueueItem) -> ReviewBatch | None:
         """
         Add an item to the current batch.
 
@@ -344,7 +337,7 @@ class WorkScheduler:
 
         return None
 
-    def check_batch_timeout(self) -> Optional[ReviewBatch]:
+    def check_batch_timeout(self) -> ReviewBatch | None:
         """Check if the current batch has timed out."""
         if self.current_batch is None:
             return None
@@ -369,10 +362,7 @@ class WorkScheduler:
 
     def get_batch_items(self, batch_id: str) -> list[ReviewQueueItem]:
         """Get all review items in a batch."""
-        return [
-            item for item in self.review_queue
-            if item.batch_id == batch_id
-        ]
+        return [item for item in self.review_queue if item.batch_id == batch_id]
 
     # =========================================================================
     # REVIEW COMPLETION
@@ -424,10 +414,7 @@ class WorkScheduler:
 
     def all_complete(self) -> bool:
         """Check if all steps are complete."""
-        return all(
-            item.status == StepStatus.REVIEWED
-            for item in self.build_queue
-        )
+        return all(item.status == StepStatus.REVIEWED for item in self.build_queue)
 
     def get_progress(self) -> dict:
         """Get progress summary."""
@@ -471,8 +458,7 @@ class WorkScheduler:
                 continue
 
             missing_deps = [
-                dep for dep in item.dependencies
-                if self.get_step_status(dep) != StepStatus.REVIEWED
+                dep for dep in item.dependencies if self.get_step_status(dep) != StepStatus.REVIEWED
             ]
 
             if missing_deps:

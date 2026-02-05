@@ -5,6 +5,7 @@ Use this skill when performing manual adversarial review of code against a Canon
 ## Purpose
 
 Adversarial review catches issues that traditional code review misses by:
+
 - Comparing implementation against the full Canonical Spec (including traps)
 - Testing edge cases the Builder may have missed
 - Identifying spec drift and logic gaps
@@ -17,6 +18,7 @@ Adversarial review catches issues that traditional code review misses by:
 Evaluates implementation correctness against the Canonical Specification.
 
 **Focus Areas:**
+
 1. **Spec Compliance** - Does the code match requirements?
 2. **Edge Case Coverage** - Are boundary conditions handled?
 3. **Trap Detection** - Did Builder discover hidden requirements?
@@ -28,6 +30,7 @@ Evaluates implementation correctness against the Canonical Specification.
 Evaluates proposed specification changes from the Builder.
 
 **Focus Areas:**
+
 1. **Contradiction Detection** - Does change conflict with Canonical?
 2. **Scope Creep** - Is this a valid expansion or drift?
 3. **Completeness** - Does change introduce gaps?
@@ -80,7 +83,7 @@ When reviewing, generate additional test cases:
 def test_login_timing_constant():
     """Response time should not reveal email existence."""
     import time
-    
+
     # Time with valid email
     start = time.perf_counter()
     response = client.post("/auth/login", json={
@@ -88,7 +91,7 @@ def test_login_timing_constant():
         "password": "wrong"
     })
     valid_email_time = time.perf_counter() - start
-    
+
     # Time with invalid email
     start = time.perf_counter()
     response = client.post("/auth/login", json={
@@ -96,7 +99,7 @@ def test_login_timing_constant():
         "password": "wrong"
     })
     invalid_email_time = time.perf_counter() - start
-    
+
     # Times should be within 10% of each other
     assert abs(valid_email_time - invalid_email_time) < 0.1 * max(valid_email_time, invalid_email_time)
 ```
@@ -106,12 +109,14 @@ def test_login_timing_constant():
 When generating feedback for the Builder, transform findings to guide without revealing traps:
 
 ### Do NOT Write:
+
 ```
 TRAP-001-1 violated: Password comparison uses standard string
 equality which is vulnerable to timing attacks.
 ```
 
 ### Instead Write:
+
 ```
 Security Review: Your authentication implementation may have
 observable timing characteristics. Consider whether an attacker
@@ -158,6 +163,7 @@ feud formula cook security-review --var scope=src/auth/
 ```
 
 This generates a checklist covering:
+
 - Dependency audit
 - Authentication review
 - Authorization review

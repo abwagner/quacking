@@ -32,7 +32,7 @@ const startServer = async () => {
   try {
     await database.connect();
     console.log('Database connected successfully');
-    
+
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });

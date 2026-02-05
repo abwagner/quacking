@@ -1,17 +1,15 @@
 """Tests for Feud data models."""
 
-import pytest
 from datetime import datetime
 
 from feud.core.models import (
     BuildPlan,
     BuildStep,
+    CIResults,
     ComponentPlan,
     Finding,
     FindingCategory,
     FindingSeverity,
-    StepStatus,
-    CIResults,
     SuiteResults,
 )
 

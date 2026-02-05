@@ -6,10 +6,9 @@ Provides consistent hashing for content and files.
 
 import hashlib
 from pathlib import Path
-from typing import Union
 
 
-def compute_hash(content: Union[str, bytes], algorithm: str = "sha256") -> str:
+def compute_hash(content: str | bytes, algorithm: str = "sha256") -> str:
     """
     Compute a hash of the given content.
 
@@ -28,7 +27,7 @@ def compute_hash(content: Union[str, bytes], algorithm: str = "sha256") -> str:
     return hasher.hexdigest()
 
 
-def compute_file_hash(file_path: Union[str, Path], algorithm: str = "sha256") -> str:
+def compute_file_hash(file_path: str | Path, algorithm: str = "sha256") -> str:
     """
     Compute a hash of a file's contents.
 

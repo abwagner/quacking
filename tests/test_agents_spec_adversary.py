@@ -1,22 +1,22 @@
 """Tests for Specification Adversary Agent."""
 
 import json
-import pytest
-from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
+from feud.agents.base import AgentError, AgentMetrics
 from feud.agents.spec_adversary import (
     SpecAdversaryAgent,
     SpecEvaluationResult,
 )
-from feud.agents.base import AgentMetrics, AgentError
 from feud.core.models import (
-    SpecAdversaryContext,
-    SpecAdversaryOutput,
-    SpecChangeProposal,
-    SpecChangeDecision,
     EscalationType,
     EscalationUrgency,
+    SpecAdversaryContext,
+    SpecAdversaryOutput,
+    SpecChangeDecision,
+    SpecChangeProposal,
 )
 
 
@@ -164,21 +164,27 @@ class TestSpecAdversaryEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_with_approval(self, agent, context_with_changes):
-        mock_response = json.dumps({
-            "decisions": [
-                {
-                    "change_id": "SC-001",
-                    "decision": "approve",
-                    "reason": "Consistent with canonical intent",
-                    "canonical_citations": ["REQ-001"],
-                }
-            ],
-            "escalations": [],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="spec_adversary", model="test", input_tokens=100, output_tokens=50)
-        ))
+        mock_response = json.dumps(
+            {
+                "decisions": [
+                    {
+                        "change_id": "SC-001",
+                        "decision": "approve",
+                        "reason": "Consistent with canonical intent",
+                        "canonical_citations": ["REQ-001"],
+                    }
+                ],
+                "escalations": [],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="spec_adversary", model="test", input_tokens=100, output_tokens=50
+                ),
+            )
+        )
 
         result = await agent.evaluate(context_with_changes)
 
@@ -189,21 +195,22 @@ class TestSpecAdversaryEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_with_rejection(self, agent, context_with_changes):
-        mock_response = json.dumps({
-            "decisions": [
-                {
-                    "change_id": "SC-001",
-                    "decision": "reject",
-                    "reason": "Contradicts requirement REQ-003",
-                    "canonical_citations": ["REQ-003"],
-                }
-            ],
-            "escalations": [],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="spec_adversary", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "decisions": [
+                    {
+                        "change_id": "SC-001",
+                        "decision": "reject",
+                        "reason": "Contradicts requirement REQ-003",
+                        "canonical_citations": ["REQ-003"],
+                    }
+                ],
+                "escalations": [],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="spec_adversary", model="test"))
+        )
 
         result = await agent.evaluate(context_with_changes)
 
@@ -211,32 +218,36 @@ class TestSpecAdversaryEvaluation:
         assert result.output.decisions[0][1] == SpecChangeDecision.REJECT
         # Check the proposal was updated
         assert context_with_changes.proposed_changes[0].decision == SpecChangeDecision.REJECT
-        assert context_with_changes.proposed_changes[0].rejection_reason == "Contradicts requirement REQ-003"
+        assert (
+            context_with_changes.proposed_changes[0].rejection_reason
+            == "Contradicts requirement REQ-003"
+        )
 
     @pytest.mark.asyncio
     async def test_evaluate_with_escalation(self, agent, context_with_changes):
-        mock_response = json.dumps({
-            "decisions": [
-                {
-                    "change_id": "SC-001",
-                    "decision": "escalate",
-                    "reason": "Requires human judgment on scope",
-                }
-            ],
-            "escalations": [
-                {
-                    "change_id": "SC-001",
-                    "type": "scope_change",
-                    "urgency": "high",
-                    "question": "Should we expand scope to include feature X?",
-                    "options": ["Yes, expand scope", "No, keep original scope"],
-                }
-            ],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="spec_adversary", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "decisions": [
+                    {
+                        "change_id": "SC-001",
+                        "decision": "escalate",
+                        "reason": "Requires human judgment on scope",
+                    }
+                ],
+                "escalations": [
+                    {
+                        "change_id": "SC-001",
+                        "type": "scope_change",
+                        "urgency": "high",
+                        "question": "Should we expand scope to include feature X?",
+                        "options": ["Yes, expand scope", "No, keep original scope"],
+                    }
+                ],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="spec_adversary", model="test"))
+        )
 
         result = await agent.evaluate(context_with_changes)
 
@@ -252,10 +263,12 @@ class TestSpecAdversaryEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_parse_error(self, agent, context_with_changes):
-        agent.invoke = AsyncMock(return_value=(
-            "invalid json response",
-            AgentMetrics(agent_type="spec_adversary", model="test")
-        ))
+        agent.invoke = AsyncMock(
+            return_value=(
+                "invalid json response",
+                AgentMetrics(agent_type="spec_adversary", model="test"),
+            )
+        )
 
         with pytest.raises(AgentError, match="Failed to parse"):
             await agent.evaluate(context_with_changes)
@@ -476,20 +489,26 @@ class TestSpecAdversaryMultipleChanges:
 
     @pytest.mark.asyncio
     async def test_evaluate_multiple_changes_mixed_decisions(self, agent, context_multiple_changes):
-        mock_response = json.dumps({
-            "decisions": [
-                {"change_id": "SC-001", "decision": "approve", "reason": "Valid"},
-                {"change_id": "SC-002", "decision": "reject", "reason": "Conflicts"},
-                {"change_id": "SC-003", "decision": "escalate", "reason": "Needs human"},
-            ],
-            "escalations": [
-                {"change_id": "SC-003", "type": "subjective_decision", "urgency": "medium", "question": "How to fix?"},
-            ],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="spec_adversary", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "decisions": [
+                    {"change_id": "SC-001", "decision": "approve", "reason": "Valid"},
+                    {"change_id": "SC-002", "decision": "reject", "reason": "Conflicts"},
+                    {"change_id": "SC-003", "decision": "escalate", "reason": "Needs human"},
+                ],
+                "escalations": [
+                    {
+                        "change_id": "SC-003",
+                        "type": "subjective_decision",
+                        "urgency": "medium",
+                        "question": "How to fix?",
+                    },
+                ],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="spec_adversary", model="test"))
+        )
 
         result = await agent.evaluate(context_multiple_changes)
 

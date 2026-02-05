@@ -13,8 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
-
+from typing import Any
 
 # =============================================================================
 # ENUMS
@@ -23,6 +22,7 @@ from typing import Any, Optional
 
 class StepStatus(str, Enum):
     """Status of a build step."""
+
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMMITTED = "committed"
@@ -34,6 +34,7 @@ class StepStatus(str, Enum):
 
 class ReviewStatus(str, Enum):
     """Status of a review queue item."""
+
     PENDING = "pending"
     BATCHED = "batched"
     IN_PROGRESS = "in_progress"
@@ -42,6 +43,7 @@ class ReviewStatus(str, Enum):
 
 class BatchStatus(str, Enum):
     """Status of a review batch."""
+
     ACCUMULATING = "accumulating"
     READY = "ready"
     IN_PROGRESS = "in_progress"
@@ -50,6 +52,7 @@ class BatchStatus(str, Enum):
 
 class FindingSeverity(str, Enum):
     """Severity level of adversary findings."""
+
     CRITICAL = "critical"
     HIGH = "high"
     MEDIUM = "medium"
@@ -59,6 +62,7 @@ class FindingSeverity(str, Enum):
 
 class FindingCategory(str, Enum):
     """Category of adversary findings."""
+
     SPEC_VIOLATION = "spec_violation"
     SPEC_DRIFT = "spec_drift"
     LOGIC_GAP = "logic_gap"
@@ -70,6 +74,7 @@ class FindingCategory(str, Enum):
 
 class SpecChangeDecision(str, Enum):
     """Decision on a proposed spec change."""
+
     APPROVE = "approve"
     REJECT = "reject"
     ESCALATE = "escalate"
@@ -77,6 +82,7 @@ class SpecChangeDecision(str, Enum):
 
 class EscalationType(str, Enum):
     """Types of human escalations."""
+
     SPEC_CONFLICT = "spec_conflict"
     SUBJECTIVE_DECISION = "subjective_decision"
     SECURITY_CONCERN = "security_concern"
@@ -87,6 +93,7 @@ class EscalationType(str, Enum):
 
 class EscalationUrgency(str, Enum):
     """Urgency level for escalations."""
+
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
@@ -94,6 +101,7 @@ class EscalationUrgency(str, Enum):
 
 class HistoryNodeType(str, Enum):
     """Types of nodes in the process history DAG."""
+
     PLAN_CREATED = "plan_created"
     STEP_ASSIGNED = "step_assigned"
     STEP_COMMITTED = "step_committed"
@@ -114,6 +122,7 @@ class HistoryNodeType(str, Enum):
 @dataclass
 class BuildStep:
     """A single step in the build plan."""
+
     step_id: str
     component: str
     description: str
@@ -157,6 +166,7 @@ class BuildStep:
 @dataclass
 class ComponentPlan:
     """Plan for a single component."""
+
     name: str
     description: str
     steps: list[str]  # Step IDs in order
@@ -185,6 +195,7 @@ class ComponentPlan:
 @dataclass
 class BuildPlan:
     """Complete build plan from Planning Agent."""
+
     project_id: str
     created_at: datetime
     components: list[ComponentPlan]
@@ -192,7 +203,7 @@ class BuildPlan:
     total_estimated_loc: int = 0
     total_estimated_hours: float = 0.0
 
-    def get_step(self, step_id: str) -> Optional[BuildStep]:
+    def get_step(self, step_id: str) -> BuildStep | None:
         """Get a step by ID."""
         for step in self.steps:
             if step.step_id == step_id:
@@ -229,6 +240,7 @@ class BuildPlan:
     def save(self, path: Path) -> None:
         """Save build plan to JSON file."""
         import json
+
         with open(path, "w") as f:
             json.dump(self.to_dict(), f, indent=2)
 
@@ -236,7 +248,8 @@ class BuildPlan:
     def load(cls, path: Path) -> "BuildPlan":
         """Load build plan from JSON file."""
         import json
-        with open(path, "r") as f:
+
+        with open(path) as f:
             return cls.from_dict(json.load(f))
 
 
@@ -248,6 +261,7 @@ class BuildPlan:
 @dataclass
 class HookConfig:
     """Configuration for a pre-commit hook."""
+
     name: str
     command: str
     blocking: bool = True
@@ -258,6 +272,7 @@ class HookConfig:
 @dataclass
 class RunnerConfig:
     """Configuration for a post-commit runner."""
+
     name: str
     command: str
     blocking: bool = False
@@ -269,6 +284,7 @@ class RunnerConfig:
 @dataclass
 class CoverageRequirements:
     """Coverage requirements for the project."""
+
     minimum_overall: float = 80.0
     minimum_new_code: float = 90.0
     fail_on_decrease: bool = True
@@ -277,6 +293,7 @@ class CoverageRequirements:
 @dataclass
 class CIConfig:
     """Complete CI/CD configuration."""
+
     pre_commit_hooks: list[HookConfig]
     post_commit_runners: list[RunnerConfig]
     coverage_requirements: CoverageRequirements
@@ -285,17 +302,19 @@ class CIConfig:
 @dataclass
 class TestResult:
     """Result of a test run."""
+
     name: str
     passed: bool
     duration_seconds: float
-    error_message: Optional[str] = None
-    stdout: Optional[str] = None
-    stderr: Optional[str] = None
+    error_message: str | None = None
+    stdout: str | None = None
+    stderr: str | None = None
 
 
 @dataclass
 class SuiteResults:
     """Results from a test suite."""
+
     total: int
     passed: int
     failed: int
@@ -311,6 +330,7 @@ class SuiteResults:
 @dataclass
 class SecurityScanResults:
     """Results from a security scan."""
+
     scanner: str
     findings: list[dict[str, Any]]
     severity_counts: dict[str, int] = field(default_factory=dict)
@@ -319,8 +339,9 @@ class SecurityScanResults:
 @dataclass
 class PreCommitResults:
     """Results from pre-commit hooks."""
+
     passed: bool
-    blocking_failure: Optional[str] = None
+    blocking_failure: str | None = None
     results: dict[str, bool] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
 
@@ -328,6 +349,7 @@ class PreCommitResults:
 @dataclass
 class CIResults:
     """Complete CI results for a commit."""
+
     commit_hash: str
     timestamp: datetime
 
@@ -338,9 +360,9 @@ class CIResults:
     pre_commit_errors: list[str] = field(default_factory=list)
 
     # Post-commit results
-    unit_tests: Optional[SuiteResults] = None
-    integration_tests: Optional[SuiteResults] = None
-    security_scan: Optional[SecurityScanResults] = None
+    unit_tests: SuiteResults | None = None
+    integration_tests: SuiteResults | None = None
+    security_scan: SecurityScanResults | None = None
 
     # Coverage
     coverage_overall: float = 0.0
@@ -359,7 +381,9 @@ class CIResults:
         if self.unit_tests:
             lines.append(f"Unit Tests: {self.unit_tests.passed}/{self.unit_tests.total}")
         if self.integration_tests:
-            lines.append(f"Integration: {self.integration_tests.passed}/{self.integration_tests.total}")
+            lines.append(
+                f"Integration: {self.integration_tests.passed}/{self.integration_tests.total}"
+            )
         lines.append(f"Coverage: {self.coverage_overall:.1f}%")
         return "\n".join(lines)
 
@@ -372,38 +396,41 @@ class CIResults:
 @dataclass
 class BuildQueueItem:
     """An item in the build queue."""
+
     step_id: str
     component: str
     dependencies: list[str]
     status: StepStatus = StepStatus.PENDING
-    assigned_at: Optional[datetime] = None
-    committed_at: Optional[datetime] = None
-    commit_hash: Optional[str] = None
-    ci_results: Optional[CIResults] = None
+    assigned_at: datetime | None = None
+    committed_at: datetime | None = None
+    commit_hash: str | None = None
+    ci_results: CIResults | None = None
     retry_count: int = 0
 
 
 @dataclass
 class ReviewQueueItem:
     """An item in the review queue."""
+
     step_id: str
     commit_hash: str
     queued_at: datetime
     status: ReviewStatus = ReviewStatus.PENDING
-    ci_results: Optional[CIResults] = None
-    findings: Optional[list["Finding"]] = None
-    batch_id: Optional[str] = None
+    ci_results: CIResults | None = None
+    findings: list["Finding"] | None = None
+    batch_id: str | None = None
 
 
 @dataclass
 class ReviewBatch:
     """A batch of review items for cost-efficient adversary processing."""
+
     batch_id: str
     step_ids: list[str]
     created_at: datetime
     status: BatchStatus = BatchStatus.ACCUMULATING
-    combined_context: Optional[str] = None
-    processed_at: Optional[datetime] = None
+    combined_context: str | None = None
+    processed_at: datetime | None = None
 
 
 # =============================================================================
@@ -414,11 +441,12 @@ class ReviewBatch:
 @dataclass
 class CodeLocation:
     """Location of code in a file."""
+
     file_path: str
     line_start: int
-    line_end: Optional[int] = None
-    column_start: Optional[int] = None
-    column_end: Optional[int] = None
+    line_end: int | None = None
+    column_start: int | None = None
+    column_end: int | None = None
 
     def __str__(self) -> str:
         loc = f"{self.file_path}:{self.line_start}"
@@ -430,6 +458,7 @@ class CodeLocation:
 @dataclass
 class Finding:
     """A finding from an adversary review."""
+
     id: str
     step_id: str
     commit_hash: str
@@ -437,14 +466,14 @@ class Finding:
     severity: FindingSeverity
     description: str
     blocking: bool = False
-    code_location: Optional[CodeLocation] = None
-    evidence: Optional[str] = None
+    code_location: CodeLocation | None = None
+    evidence: str | None = None
     canonical_citations: list[str] = field(default_factory=list)
     confidence: float = 1.0
     status: str = "open"
     created_at: datetime = field(default_factory=datetime.now)
-    resolved_at: Optional[datetime] = None
-    resolution_step: Optional[str] = None
+    resolved_at: datetime | None = None
+    resolution_step: str | None = None
 
     # For cross-step findings
     affected_steps: list[str] = field(default_factory=list)
@@ -453,28 +482,30 @@ class Finding:
 @dataclass
 class AdversarialTestCase:
     """A test case generated by the adversary."""
+
     name: str
     description: str
     test_code: str
-    target_requirement: Optional[str] = None
+    target_requirement: str | None = None
     expected_to_fail: bool = True
 
 
 @dataclass
 class SpecChangeProposal:
     """A proposed change to the specification from the Builder."""
+
     id: str
     step_id: str
     change_type: str  # "expansion", "clarification", "correction"
     section: str  # Which section of the spec
     proposed_text: str
-    rationale: Optional[str] = None
+    rationale: str | None = None
 
     # Set after evaluation
-    decision: Optional[SpecChangeDecision] = None
-    evaluator: Optional[str] = None
+    decision: SpecChangeDecision | None = None
+    evaluator: str | None = None
     canonical_citations: list[str] = field(default_factory=list)
-    rejection_reason: Optional[str] = None
+    rejection_reason: str | None = None
 
 
 # =============================================================================
@@ -485,13 +516,14 @@ class SpecChangeProposal:
 @dataclass
 class BuilderOutput:
     """Output from the Builder Agent for a step."""
+
     step_id: str
     files_created: list[str]
     files_modified: list[str]
     tests_created: list[str]
     commit_message: str
     spec_changes: list[SpecChangeProposal] = field(default_factory=list)
-    notes: Optional[str] = None
+    notes: str | None = None
 
     # Token tracking
     input_tokens: int = 0
@@ -501,8 +533,9 @@ class BuilderOutput:
 @dataclass
 class SpecAdversaryOutput:
     """Output from the Specification Adversary."""
+
     step_id: str
-    decisions: list[tuple[str, SpecChangeDecision, Optional[str]]]  # (change_id, decision, reason)
+    decisions: list[tuple[str, SpecChangeDecision, str | None]]  # (change_id, decision, reason)
     escalations: list["Escalation"] = field(default_factory=list)
 
     # Token tracking
@@ -513,12 +546,13 @@ class SpecAdversaryOutput:
 @dataclass
 class CodeAdversaryOutput:
     """Output from the Code Adversary."""
+
     step_id: str
     findings: list[Finding]
     adversarial_tests: list[AdversarialTestCase] = field(default_factory=list)
     test_results: list[TestResult] = field(default_factory=list)
     verdict: str = "pass"  # "pass", "fail", "needs_review"
-    summary: Optional[str] = None
+    summary: str | None = None
 
     # For batched reviews
     cross_step_findings: list[Finding] = field(default_factory=list)
@@ -531,6 +565,7 @@ class CodeAdversaryOutput:
 @dataclass
 class SpecManagerOutput:
     """Output from the Specification Manager."""
+
     step_id: str
     builder_spec_updates: list[str]  # Applied changes
     feedback_document: str
@@ -538,7 +573,7 @@ class SpecManagerOutput:
 
     # Status
     verdict: str = "pass"  # "pass", "fail"
-    proceed_to: Optional[str] = None  # Next step ID
+    proceed_to: str | None = None  # Next step ID
 
     # Token tracking
     input_tokens: int = 0
@@ -553,6 +588,7 @@ class SpecManagerOutput:
 @dataclass
 class EscalationOption:
     """An option for resolving an escalation."""
+
     id: str
     label: str
     description: str
@@ -561,6 +597,7 @@ class EscalationOption:
 @dataclass
 class Escalation:
     """A decision requiring human input."""
+
     id: str
     type: EscalationType
     urgency: EscalationUrgency
@@ -571,13 +608,13 @@ class Escalation:
     context: str
     question: str
     options: list[EscalationOption]
-    recommendation: Optional[str] = None
+    recommendation: str | None = None
 
     # Resolution
-    resolved_at: Optional[datetime] = None
-    decision: Optional[str] = None
-    rationale: Optional[str] = None
-    resolved_by: Optional[str] = None
+    resolved_at: datetime | None = None
+    decision: str | None = None
+    rationale: str | None = None
+    resolved_by: str | None = None
 
 
 # =============================================================================
@@ -588,16 +625,17 @@ class Escalation:
 @dataclass
 class HistoryNode:
     """A node in the process history DAG."""
+
     id: str
     type: HistoryNodeType
-    step_id: Optional[str]
+    step_id: str | None
     timestamp: datetime
     parent_ids: list[str]
     data: dict[str, Any]
 
     # Snapshots for integrity
-    canonical_spec_hash: Optional[str] = None
-    builder_spec_snapshot: Optional[str] = None
+    canonical_spec_hash: str | None = None
+    builder_spec_snapshot: str | None = None
 
 
 # =============================================================================
@@ -608,6 +646,7 @@ class HistoryNode:
 @dataclass
 class AgentMetrics:
     """Metrics for a single agent invocation."""
+
     agent_type: str
     model: str
     input_tokens: int
@@ -619,11 +658,12 @@ class AgentMetrics:
 @dataclass
 class StepMetrics:
     """Metrics for a single build step."""
+
     step_id: str
     component: str
     started_at: datetime
-    committed_at: Optional[datetime] = None
-    reviewed_at: Optional[datetime] = None
+    committed_at: datetime | None = None
+    reviewed_at: datetime | None = None
 
     # Code metrics
     lines_added: int = 0
@@ -647,16 +687,17 @@ class StepMetrics:
 
     # Batching
     was_batched: bool = False
-    batch_id: Optional[str] = None
+    batch_id: str | None = None
     batch_size: int = 0
 
 
 @dataclass
 class ProjectMetrics:
     """Aggregate metrics for a project run."""
+
     project_id: str
     started_at: datetime
-    completed_at: Optional[datetime] = None
+    completed_at: datetime | None = None
 
     # Volume
     total_steps: int = 0
@@ -694,16 +735,18 @@ class ProjectMetrics:
 @dataclass
 class BuilderContext:
     """Context provided to the Builder Agent."""
+
     specification: str  # Builder Specification content
     feedback: str  # Current feedback document
     codebase_path: Path  # Path to source code
     current_step: BuildStep
-    previous_steps_summary: Optional[str] = None
+    previous_steps_summary: str | None = None
 
 
 @dataclass
 class SpecAdversaryContext:
     """Context provided to the Specification Adversary."""
+
     canonical_spec: str
     builder_spec: str
     proposed_changes: list[SpecChangeProposal]
@@ -713,6 +756,7 @@ class SpecAdversaryContext:
 @dataclass
 class CodeAdversaryContext:
     """Context provided to the Code Adversary."""
+
     canonical_spec: str
     builder_spec: str  # For drift detection
     code_diff: str
@@ -721,14 +765,15 @@ class CodeAdversaryContext:
     commit_hash: str
 
     # For batched reviews
-    batch_contexts: Optional[list["CodeAdversaryContext"]] = None
+    batch_contexts: list["CodeAdversaryContext"] | None = None
 
 
 @dataclass
 class SpecManagerContext:
     """Context provided to the Specification Manager."""
+
     canonical_spec: str
     builder_spec: str
-    spec_eval: Optional[SpecAdversaryOutput]
+    spec_eval: SpecAdversaryOutput | None
     code_eval: CodeAdversaryOutput
     step_id: str

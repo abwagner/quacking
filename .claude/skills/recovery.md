@@ -5,6 +5,7 @@ Use this skill when recovering from crashes, resuming interrupted work, or troub
 ## Purpose
 
 Feud uses a Write-Ahead Log (WAL) for crash recovery. This skill covers:
+
 - Resuming interrupted operations
 - Diagnosing state issues
 - Rolling back to checkpoints

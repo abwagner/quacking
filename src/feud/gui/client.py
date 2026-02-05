@@ -2,36 +2,35 @@
 WebSocket client for connecting to the Feud daemon.
 """
 
-import asyncio
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
 from queue import Queue
-from typing import Any, Callable, Optional
 
-import websockets
 from websockets.sync.client import connect as ws_connect
 
 
 @dataclass
 class DaemonStatus:
     """Status response from the daemon."""
+
     phase: str = "unknown"
-    current_step: Optional[str] = None
+    current_step: str | None = None
     steps_completed: int = 0
     steps_total: int = 0
     pending_escalations: int = 0
     builder_busy: bool = False
     connected: bool = False
-    error: Optional[str] = None
-    project_name: Optional[str] = None
-    project_folder: Optional[str] = None
+    error: str | None = None
+    project_name: str | None = None
+    project_folder: str | None = None
 
 
 @dataclass
 class Escalation:
     """An escalation requiring human decision."""
+
     id: str
     type: str
     urgency: str
@@ -39,23 +38,34 @@ class Escalation:
     question: str
     context: str = ""
     options: list[dict] = field(default_factory=list)
-    created_at: Optional[str] = None
+    created_at: str | None = None
 
 
 @dataclass
 class StepProgress:
     """Progress information for a build step."""
+
     step_id: str
     description: str
     status: str
-    commit_hash: Optional[str] = None
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
+    component: str | None = None
+    dependencies: list[str] = field(default_factory=list)
+    commit_hash: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    # Enhanced tracking
+    current_activity: str | None = None  # What the builder is currently doing
+    sub_tasks: list[dict] = field(default_factory=list)  # Sub-tasks within this step
+    estimated_loc: int = 0
+    testing_requirements: list[str] = field(default_factory=list)
+    files_changed: list[str] = field(default_factory=list)
+    retry_count: int = 0
 
 
 @dataclass
 class Metrics:
     """Metrics summary from the daemon."""
+
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cost: float = 0.0
@@ -82,7 +92,7 @@ class FeudDaemonClient:
         self._request_id = 0
         self._event_queue: Queue = Queue()
         self._event_callbacks: list[Callable] = []
-        self._listener_thread: Optional[threading.Thread] = None
+        self._listener_thread: threading.Thread | None = None
         self._running = False
 
     def connect(self) -> bool:
@@ -131,11 +141,7 @@ class FeudDaemonClient:
         self._request_id += 1
         request_id = f"req-{self._request_id}"
 
-        request = {
-            "action": action,
-            "request_id": request_id,
-            **params
-        }
+        request = {"action": action, "request_id": request_id, **params}
 
         self._ws.send(json.dumps(request))
 
@@ -159,7 +165,9 @@ class FeudDaemonClient:
             if response.get("type") == "event":
                 self._event_queue.put(response)
 
-        raise TimeoutError(f"No response received for action '{action}' after {max_attempts} messages")
+        raise TimeoutError(
+            f"No response received for action '{action}' after {max_attempts} messages"
+        )
 
     def get_status(self) -> DaemonStatus:
         """
@@ -173,8 +181,7 @@ class FeudDaemonClient:
                 connected = self.connect()
                 if not connected:
                     return DaemonStatus(
-                        connected=False,
-                        error="Cannot connect to daemon. Is 'feud daemon' running?"
+                        connected=False, error="Cannot connect to daemon. Is 'feud daemon' running?"
                     )
 
             response = self._send_request("status")
@@ -213,9 +220,17 @@ class FeudDaemonClient:
                     step_id=s.get("step_id", ""),
                     description=s.get("description", ""),
                     status=s.get("status", "unknown"),
+                    component=s.get("component"),
+                    dependencies=s.get("dependencies", []),
                     commit_hash=s.get("commit_hash"),
                     started_at=s.get("started_at"),
                     completed_at=s.get("completed_at"),
+                    current_activity=s.get("current_activity"),
+                    sub_tasks=s.get("sub_tasks", []),
+                    estimated_loc=s.get("estimated_loc", 0),
+                    testing_requirements=s.get("testing_requirements", []),
+                    files_changed=s.get("files_changed", []),
+                    retry_count=s.get("retry_count", 0),
                 )
                 for s in steps
             ]
@@ -253,7 +268,7 @@ class FeudDaemonClient:
         self,
         escalation_id: str,
         decision: str,
-        rationale: Optional[str] = None,
+        rationale: str | None = None,
     ) -> bool:
         """
         Resolve an escalation.
@@ -343,11 +358,11 @@ class FeudDaemonClient:
 
     def start(
         self,
-        spec_path: Optional[str] = None,
-        spec_content: Optional[str] = None,
-        project_name: Optional[str] = None,
-        project_folder: Optional[str] = None,
-    ) -> tuple[bool, Optional[str]]:
+        spec_path: str | None = None,
+        spec_content: str | None = None,
+        project_name: str | None = None,
+        project_folder: str | None = None,
+    ) -> tuple[bool, str | None]:
         """
         Start orchestration.
 
@@ -402,7 +417,7 @@ class FeudDaemonClient:
         except Exception:
             return []
 
-    def resume_project(self, project_id: str) -> tuple[bool, Optional[str]]:
+    def resume_project(self, project_id: str) -> tuple[bool, str | None]:
         """
         Resume a project from its saved build plan.
 
@@ -418,7 +433,7 @@ class FeudDaemonClient:
         except Exception as e:
             return False, str(e)
 
-    def load_project(self, project_path: str) -> tuple[bool, Optional[str]]:
+    def load_project(self, project_path: str) -> tuple[bool, str | None]:
         """
         Load an existing project from a directory.
 
@@ -434,7 +449,7 @@ class FeudDaemonClient:
         except Exception as e:
             return False, str(e)
 
-    def start_planning(self) -> tuple[bool, Optional[str]]:
+    def start_planning(self) -> tuple[bool, str | None]:
         """
         Start planning for the currently loaded project.
 
@@ -473,3 +488,104 @@ class FeudDaemonClient:
         while not self._event_queue.empty():
             events.append(self._event_queue.get_nowait())
         return events
+
+    # =========================================================================
+    # Approval System Methods
+    # =========================================================================
+
+    def get_pending_approvals(self) -> list[dict]:
+        """
+        Get list of pending approval requests.
+
+        Returns:
+            List of pending request dicts
+        """
+        try:
+            response = self._send_request("approval_pending")
+            return response.get("data", [])
+        except Exception:
+            return []
+
+    def approve_request(self, approval_id: str) -> bool:
+        """
+        Approve a pending request.
+
+        Args:
+            approval_id: ID of the approval request
+
+        Returns:
+            True if approved successfully
+        """
+        try:
+            self._send_request("approval_approve", approval_id=approval_id)
+            return True
+        except Exception:
+            return False
+
+    def reject_request(self, approval_id: str, reason: str = "Rejected via GUI") -> bool:
+        """
+        Reject a pending request.
+
+        Args:
+            approval_id: ID of the approval request
+            reason: Rejection reason
+
+        Returns:
+            True if rejected successfully
+        """
+        try:
+            self._send_request("approval_reject", approval_id=approval_id, reason=reason)
+            return True
+        except Exception:
+            return False
+
+    def get_approval_history(self, limit: int = 50) -> dict:
+        """
+        Get request history and statistics.
+
+        Args:
+            limit: Maximum number of history entries
+
+        Returns:
+            Dict with history, stats, and trend data
+        """
+        try:
+            response = self._send_request("approval_history", limit=limit)
+            return response.get("data", {"history": [], "stats": {}, "trend": []})
+        except Exception:
+            return {"history": [], "stats": {}, "trend": []}
+
+    def get_approval_config(self) -> dict:
+        """
+        Get current approval configuration.
+
+        Returns:
+            Dict with mode and threshold
+        """
+        try:
+            response = self._send_request("approval_config")
+            return response.get("data", {"mode": "always", "threshold": 10000})
+        except Exception:
+            return {"mode": "always", "threshold": 10000}
+
+    def set_approval_config(self, mode: str | None = None, threshold: int | None = None) -> bool:
+        """
+        Update approval configuration.
+
+        Args:
+            mode: Approval mode (never, always, threshold)
+            threshold: Token threshold for approval
+
+        Returns:
+            True if updated successfully
+        """
+        try:
+            params = {}
+            if mode is not None:
+                params["mode"] = mode
+            if threshold is not None:
+                params["threshold"] = threshold
+            self._send_request("approval_config", **params)
+            return True
+        except Exception:
+            return False

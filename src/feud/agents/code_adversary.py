@@ -6,13 +6,10 @@ against the canonical specification, generates adversarial test cases,
 and identifies issues the CI/CD pipeline may have missed.
 """
 
-import json
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
 import uuid
+from dataclasses import dataclass
 
-from feud.agents.base import EphemeralAgent, AgentError, AgentMetrics
+from feud.agents.base import AgentError, AgentMetrics, EphemeralAgent
 from feud.core.models import (
     AdversarialTestCase,
     CodeAdversaryContext,
@@ -21,13 +18,13 @@ from feud.core.models import (
     Finding,
     FindingCategory,
     FindingSeverity,
-    TestResult,
 )
 
 
 @dataclass
 class CodeReviewResult:
     """Result of code adversary review."""
+
     output: CodeAdversaryOutput
     metrics: AgentMetrics
 
@@ -321,7 +318,9 @@ Respond ONLY with the JSON object."""
         metrics: AgentMetrics,
     ) -> CodeReviewResult:
         """Parse a single review result."""
-        findings = self._parse_findings(context.step_id, context.commit_hash, data.get("findings", []))
+        findings = self._parse_findings(
+            context.step_id, context.commit_hash, data.get("findings", [])
+        )
         adversarial_tests = self._parse_adversarial_tests(data.get("adversarial_tests", []))
 
         output = CodeAdversaryOutput(
@@ -348,9 +347,7 @@ Respond ONLY with the JSON object."""
         cross_step = data.get("cross_step_findings", [])
 
         # Parse cross-step findings once
-        cross_step_findings = self._parse_findings(
-            "batch", "batch", cross_step
-        )
+        cross_step_findings = self._parse_findings("batch", "batch", cross_step)
 
         # Distribute metrics evenly
         step_count = len(contexts)
@@ -367,10 +364,7 @@ Respond ONLY with the JSON object."""
             )
 
             # Add relevant cross-step findings
-            relevant_cross = [
-                f for f in cross_step_findings
-                if ctx.step_id in f.affected_steps
-            ]
+            relevant_cross = [f for f in cross_step_findings if ctx.step_id in f.affected_steps]
             findings.extend(relevant_cross)
 
             output = CodeAdversaryOutput(
@@ -429,19 +423,23 @@ Respond ONLY with the JSON object."""
                     line_end=loc_data.get("line_end"),
                 )
 
-            findings.append(Finding(
-                id=f.get("id", f"F-{uuid.uuid4().hex[:8]}"),
-                step_id=step_id,
-                commit_hash=commit_hash,
-                category=category,
-                severity=severity,
-                description=f.get("description", ""),
-                blocking=f.get("blocking", severity in [FindingSeverity.CRITICAL, FindingSeverity.HIGH]),
-                code_location=code_loc,
-                evidence=f.get("evidence"),
-                canonical_citations=f.get("canonical_citations", []),
-                affected_steps=f.get("affected_steps", []),
-            ))
+            findings.append(
+                Finding(
+                    id=f.get("id", f"F-{uuid.uuid4().hex[:8]}"),
+                    step_id=step_id,
+                    commit_hash=commit_hash,
+                    category=category,
+                    severity=severity,
+                    description=f.get("description", ""),
+                    blocking=f.get(
+                        "blocking", severity in [FindingSeverity.CRITICAL, FindingSeverity.HIGH]
+                    ),
+                    code_location=code_loc,
+                    evidence=f.get("evidence"),
+                    canonical_citations=f.get("canonical_citations", []),
+                    affected_steps=f.get("affected_steps", []),
+                )
+            )
 
         return findings
 
@@ -449,11 +447,13 @@ Respond ONLY with the JSON object."""
         """Parse adversarial tests from JSON data."""
         tests = []
         for t in tests_data:
-            tests.append(AdversarialTestCase(
-                name=t.get("name", "test_adversarial"),
-                description=t.get("description", ""),
-                test_code=t.get("test_code", ""),
-                target_requirement=t.get("target_requirement"),
-                expected_to_fail=t.get("expected_to_fail", True),
-            ))
+            tests.append(
+                AdversarialTestCase(
+                    name=t.get("name", "test_adversarial"),
+                    description=t.get("description", ""),
+                    test_code=t.get("test_code", ""),
+                    target_requirement=t.get("target_requirement"),
+                    expected_to_fail=t.get("expected_to_fail", True),
+                )
+            )
         return tests

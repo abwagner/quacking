@@ -5,23 +5,17 @@ The Spec Manager processes adversary outputs, applies approved spec changes,
 generates feedback documents for the Builder, and handles escalations.
 """
 
-import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
 from feud.agents.base import Agent, AgentError, AgentMetrics
 from feud.core.models import (
-    CodeAdversaryOutput,
     Escalation,
     EscalationOption,
     EscalationType,
     EscalationUrgency,
     Finding,
     FindingCategory,
-    FindingSeverity,
-    SpecAdversaryOutput,
-    SpecChangeDecision,
     SpecManagerContext,
     SpecManagerOutput,
 )
@@ -30,6 +24,7 @@ from feud.core.models import (
 @dataclass
 class FeedbackGenerationResult:
     """Result of feedback generation."""
+
     output: SpecManagerOutput
     feedback_document: str
     metrics: AgentMetrics
@@ -175,8 +170,8 @@ Respond ONLY with the JSON object."""
 - Severity: {f.severity.value}
 - Blocking: {f.blocking}
 - Description: {f.description}
-- Evidence: {f.evidence or 'None'}
-- Canonical Citations: {', '.join(f.canonical_citations) if f.canonical_citations else 'None'}
+- Evidence: {f.evidence or "None"}
+- Canonical Citations: {", ".join(f.canonical_citations) if f.canonical_citations else "None"}
 """)
         return "\n".join(lines)
 
@@ -195,19 +190,21 @@ Respond ONLY with the JSON object."""
         # Parse escalations
         escalations = []
         for e in data.get("escalations", []):
-            escalations.append(Escalation(
-                id=e.get("id", f"ESC-{context.step_id}"),
-                type=EscalationType(e.get("type", "subjective_decision")),
-                urgency=EscalationUrgency(e.get("urgency", "medium")),
-                step_id=context.step_id,
-                created_at=datetime.now(),
-                context=e.get("context", ""),
-                question=e.get("question", ""),
-                options=[
-                    EscalationOption(id=f"opt-{i}", label=o, description=o)
-                    for i, o in enumerate(e.get("options", []))
-                ],
-            ))
+            escalations.append(
+                Escalation(
+                    id=e.get("id", f"ESC-{context.step_id}"),
+                    type=EscalationType(e.get("type", "subjective_decision")),
+                    urgency=EscalationUrgency(e.get("urgency", "medium")),
+                    step_id=context.step_id,
+                    created_at=datetime.now(),
+                    context=e.get("context", ""),
+                    question=e.get("question", ""),
+                    options=[
+                        EscalationOption(id=f"opt-{i}", label=o, description=o)
+                        for i, o in enumerate(e.get("options", []))
+                    ],
+                )
+            )
 
         output = SpecManagerOutput(
             step_id=context.step_id,
@@ -369,8 +366,7 @@ Respond ONLY with the JSON object."""
             )
         else:
             return (
-                f"Review this area for potential issues. Consider edge cases "
-                f"and unexpected inputs."
+                "Review this area for potential issues. Consider edge cases and unexpected inputs."
             )
 
     def _transform_spec_violation(self, finding: Finding) -> str:

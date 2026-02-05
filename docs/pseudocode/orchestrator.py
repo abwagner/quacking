@@ -5,14 +5,13 @@ This module contains the main VDDOrchestrator class that coordinates
 all agents and manages the build process.
 """
 
-from dataclasses import dataclass, asdict
-from pathlib import Path
-from typing import Optional, List
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from pathlib import Path
 
 from .context_manager import ContextManager
 from .history_manager import HistoryManager
-from .work_scheduler import WorkScheduler, BuildQueueItem, ReviewQueueItem
+from .work_scheduler import BuildQueueItem, ReviewQueueItem, WorkScheduler
 
 
 @dataclass
@@ -40,7 +39,7 @@ class VDDOrchestrator:
         # Managers
         self.context_mgr = ContextManager(project_id, self.orch_repo, self.proj_repo)
         self.history_mgr = HistoryManager(self.orch_repo, project_id)
-        self.scheduler: Optional[WorkScheduler] = None  # Initialized after planning
+        self.scheduler: WorkScheduler | None = None  # Initialized after planning
         self.tracker = Tracker(self.orch_repo / "projects" / project_id / "tracker")
 
         # Agents
@@ -59,7 +58,7 @@ class VDDOrchestrator:
         return ProjectResult(
             status="complete",
             history=self.history_mgr.export_dag(),
-            findings=self.tracker.export_all()
+            findings=self.tracker.export_all(),
         )
 
     async def _run_planning(self, canonical_spec: str) -> "BuildPlan":
@@ -78,10 +77,9 @@ class VDDOrchestrator:
         self.scheduler = WorkScheduler(plan, self.config.ci_config)
 
         # Record in history
-        self.history_mgr.record("plan_created", {
-            "plan": asdict(plan),
-            "steps": len(plan.steps)
-        }, None, [])
+        self.history_mgr.record(
+            "plan_created", {"plan": asdict(plan), "steps": len(plan.steps)}, None, []
+        )
 
         return plan
 
@@ -110,9 +108,12 @@ class VDDOrchestrator:
         step.status = "in_progress"
         step.assigned_at = datetime.now()
 
-        self.history_mgr.record("step_assigned", {
-            "step_id": step.step_id
-        }, step.step_id, [self.history_mgr.current_head])
+        self.history_mgr.record(
+            "step_assigned",
+            {"step_id": step.step_id},
+            step.step_id,
+            [self.history_mgr.current_head],
+        )
 
         # Get context (Builder Spec + Feedback)
         context = self.context_mgr.get_builder_context(step.step_id)
@@ -132,14 +133,15 @@ class VDDOrchestrator:
         # 1. Spec Adversary evaluates proposed changes
         if spec_changes:
             spec_adv = SpecAdversaryAgent(model="claude-opus")
-            spec_ctx = self.context_mgr.get_spec_adversary_context(
-                spec_changes, commit_hash
-            )
+            spec_ctx = self.context_mgr.get_spec_adversary_context(spec_changes, commit_hash)
             spec_eval = await spec_adv.evaluate(spec_ctx)
 
-            self.history_mgr.record("spec_eval", {
-                "evaluation": asdict(spec_eval)
-            }, step_id, [self.history_mgr.current_head])
+            self.history_mgr.record(
+                "spec_eval",
+                {"evaluation": asdict(spec_eval)},
+                step_id,
+                [self.history_mgr.current_head],
+            )
 
             # Handle escalations
             if spec_eval.escalations:
@@ -153,9 +155,9 @@ class VDDOrchestrator:
         code_ctx = self.context_mgr.get_code_adversary_context(commit_hash)
         code_eval = await code_adv.evaluate(code_ctx)
 
-        self.history_mgr.record("code_eval", {
-            "evaluation": asdict(code_eval)
-        }, step_id, [self.history_mgr.current_head])
+        self.history_mgr.record(
+            "code_eval", {"evaluation": asdict(code_eval)}, step_id, [self.history_mgr.current_head]
+        )
 
         # 3. Record findings
         for finding in code_eval.findings:
@@ -163,32 +165,43 @@ class VDDOrchestrator:
 
         # 4. Spec Manager processes everything
         spec_mgr_result = await self.spec_manager.process(
-            spec_eval=spec_eval,
-            code_eval=code_eval,
-            step_id=step_id
+            spec_eval=spec_eval, code_eval=code_eval, step_id=step_id
         )
 
         # Apply approved spec changes to Builder Spec
         if spec_mgr_result.builder_spec_updates:
             self._apply_spec_updates(spec_mgr_result.builder_spec_updates)
-            self.history_mgr.record("spec_update", {
-                "updates": spec_mgr_result.builder_spec_updates
-            }, step_id, [self.history_mgr.current_head])
+            self.history_mgr.record(
+                "spec_update",
+                {"updates": spec_mgr_result.builder_spec_updates},
+                step_id,
+                [self.history_mgr.current_head],
+            )
 
         # Generate feedback document
         self._save_feedback_doc(spec_mgr_result.feedback_document)
-        self.history_mgr.record("feedback_gen", {
-            "feedback": spec_mgr_result.feedback_document,
-            "verdict": spec_mgr_result.status.verdict
-        }, step_id, [self.history_mgr.current_head])
+        self.history_mgr.record(
+            "feedback_gen",
+            {
+                "feedback": spec_mgr_result.feedback_document,
+                "verdict": spec_mgr_result.status.verdict,
+            },
+            step_id,
+            [self.history_mgr.current_head],
+        )
 
         # Mark review complete
         self.scheduler.on_review_complete(step_id, code_eval)
-        self.history_mgr.record("step_reviewed", {
-            "step_id": step_id,
-            "verdict": spec_mgr_result.status.verdict,
-            "proceed_to": spec_mgr_result.status.proceed_to
-        }, step_id, [self.history_mgr.current_head])
+        self.history_mgr.record(
+            "step_reviewed",
+            {
+                "step_id": step_id,
+                "verdict": spec_mgr_result.status.verdict,
+                "proceed_to": spec_mgr_result.status.proceed_to,
+            },
+            step_id,
+            [self.history_mgr.current_head],
+        )
 
     def _save_canonical_spec(self, spec: str):
         """Save canonical specification to orchestrator repo"""

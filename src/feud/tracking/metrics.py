@@ -7,7 +7,6 @@ costs, and performance metrics.
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
 
 from feud.core.config import calculate_cost
 from feud.tracking.database import TrackingDatabase
@@ -16,6 +15,7 @@ from feud.tracking.database import TrackingDatabase
 @dataclass
 class AgentMetricsSummary:
     """Summary of metrics for a single agent."""
+
     agent_type: str
     total_input_tokens: int = 0
     total_output_tokens: int = 0
@@ -40,6 +40,7 @@ class AgentMetricsSummary:
 @dataclass
 class ProjectMetricsSummary:
     """Summary of all metrics for a project."""
+
     project_id: str
     total_input_tokens: int = 0
     total_output_tokens: int = 0
@@ -48,11 +49,11 @@ class ProjectMetricsSummary:
     total_cost: float = 0.0
     total_invocations: int = 0
     by_agent: dict[str, AgentMetricsSummary] = field(default_factory=dict)
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
 
     @property
-    def elapsed_time(self) -> Optional[float]:
+    def elapsed_time(self) -> float | None:
         if self.started_at and self.completed_at:
             return (self.completed_at - self.started_at).total_seconds()
         return None
@@ -87,7 +88,7 @@ class MetricsTracker:
         input_tokens: int,
         output_tokens: int,
         duration_seconds: float,
-        step_id: Optional[str] = None,
+        step_id: str | None = None,
     ) -> float:
         """
         Record metrics for an agent invocation.
@@ -163,7 +164,7 @@ class MetricsTracker:
 
         return summary
 
-    def format_report(self, summary: Optional[ProjectMetricsSummary] = None) -> str:
+    def format_report(self, summary: ProjectMetricsSummary | None = None) -> str:
         """
         Format a human-readable metrics report.
 
@@ -191,15 +192,17 @@ class MetricsTracker:
         ]
 
         for agent_type, agent_summary in sorted(summary.by_agent.items()):
-            lines.extend([
-                f"",
-                f"### {agent_type}",
-                f"- Tokens: {agent_summary.total_tokens:,}",
-                f"- Cost: ${agent_summary.total_cost:.4f}",
-                f"- Invocations: {agent_summary.invocation_count}",
-                f"- Avg tokens/call: {agent_summary.avg_tokens_per_call:.0f}",
-                f"- Avg duration/call: {agent_summary.avg_duration_per_call:.2f}s",
-            ])
+            lines.extend(
+                [
+                    "",
+                    f"### {agent_type}",
+                    f"- Tokens: {agent_summary.total_tokens:,}",
+                    f"- Cost: ${agent_summary.total_cost:.4f}",
+                    f"- Invocations: {agent_summary.invocation_count}",
+                    f"- Avg tokens/call: {agent_summary.avg_tokens_per_call:.0f}",
+                    f"- Avg duration/call: {agent_summary.avg_duration_per_call:.2f}s",
+                ]
+            )
 
         return "\n".join(lines)
 

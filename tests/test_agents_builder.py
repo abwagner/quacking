@@ -1,17 +1,18 @@
 """Tests for Builder Agent."""
 
 import json
-import pytest
 import tempfile
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
+import pytest
+
+from feud.agents.base import AgentMetrics
 from feud.agents.builder import (
     BuilderAgent,
-    FileChange,
     BuilderStepResult,
+    FileChange,
 )
-from feud.agents.base import AgentMetrics, AgentError
 from feud.core.models import (
     BuilderContext,
     BuilderOutput,
@@ -232,17 +233,21 @@ class TestBuilderAgentResponseParsing:
             yield BuilderAgent(model="test-model")
 
     def test_parse_step_response_success(self, builder):
-        response = json.dumps({
-            "files": [
-                {"path": "src/auth.py", "action": "create", "content": "class Auth: pass"},
-                {"path": "src/config.py", "action": "modify", "content": "CONFIG = {}"},
-            ],
-            "tests": ["tests/test_auth.py"],
-            "spec_changes": [],
-            "commit_message": "Add authentication module",
-            "notes": "Implemented basic auth",
-        })
-        metrics = AgentMetrics(agent_type="builder", model="test", input_tokens=100, output_tokens=200)
+        response = json.dumps(
+            {
+                "files": [
+                    {"path": "src/auth.py", "action": "create", "content": "class Auth: pass"},
+                    {"path": "src/config.py", "action": "modify", "content": "CONFIG = {}"},
+                ],
+                "tests": ["tests/test_auth.py"],
+                "spec_changes": [],
+                "commit_message": "Add authentication module",
+                "notes": "Implemented basic auth",
+            }
+        )
+        metrics = AgentMetrics(
+            agent_type="builder", model="test", input_tokens=100, output_tokens=200
+        )
 
         result = builder._parse_step_response("step-1", response, metrics)
 
@@ -254,21 +259,23 @@ class TestBuilderAgentResponseParsing:
         assert result.commit_message == "Add authentication module"
 
     def test_parse_step_response_with_spec_changes(self, builder):
-        response = json.dumps({
-            "files": [{"path": "src/api.py", "action": "create", "content": "api code"}],
-            "tests": [],
-            "spec_changes": [
-                {
-                    "id": "SC-1",
-                    "change_type": "clarification",
-                    "section": "API",
-                    "proposed_text": "API should support pagination",
-                    "rationale": "Not specified but needed",
-                }
-            ],
-            "commit_message": "Add API",
-            "notes": None,
-        })
+        response = json.dumps(
+            {
+                "files": [{"path": "src/api.py", "action": "create", "content": "api code"}],
+                "tests": [],
+                "spec_changes": [
+                    {
+                        "id": "SC-1",
+                        "change_type": "clarification",
+                        "section": "API",
+                        "proposed_text": "API should support pagination",
+                        "rationale": "Not specified but needed",
+                    }
+                ],
+                "commit_message": "Add API",
+                "notes": None,
+            }
+        )
         metrics = AgentMetrics(agent_type="builder", model="test")
 
         result = builder._parse_step_response("step-2", response, metrics)
@@ -342,14 +349,16 @@ class TestBuilderAgentManifestParsing:
             yield BuilderAgent(model="test-model")
 
     def test_parse_manifest_response_success(self, builder):
-        response = json.dumps({
-            "files": [
-                {"path": "src/main.py", "action": "create", "description": "Entry point"},
-                {"path": "src/utils.py", "action": "create", "description": "Utilities"},
-            ],
-            "commit_message": "Initial implementation",
-            "spec_changes": [],
-        })
+        response = json.dumps(
+            {
+                "files": [
+                    {"path": "src/main.py", "action": "create", "description": "Entry point"},
+                    {"path": "src/utils.py", "action": "create", "description": "Utilities"},
+                ],
+                "commit_message": "Initial implementation",
+                "spec_changes": [],
+            }
+        )
 
         manifest = builder._parse_manifest_response(response)
 
@@ -378,14 +387,14 @@ class TestBuilderAgentTruncatedJsonRecovery:
 
     def test_recover_truncated_json_complete_files(self, builder):
         # JSON with complete file objects but truncated overall
-        response = '''```json
+        response = """```json
 {
   "files": [
     {"path": "src/main.py", "action": "create", "content": "print('hello')"},
     {"path": "src/utils.py", "action": "create", "content": "def util(): pass"}
   ],
   "commit_message": "Add files",
-  "spec_changes'''  # Truncated
+  "spec_changes"""  # Truncated
 
         result = builder._recover_truncated_json(response, "step-1")
 
@@ -395,9 +404,9 @@ class TestBuilderAgentTruncatedJsonRecovery:
 
     def test_recover_truncated_json_partial_file(self, builder):
         # JSON with one complete file and one truncated
-        response = '''{"files": [
+        response = """{"files": [
     {"path": "complete.py", "action": "create", "content": "code"},
-    {"path": "incomplete.py", "action": "create", "content": "partial co'''
+    {"path": "incomplete.py", "action": "create", "content": "partial co"""
 
         result = builder._recover_truncated_json(response, "step-2")
 
@@ -565,17 +574,23 @@ class TestBuilderAgentExecution:
     @pytest.mark.asyncio
     async def test_execute_step_simple_success(self, builder, context):
         # Mock the invoke method
-        mock_response = json.dumps({
-            "files": [{"path": "src/auth.py", "action": "create", "content": "auth code"}],
-            "tests": [],
-            "spec_changes": [],
-            "commit_message": "Add auth",
-            "notes": None,
-        })
-        builder.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="builder", model="test", input_tokens=100, output_tokens=200)
-        ))
+        mock_response = json.dumps(
+            {
+                "files": [{"path": "src/auth.py", "action": "create", "content": "auth code"}],
+                "tests": [],
+                "spec_changes": [],
+                "commit_message": "Add auth",
+                "notes": None,
+            }
+        )
+        builder.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="builder", model="test", input_tokens=100, output_tokens=200
+                ),
+            )
+        )
 
         result = await builder.execute_step(context)
 
@@ -589,16 +604,22 @@ class TestBuilderAgentExecution:
         sub_tasks = [
             {
                 "id": "subtask-1",
-                "files": [{"path": "src/auth.py", "description": "Auth module", "action": "create"}],
+                "files": [
+                    {"path": "src/auth.py", "description": "Auth module", "action": "create"}
+                ],
                 "description": "Create auth module",
             }
         ]
 
         # Mock invoke for file content generation
-        builder.invoke = AsyncMock(return_value=(
-            "```python\nclass Auth:\n    pass\n```",
-            AgentMetrics(agent_type="builder", model="test", input_tokens=50, output_tokens=100)
-        ))
+        builder.invoke = AsyncMock(
+            return_value=(
+                "```python\nclass Auth:\n    pass\n```",
+                AgentMetrics(
+                    agent_type="builder", model="test", input_tokens=50, output_tokens=100
+                ),
+            )
+        )
 
         result = await builder.execute_step(context, sub_tasks=sub_tasks)
 
@@ -618,19 +639,25 @@ class TestBuilderAgentExecution:
 
     @pytest.mark.asyncio
     async def test_analyze_step(self, builder, context):
-        mock_response = json.dumps({
-            "understanding": "Need to implement auth with login/logout",
-            "proposed_files": [
-                {"path": "src/auth.py", "action": "create", "description": "Auth module"},
-            ],
-            "components": ["authentication"],
-            "complexity": "medium",
-            "notes": None,
-        })
-        builder.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="builder", model="test", input_tokens=100, output_tokens=150)
-        ))
+        mock_response = json.dumps(
+            {
+                "understanding": "Need to implement auth with login/logout",
+                "proposed_files": [
+                    {"path": "src/auth.py", "action": "create", "description": "Auth module"},
+                ],
+                "components": ["authentication"],
+                "complexity": "medium",
+                "notes": None,
+            }
+        )
+        builder.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="builder", model="test", input_tokens=100, output_tokens=150
+                ),
+            )
+        )
 
         analysis = await builder.analyze_step(context)
 
@@ -650,14 +677,15 @@ class TestBuilderAgentFeedback:
 
     @pytest.mark.asyncio
     async def test_process_feedback(self, builder):
-        builder.invoke = AsyncMock(return_value=(
-            "I understand the feedback. I will add better error handling.",
-            AgentMetrics(agent_type="builder", model="test")
-        ))
+        builder.invoke = AsyncMock(
+            return_value=(
+                "I understand the feedback. I will add better error handling.",
+                AgentMetrics(agent_type="builder", model="test"),
+            )
+        )
 
         response = await builder.process_feedback(
-            "Add better error handling for edge cases",
-            "step-1"
+            "Add better error handling for edge cases", "step-1"
         )
 
         assert "feedback" in response.lower() or "error handling" in response.lower()

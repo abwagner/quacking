@@ -1,22 +1,22 @@
 """Tests for Code Adversary Agent."""
 
 import json
-import pytest
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
+from feud.agents.base import AgentError, AgentMetrics
 from feud.agents.code_adversary import (
     CodeAdversaryAgent,
     CodeReviewResult,
 )
-from feud.agents.base import AgentMetrics, AgentError
 from feud.core.models import (
-    CodeAdversaryContext,
     CIResults,
-    SuiteResults,
-    Finding,
+    CodeAdversaryContext,
     FindingCategory,
     FindingSeverity,
+    SuiteResults,
 )
 
 
@@ -187,7 +187,14 @@ class TestCodeAdversaryFindingsParsing:
         assert findings == []
 
     def test_parse_findings_all_categories(self, agent):
-        categories = ["spec_violation", "spec_drift", "logic_gap", "edge_case", "security", "performance"]
+        categories = [
+            "spec_violation",
+            "spec_drift",
+            "logic_gap",
+            "edge_case",
+            "security",
+            "performance",
+        ]
 
         for cat in categories:
             findings_data = [{"category": cat, "description": f"Test {cat}"}]
@@ -263,23 +270,29 @@ class TestCodeAdversaryEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_success(self, agent, context):
-        mock_response = json.dumps({
-            "findings": [
-                {
-                    "id": "F-001",
-                    "category": "logic_gap",
-                    "severity": "medium",
-                    "description": "Missing null check",
-                }
-            ],
-            "adversarial_tests": [],
-            "verdict": "pass",
-            "summary": "Minor issues found",
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="code_adversary", model="test", input_tokens=100, output_tokens=200)
-        ))
+        mock_response = json.dumps(
+            {
+                "findings": [
+                    {
+                        "id": "F-001",
+                        "category": "logic_gap",
+                        "severity": "medium",
+                        "description": "Missing null check",
+                    }
+                ],
+                "adversarial_tests": [],
+                "verdict": "pass",
+                "summary": "Minor issues found",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="code_adversary", model="test", input_tokens=100, output_tokens=200
+                ),
+            )
+        )
 
         result = await agent.evaluate(context)
 
@@ -289,21 +302,38 @@ class TestCodeAdversaryEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_with_findings(self, agent, context):
-        mock_response = json.dumps({
-            "findings": [
-                {"id": "F-001", "category": "spec_violation", "severity": "critical", "description": "Critical issue", "blocking": True},
-                {"id": "F-002", "category": "edge_case", "severity": "low", "description": "Minor issue"},
-            ],
-            "adversarial_tests": [
-                {"name": "test_edge", "description": "Test edge case", "test_code": "assert False", "expected_to_fail": True}
-            ],
-            "verdict": "fail",
-            "summary": "Critical issues found",
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="code_adversary", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "findings": [
+                    {
+                        "id": "F-001",
+                        "category": "spec_violation",
+                        "severity": "critical",
+                        "description": "Critical issue",
+                        "blocking": True,
+                    },
+                    {
+                        "id": "F-002",
+                        "category": "edge_case",
+                        "severity": "low",
+                        "description": "Minor issue",
+                    },
+                ],
+                "adversarial_tests": [
+                    {
+                        "name": "test_edge",
+                        "description": "Test edge case",
+                        "test_code": "assert False",
+                        "expected_to_fail": True,
+                    }
+                ],
+                "verdict": "fail",
+                "summary": "Critical issues found",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="code_adversary", model="test"))
+        )
 
         result = await agent.evaluate(context)
 
@@ -314,10 +344,12 @@ class TestCodeAdversaryEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_parse_error(self, agent, context):
-        agent.invoke = AsyncMock(return_value=(
-            "invalid json response",
-            AgentMetrics(agent_type="code_adversary", model="test")
-        ))
+        agent.invoke = AsyncMock(
+            return_value=(
+                "invalid json response",
+                AgentMetrics(agent_type="code_adversary", model="test"),
+            )
+        )
 
         with pytest.raises(AgentError, match="Failed to parse"):
             await agent.evaluate(context)
@@ -333,7 +365,13 @@ class TestCodeAdversaryBatchEvaluation:
 
     @pytest.fixture
     def contexts(self):
-        ci_results = CIResults(commit_hash="abc123", timestamp=datetime.now(), lint_passed=True, type_check_passed=True, coverage_overall=80.0)
+        ci_results = CIResults(
+            commit_hash="abc123",
+            timestamp=datetime.now(),
+            lint_passed=True,
+            type_check_passed=True,
+            coverage_overall=80.0,
+        )
         return [
             CodeAdversaryContext(
                 canonical_spec="# Spec",
@@ -360,16 +398,17 @@ class TestCodeAdversaryBatchEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_batch_single(self, agent, contexts):
-        mock_response = json.dumps({
-            "findings": [],
-            "adversarial_tests": [],
-            "verdict": "pass",
-            "summary": "OK",
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="code_adversary", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "findings": [],
+                "adversarial_tests": [],
+                "verdict": "pass",
+                "summary": "OK",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="code_adversary", model="test"))
+        )
 
         results = await agent.evaluate_batch([contexts[0]])
 
@@ -378,27 +417,40 @@ class TestCodeAdversaryBatchEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_batch_multiple(self, agent, contexts):
-        mock_response = json.dumps({
-            "by_step": {
-                "step-1": {
-                    "findings": [{"id": "F-1", "description": "Issue 1", "category": "logic_gap", "severity": "low"}],
-                    "adversarial_tests": [],
-                    "verdict": "pass",
-                    "summary": "OK",
+        mock_response = json.dumps(
+            {
+                "by_step": {
+                    "step-1": {
+                        "findings": [
+                            {
+                                "id": "F-1",
+                                "description": "Issue 1",
+                                "category": "logic_gap",
+                                "severity": "low",
+                            }
+                        ],
+                        "adversarial_tests": [],
+                        "verdict": "pass",
+                        "summary": "OK",
+                    },
+                    "step-2": {
+                        "findings": [],
+                        "adversarial_tests": [],
+                        "verdict": "pass",
+                        "summary": "OK",
+                    },
                 },
-                "step-2": {
-                    "findings": [],
-                    "adversarial_tests": [],
-                    "verdict": "pass",
-                    "summary": "OK",
-                },
-            },
-            "cross_step_findings": [],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="code_adversary", model="test", input_tokens=200, output_tokens=400)
-        ))
+                "cross_step_findings": [],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(
+                mock_response,
+                AgentMetrics(
+                    agent_type="code_adversary", model="test", input_tokens=200, output_tokens=400
+                ),
+            )
+        )
 
         results = await agent.evaluate_batch(contexts)
 
@@ -410,25 +462,36 @@ class TestCodeAdversaryBatchEvaluation:
 
     @pytest.mark.asyncio
     async def test_evaluate_batch_with_cross_step_findings(self, agent, contexts):
-        mock_response = json.dumps({
-            "by_step": {
-                "step-1": {"findings": [], "adversarial_tests": [], "verdict": "pass", "summary": "OK"},
-                "step-2": {"findings": [], "adversarial_tests": [], "verdict": "pass", "summary": "OK"},
-            },
-            "cross_step_findings": [
-                {
-                    "id": "XF-1",
-                    "affected_steps": ["step-1", "step-2"],
-                    "category": "spec_drift",
-                    "severity": "medium",
-                    "description": "API inconsistency across steps",
-                }
-            ],
-        })
-        agent.invoke = AsyncMock(return_value=(
-            mock_response,
-            AgentMetrics(agent_type="code_adversary", model="test")
-        ))
+        mock_response = json.dumps(
+            {
+                "by_step": {
+                    "step-1": {
+                        "findings": [],
+                        "adversarial_tests": [],
+                        "verdict": "pass",
+                        "summary": "OK",
+                    },
+                    "step-2": {
+                        "findings": [],
+                        "adversarial_tests": [],
+                        "verdict": "pass",
+                        "summary": "OK",
+                    },
+                },
+                "cross_step_findings": [
+                    {
+                        "id": "XF-1",
+                        "affected_steps": ["step-1", "step-2"],
+                        "category": "spec_drift",
+                        "severity": "medium",
+                        "description": "API inconsistency across steps",
+                    }
+                ],
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="code_adversary", model="test"))
+        )
 
         results = await agent.evaluate_batch(contexts)
 

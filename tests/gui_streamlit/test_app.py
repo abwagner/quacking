@@ -11,18 +11,20 @@ end-to-end testing with the actual Streamlit runtime.
 """
 
 import subprocess
-import pytest
 from unittest.mock import MagicMock, patch
 
+import pytest
 
 # =============================================================================
 # Test Fixtures
 # =============================================================================
 
+
 @pytest.fixture
 def app_module(install_mocks):
     """Import the app module after mocks are installed."""
     from feud.gui import app
+
     return app
 
 
@@ -30,6 +32,7 @@ def app_module(install_mocks):
 def conftest_mocks(install_mocks):
     """Get the mocks from conftest after they're installed."""
     from . import conftest
+
     return conftest
 
 
@@ -80,6 +83,7 @@ def reset_mocks(conftest_mocks):
 # open_folder_dialog() Tests - These can be tested in isolation
 # =============================================================================
 
+
 class TestOpenFolderDialog:
     """Tests for the native folder picker dialog function.
 
@@ -89,7 +93,7 @@ class TestOpenFolderDialog:
 
     def test_non_darwin_platform_returns_none(self, app_module):
         """On non-macOS platforms, should return None immediately."""
-        with patch('sys.platform', 'linux'):
+        with patch("sys.platform", "linux"):
             result = app_module.open_folder_dialog()
             assert result is None
 
@@ -99,8 +103,8 @@ class TestOpenFolderDialog:
         mock_result.returncode = 0
         mock_result.stdout = "/Users/test/Projects/\n"
 
-        with patch('sys.platform', 'darwin'):
-            with patch('subprocess.run', return_value=mock_result) as mock_run:
+        with patch("sys.platform", "darwin"):
+            with patch("subprocess.run", return_value=mock_result) as mock_run:
                 result = app_module.open_folder_dialog()
 
                 assert result == "/Users/test/Projects"
@@ -112,8 +116,8 @@ class TestOpenFolderDialog:
         mock_result.returncode = 1
         mock_result.stdout = ""
 
-        with patch('sys.platform', 'darwin'):
-            with patch('subprocess.run', return_value=mock_result):
+        with patch("sys.platform", "darwin"):
+            with patch("subprocess.run", return_value=mock_result):
                 result = app_module.open_folder_dialog()
                 assert result is None
 
@@ -123,22 +127,25 @@ class TestOpenFolderDialog:
         mock_result.returncode = 0
         mock_result.stdout = ""
 
-        with patch('sys.platform', 'darwin'):
-            with patch('subprocess.run', return_value=mock_result):
+        with patch("sys.platform", "darwin"):
+            with patch("subprocess.run", return_value=mock_result):
                 result = app_module.open_folder_dialog()
                 assert result is None
 
     def test_darwin_exception_returns_none(self, app_module):
         """On macOS with exception, returns None."""
-        with patch('sys.platform', 'darwin'):
-            with patch('subprocess.run', side_effect=Exception("osascript not found")):
+        with patch("sys.platform", "darwin"):
+            with patch("subprocess.run", side_effect=Exception("osascript not found")):
                 result = app_module.open_folder_dialog()
                 assert result is None
 
     def test_darwin_timeout_returns_none(self, app_module):
         """On macOS with timeout, returns None."""
-        with patch('sys.platform', 'darwin'):
-            with patch('subprocess.run', side_effect=subprocess.TimeoutExpired(cmd="osascript", timeout=120)):
+        with patch("sys.platform", "darwin"):
+            with patch(
+                "subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd="osascript", timeout=120),
+            ):
                 result = app_module.open_folder_dialog()
                 assert result is None
 
@@ -148,8 +155,8 @@ class TestOpenFolderDialog:
         mock_result.returncode = 0
         mock_result.stdout = "/Users/test/my folder/\n"
 
-        with patch('sys.platform', 'darwin'):
-            with patch('subprocess.run', return_value=mock_result):
+        with patch("sys.platform", "darwin"):
+            with patch("subprocess.run", return_value=mock_result):
                 result = app_module.open_folder_dialog()
 
                 assert result == "/Users/test/my folder"
@@ -159,6 +166,7 @@ class TestOpenFolderDialog:
 # =============================================================================
 # render_mermaid() Tests
 # =============================================================================
+
 
 class TestRenderMermaid:
     """Tests for mermaid diagram rendering."""
@@ -176,6 +184,7 @@ class TestRenderMermaid:
 # =============================================================================
 # render_spec_markdown() Tests
 # =============================================================================
+
 
 class TestRenderSpecMarkdown:
     """Tests for specification markdown rendering with mermaid support."""
@@ -210,6 +219,7 @@ More text"""
 # Session state helpers Tests
 # =============================================================================
 
+
 class TestGetClient:
     """Tests for daemon client initialization."""
 
@@ -220,12 +230,16 @@ class TestGetClient:
 
         result = app_module.get_client()
 
-        conftest_mocks.mock_client_module.FeudDaemonClient.assert_called_once_with("ws://localhost:8765")
+        conftest_mocks.mock_client_module.FeudDaemonClient.assert_called_once_with(
+            "ws://localhost:8765"
+        )
 
     def test_returns_existing_client_from_session(self, app_module, conftest_mocks):
         """Should return existing client from session state."""
         existing_client = MagicMock()
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": existing_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": existing_client}
+        )
 
         result = app_module.get_client()
 
@@ -233,12 +247,16 @@ class TestGetClient:
 
     def test_uses_custom_daemon_url(self, app_module, conftest_mocks):
         """Should use custom daemon URL from session state."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"daemon_url": "ws://custom:9999"})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"daemon_url": "ws://custom:9999"}
+        )
         conftest_mocks.mock_client_module.FeudDaemonClient.reset_mock()
 
         result = app_module.get_client()
 
-        conftest_mocks.mock_client_module.FeudDaemonClient.assert_called_once_with("ws://custom:9999")
+        conftest_mocks.mock_client_module.FeudDaemonClient.assert_called_once_with(
+            "ws://custom:9999"
+        )
 
 
 class TestGetSpecWriter:
@@ -256,7 +274,9 @@ class TestGetSpecWriter:
     def test_returns_existing_spec_writer_from_session(self, app_module, conftest_mocks):
         """Should return existing spec writer from session state."""
         existing_writer = MagicMock()
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"spec_writer": existing_writer})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"spec_writer": existing_writer}
+        )
 
         result = app_module.get_spec_writer()
 
@@ -268,11 +288,13 @@ class TestResetSpecWriter:
 
     def test_resets_spec_writer_state(self, app_module, conftest_mocks):
         """Should reset all spec writer related session state."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({
-            "spec_writer": MagicMock(),
-            "spec_conversation": [{"role": "user", "content": "test"}],
-            "spec_preview": "# Old spec",
-        })
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {
+                "spec_writer": MagicMock(),
+                "spec_conversation": [{"role": "user", "content": "test"}],
+                "spec_preview": "# Old spec",
+            }
+        )
 
         app_module.reset_spec_writer()
 
@@ -284,12 +306,15 @@ class TestResetSpecWriter:
 # get_projects_list() Tests
 # =============================================================================
 
+
 class TestGetProjectsList:
     """Tests for the project list helper function."""
 
     def test_returns_empty_when_no_work(self, app_module, conftest_mocks):
         """Returns empty list when no active work."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.get_status.return_value = MagicMock(
             steps_total=0,
             steps_completed=0,
@@ -303,7 +328,9 @@ class TestGetProjectsList:
 
     def test_returns_project_when_steps_exist(self, app_module, conftest_mocks):
         """Returns project when there are steps."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.get_status.return_value = MagicMock(
             steps_total=5,
             steps_completed=2,
@@ -322,7 +349,9 @@ class TestGetProjectsList:
 
     def test_returns_project_in_active_phase_without_steps(self, app_module, conftest_mocks):
         """Returns project in active phase even without steps."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.get_status.return_value = MagicMock(
             steps_total=0,
             steps_completed=0,
@@ -338,7 +367,9 @@ class TestGetProjectsList:
 
     def test_uses_project_id_fallback_when_no_name(self, app_module, conftest_mocks):
         """Uses project_id when project_name is not set."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.get_status.return_value = MagicMock(
             steps_total=3,
             steps_completed=1,
@@ -356,15 +387,18 @@ class TestGetProjectsList:
 # start_project_with_spec() Tests
 # =============================================================================
 
+
 class TestStartProjectWithSpec:
     """Tests for project creation with spec."""
 
     def test_successful_creation_tuple_response(self, app_module, conftest_mocks):
         """Should handle tuple (success, error) response."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.start.return_value = (True, None)
 
-        with patch.object(app_module, 'time'):
+        with patch.object(app_module, "time"):
             app_module.start_project_with_spec("# Spec", "my-project", "/path/to/folder")
 
         conftest_mocks.mock_client.start.assert_called_once_with(
@@ -376,17 +410,21 @@ class TestStartProjectWithSpec:
 
     def test_successful_creation_boolean_response(self, app_module, conftest_mocks):
         """Should handle boolean-only response."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.start.return_value = True
 
-        with patch.object(app_module, 'time'):
+        with patch.object(app_module, "time"):
             app_module.start_project_with_spec("# Spec", "test", "/path")
 
         conftest_mocks.mock_st.success.assert_called()
 
     def test_failed_creation_shows_error(self, app_module, conftest_mocks):
         """Should show error message on failure."""
-        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState({"client": conftest_mocks.mock_client})
+        conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
+            {"client": conftest_mocks.mock_client}
+        )
         conftest_mocks.mock_client.start.return_value = (False, "Connection failed")
 
         app_module.start_project_with_spec("# Spec", "test", "/path")
@@ -400,31 +438,32 @@ class TestStartProjectWithSpec:
 # Module Structure Tests - Verify expected functions exist
 # =============================================================================
 
+
 class TestModuleStructure:
     """Tests to verify the app module has expected structure."""
 
     def test_has_main_function(self, app_module):
         """App module should have a main() function."""
-        assert hasattr(app_module, 'main')
+        assert hasattr(app_module, "main")
         assert callable(app_module.main)
 
     def test_has_render_functions(self, app_module):
         """App module should have render functions."""
         render_functions = [
-            'render_sidebar',
-            'render_home',
-            'render_project_dashboard',
-            'render_project_card',
-            'render_escalations_summary',
-            'render_work_tree_summary',
-            'render_agent_activity_summary',
-            'render_metrics_summary',
-            'render_project_controls',
-            'render_all_escalations',
-            'render_all_metrics',
-            'render_settings',
-            'render_mermaid',
-            'render_spec_markdown',
+            "render_sidebar",
+            "render_home",
+            "render_project_dashboard",
+            "render_project_card",
+            "render_escalations_summary",
+            "render_work_tree_summary",
+            "render_agent_activity_summary",
+            "render_metrics_summary",
+            "render_project_controls",
+            "render_all_escalations",
+            "render_all_metrics",
+            "render_settings",
+            "render_mermaid",
+            "render_spec_markdown",
         ]
 
         for func_name in render_functions:
@@ -434,12 +473,12 @@ class TestModuleStructure:
     def test_has_helper_functions(self, app_module):
         """App module should have helper functions."""
         helper_functions = [
-            'open_folder_dialog',
-            'get_client',
-            'get_spec_writer',
-            'reset_spec_writer',
-            'get_projects_list',
-            'start_project_with_spec',
+            "open_folder_dialog",
+            "get_client",
+            "get_spec_writer",
+            "reset_spec_writer",
+            "get_projects_list",
+            "start_project_with_spec",
         ]
 
         for func_name in helper_functions:

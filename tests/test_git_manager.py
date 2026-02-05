@@ -1,15 +1,14 @@
 """Tests for Git manager."""
 
-import pytest
-import tempfile
 import subprocess
+import tempfile
 from pathlib import Path
 
+import pytest
+
 from feud.core.git_manager import (
-    GitManager,
     GitError,
-    CommitInfo,
-    DiffStat,
+    GitManager,
     hash_spec_content,
 )
 

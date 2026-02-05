@@ -15,13 +15,13 @@ class Project {
       'INSERT INTO projects (name, description, owner_id) VALUES (?, ?, ?)',
       [name, description, owner_id]
     );
-    
+
     // Add owner as admin member
     await database.run(
       'INSERT INTO project_members (project_id, user_id, role) VALUES (?, ?, ?)',
       [result.lastID, owner_id, 'admin']
     );
-    
+
     return Project.findById(result.lastID);
   }
 
@@ -30,7 +30,7 @@ class Project {
       'SELECT * FROM projects WHERE id = ?',
       [id]
     );
-    
+
     return row ? new Project(row) : null;
   }
 
@@ -39,7 +39,7 @@ class Project {
       'SELECT * FROM projects WHERE owner_id = ? ORDER BY created_at DESC',
       [owner_id]
     );
-    
+
     return rows.map(row => new Project(row));
   }
 
@@ -50,34 +50,34 @@ class Project {
       WHERE pm.user_id = ?
       ORDER BY p.created_at DESC
     `, [user_id]);
-    
+
     return rows.map(row => new Project(row));
   }
 
   async update(data) {
     const fields = [];
     const values = [];
-    
+
     if (data.name !== undefined) {
       fields.push('name = ?');
       values.push(data.name);
     }
-    
+
     if (data.description !== undefined) {
       fields.push('description = ?');
       values.push(data.description);
     }
-    
+
     if (fields.length === 0) return this;
-    
+
     fields.push('updated_at = CURRENT_TIMESTAMP');
     values.push(this.id);
-    
+
     await database.run(
       `UPDATE projects SET ${fields.join(', ')} WHERE id = ?`,
       values
     );
-    
+
     return Project.findById(this.id);
   }
 
@@ -107,7 +107,7 @@ class Project {
       WHERE pm.project_id = ?
       ORDER BY pm.joined_at
     `, [this.id]);
-    
+
     return rows.map(row => ({
       id: row.id,
       username: row.username,
@@ -122,7 +122,7 @@ class Project {
       'SELECT role FROM project_members WHERE project_id = ? AND user_id = ?',
       [this.id, user_id]
     );
-    
+
     return row ? row.role : null;
   }
 

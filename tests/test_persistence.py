@@ -1,15 +1,15 @@
 """Tests for WAL persistence system."""
 
 import json
-import pytest
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from feud.core.persistence import (
-    WriteAheadLog,
-    WALEntry,
     PersistentOrchestrator,
-    PersistenceError,
+    WALEntry,
+    WriteAheadLog,
 )
 
 

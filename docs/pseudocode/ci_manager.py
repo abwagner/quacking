@@ -7,8 +7,8 @@ gating entry to the review queue.
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
 from datetime import datetime
+from typing import Optional
 
 from .work_queue import CIResults, PreCommitResults, TestResults
 
@@ -16,14 +16,16 @@ from .work_queue import CIResults, PreCommitResults, TestResults
 @dataclass
 class CIConfig:
     """Configuration for CI/CD infrastructure"""
-    pre_commit_hooks: List["HookConfig"]
-    post_commit_runners: List["RunnerConfig"]
+
+    pre_commit_hooks: list["HookConfig"]
+    post_commit_runners: list["RunnerConfig"]
     coverage_requirements: Optional["CoverageRequirements"]
 
 
 @dataclass
 class HookConfig:
     """Configuration for a pre-commit hook"""
+
     name: str
     command: str
     blocking: bool
@@ -33,16 +35,18 @@ class HookConfig:
 @dataclass
 class RunnerConfig:
     """Configuration for a post-commit runner"""
+
     name: str
     command: str
     blocking: bool
     timeout_seconds: int
-    outputs: List[str]
+    outputs: list[str]
 
 
 @dataclass
 class CoverageRequirements:
     """Coverage thresholds for CI"""
+
     minimum_overall: float
     minimum_new_code: float
     fail_on_decrease: bool
@@ -72,16 +76,12 @@ class CIManager:
 
                 if hook.blocking and not result.passed:
                     return PreCommitResults(
-                        passed=False,
-                        blocking_failure=hook.name,
-                        results=results
+                        passed=False, blocking_failure=hook.name, results=results
                     )
             except TimeoutError:
                 if hook.blocking:
                     return PreCommitResults(
-                        passed=False,
-                        blocking_failure=f"{hook.name} (timeout)",
-                        results=results
+                        passed=False, blocking_failure=f"{hook.name} (timeout)", results=results
                     )
 
         return PreCommitResults(passed=True, blocking_failure=None, results=results)
@@ -96,12 +96,14 @@ class CIManager:
             format_passed=True,
             pre_commit_errors=[],
             unit_tests=TestResults(passed=0, failed=0, skipped=0, errors=[], duration_seconds=0),
-            integration_tests=TestResults(passed=0, failed=0, skipped=0, errors=[], duration_seconds=0),
+            integration_tests=TestResults(
+                passed=0, failed=0, skipped=0, errors=[], duration_seconds=0
+            ),
             security_scan=None,
             coverage_overall=0.0,
             coverage_new_code=0.0,
             coverage_diff=0.0,
-            all_blocking_passed=True
+            all_blocking_passed=True,
         )
 
         # Run all runners (can parallelize non-dependent ones)
@@ -151,6 +153,7 @@ class CIManager:
 @dataclass
 class HookResult:
     """Result from running a single hook"""
+
     passed: bool
     output: str
     duration_seconds: float

@@ -2,27 +2,24 @@
 
 import json
 import os
-import pytest
 import stat
 import tempfile
-from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+
+import pytest
 
 from feud.core.context_manager import (
-    ContextManager,
-    ContextCache,
     CacheMetrics,
+    ContextCache,
     ContextHealth,
+    ContextManager,
     ContextStatus,
     IsolationError,
 )
 from feud.core.models import (
     BuildStep,
-    CIResults,
-    SpecChangeProposal,
-    SpecAdversaryOutput,
     CodeAdversaryOutput,
+    SpecChangeProposal,
 )
 
 

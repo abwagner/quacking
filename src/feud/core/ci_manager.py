@@ -9,11 +9,9 @@ Post-commit runners provide results for adversary context.
 import asyncio
 import json
 import re
-import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
 
 from feud.core.models import (
     CIConfig,
@@ -23,19 +21,21 @@ from feud.core.models import (
     PreCommitResults,
     RunnerConfig,
     SecurityScanResults,
-    TestResult,
     SuiteResults,
+    TestResult,
 )
 
 
 class CIError(Exception):
     """Raised when a CI operation fails."""
+
     pass
 
 
 @dataclass
 class RunResult:
     """Result of running a command."""
+
     success: bool
     exit_code: int
     stdout: str
@@ -63,7 +63,7 @@ class CIManager:
     DEFAULT_HOOK_TIMEOUT = 30
     DEFAULT_RUNNER_TIMEOUT = 300
 
-    def __init__(self, project_path: Path, config: Optional[CIConfig] = None):
+    def __init__(self, project_path: Path, config: CIConfig | None = None):
         """
         Initialize the CI manager.
 
@@ -79,10 +79,18 @@ class CIManager:
         return CIConfig(
             pre_commit_hooks=[
                 HookConfig("ruff-check", "ruff check .", blocking=True, timeout_seconds=10),
-                HookConfig("ruff-format", "ruff format --check .", blocking=True, timeout_seconds=10),
+                HookConfig(
+                    "ruff-format", "ruff format --check .", blocking=True, timeout_seconds=10
+                ),
             ],
             post_commit_runners=[
-                RunnerConfig("pytest", "pytest --tb=short -q", blocking=True, timeout_seconds=300, produces_coverage=True),
+                RunnerConfig(
+                    "pytest",
+                    "pytest --tb=short -q",
+                    blocking=True,
+                    timeout_seconds=300,
+                    produces_coverage=True,
+                ),
             ],
             coverage_requirements=CoverageRequirements(
                 minimum_overall=80.0,
@@ -95,7 +103,7 @@ class CIManager:
         self,
         command: str,
         timeout_seconds: int,
-        cwd: Optional[Path] = None,
+        cwd: Path | None = None,
     ) -> RunResult:
         """
         Run a shell command asynchronously.
@@ -134,7 +142,7 @@ class CIManager:
                     duration_seconds=duration,
                 )
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 process.kill()
                 await process.wait()
                 duration = (datetime.now() - start_time).total_seconds()
@@ -162,7 +170,7 @@ class CIManager:
     # PRE-COMMIT HOOKS
     # =========================================================================
 
-    async def run_pre_commit_hooks(self, commit_hash: Optional[str] = None) -> PreCommitResults:
+    async def run_pre_commit_hooks(self, commit_hash: str | None = None) -> PreCommitResults:
         """
         Run all pre-commit hooks.
 
@@ -251,7 +259,7 @@ class CIManager:
                 if runner.blocking and not run_result.success:
                     results.all_blocking_passed = False
 
-            except Exception as e:
+            except Exception:
                 # Record error but continue
                 if runner.blocking:
                     results.all_blocking_passed = False
@@ -333,12 +341,14 @@ class CIManager:
         # Extract individual failures
         failures = []
         for match in re.finditer(r"FAILED ([^\s]+)", output):
-            failures.append(TestResult(
-                name=match.group(1),
-                passed=False,
-                duration_seconds=0,
-                error_message="Test failed (see output for details)",
-            ))
+            failures.append(
+                TestResult(
+                    name=match.group(1),
+                    passed=False,
+                    duration_seconds=0,
+                    error_message="Test failed (see output for details)",
+                )
+            )
 
         return SuiteResults(
             total=total,
@@ -349,7 +359,7 @@ class CIManager:
             results=failures,
         )
 
-    def _extract_coverage(self, output: str) -> Optional[float]:
+    def _extract_coverage(self, output: str) -> float | None:
         """Extract coverage percentage from output."""
         # Look for coverage summary like "TOTAL ... 85%"
         if match := re.search(r"TOTAL\s+\d+\s+\d+\s+(\d+)%", output):
@@ -432,22 +442,26 @@ class CIManager:
         # Convert CISettings hooks/runners to CIConfig
         hooks = []
         for h in ci_settings.pre_commit_hooks:
-            hooks.append(HookConfig(
-                name=h.name,
-                command=h.command,
-                blocking=h.blocking,
-                timeout_seconds=h.timeout_seconds,
-            ))
+            hooks.append(
+                HookConfig(
+                    name=h.name,
+                    command=h.command,
+                    blocking=h.blocking,
+                    timeout_seconds=h.timeout_seconds,
+                )
+            )
 
         runners = []
         for r in ci_settings.post_commit_runners:
-            runners.append(RunnerConfig(
-                name=r.name,
-                command=r.command,
-                blocking=r.blocking,
-                timeout_seconds=r.timeout_seconds,
-                produces_coverage=r.produces_coverage,
-            ))
+            runners.append(
+                RunnerConfig(
+                    name=r.name,
+                    command=r.command,
+                    blocking=r.blocking,
+                    timeout_seconds=r.timeout_seconds,
+                    produces_coverage=r.produces_coverage,
+                )
+            )
 
         coverage = CoverageRequirements(
             minimum_overall=ci_settings.coverage.minimum_overall,
@@ -505,11 +519,22 @@ class CIManager:
         return {
             "pre_commit_hooks": [
                 {"name": "ruff-check", "command": "ruff check .", "blocking": True, "timeout": 10},
-                {"name": "ruff-format", "command": "ruff format --check .", "blocking": True, "timeout": 10},
+                {
+                    "name": "ruff-format",
+                    "command": "ruff format --check .",
+                    "blocking": True,
+                    "timeout": 10,
+                },
                 {"name": "mypy", "command": "mypy src/", "blocking": True, "timeout": 30},
             ],
             "post_commit_runners": [
-                {"name": "pytest", "command": "pytest --cov=src --cov-report=term", "blocking": True, "timeout": 300, "produces_coverage": True},
+                {
+                    "name": "pytest",
+                    "command": "pytest --cov=src --cov-report=term",
+                    "blocking": True,
+                    "timeout": 300,
+                    "produces_coverage": True,
+                },
                 {"name": "bandit", "command": "bandit -r src/", "blocking": False, "timeout": 60},
             ],
             "coverage": {

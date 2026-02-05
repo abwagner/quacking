@@ -7,8 +7,8 @@ that require human intervention.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, List, Literal
 from enum import Enum
+from typing import Literal
 
 
 class EscalationType(str, Enum):
@@ -30,9 +30,11 @@ class Urgency(str, Enum):
 # API SCHEMAS
 # =============================================================================
 
+
 @dataclass
 class EscalationOption:
     """A possible resolution option for an escalation."""
+
     key: str  # "approve", "reject", "modify", "defer"
     label: str
     description: str
@@ -42,23 +44,25 @@ class EscalationOption:
 @dataclass
 class Escalation:
     """An escalation requiring human decision."""
+
     id: str
     type: EscalationType
     urgency: Urgency
     created_at: datetime
     step_id: str
     context: str
-    options: List[EscalationOption]
+    options: list[EscalationOption]
     status: Literal["pending", "resolved", "timed_out"]
 
 
 @dataclass
 class EscalationResolution:
     """Resolution of an escalation."""
+
     escalation_id: str
     decision: str  # Option key
     rationale: str
-    modifications: Optional[str]
+    modifications: str | None
     resolved_by: str  # "human" or "timeout"
     resolved_at: datetime
 
@@ -71,11 +75,11 @@ class EscalationResolution:
 # The system does not timeout - it stays in its current state.
 # These defaults are applied only if explicitly configured.
 DEFAULT_ACTIONS = {
-    EscalationType.SPEC_CONFLICT: "defer",      # Don't make spec changes without human approval
-    EscalationType.SUBJECTIVE_DECISION: "defer", # Pause work on ambiguous items
-    EscalationType.SECURITY_CONCERN: "reject",   # Err on side of caution for security
-    EscalationType.SCOPE_CHANGE: "reject",       # Don't expand scope without approval
-    EscalationType.DEADLOCK: "defer",            # Requires human intervention
+    EscalationType.SPEC_CONFLICT: "defer",  # Don't make spec changes without human approval
+    EscalationType.SUBJECTIVE_DECISION: "defer",  # Pause work on ambiguous items
+    EscalationType.SECURITY_CONCERN: "reject",  # Err on side of caution for security
+    EscalationType.SCOPE_CHANGE: "reject",  # Don't expand scope without approval
+    EscalationType.DEADLOCK: "defer",  # Requires human intervention
     EscalationType.RESOURCE_LIMIT: "pause_project",  # Stop before exceeding budget
 }
 

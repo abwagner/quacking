@@ -13,10 +13,10 @@ The system stays in its current state until escalations are resolved.
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
 
 from feud.core.models import (
     Escalation,
@@ -28,18 +28,20 @@ from feud.core.models import (
 
 class EscalationError(Exception):
     """Raised when escalation handling fails."""
+
     pass
 
 
 @dataclass
 class EscalationSummary:
     """Summary of escalation queue status."""
+
     total: int
     pending: int
     resolved: int
     by_type: dict[str, int]
     by_urgency: dict[str, int]
-    oldest_pending: Optional[datetime]
+    oldest_pending: datetime | None
 
 
 class EscalationHandler:
@@ -58,7 +60,7 @@ class EscalationHandler:
     def __init__(
         self,
         escalation_dir: Path,
-        callback: Optional[Callable[[Escalation], Optional[str]]] = None,
+        callback: Callable[[Escalation], str | None] | None = None,
     ):
         """
         Initialize the escalation handler.
@@ -106,8 +108,7 @@ class EscalationHandler:
             "context": esc.context,
             "question": esc.question,
             "options": [
-                {"id": o.id, "label": o.label, "description": o.description}
-                for o in esc.options
+                {"id": o.id, "label": o.label, "description": o.description} for o in esc.options
             ],
             "recommendation": esc.recommendation,
             "resolved_at": esc.resolved_at.isoformat() if esc.resolved_at else None,
@@ -136,9 +137,7 @@ class EscalationHandler:
             ],
             recommendation=data.get("recommendation"),
             resolved_at=(
-                datetime.fromisoformat(data["resolved_at"])
-                if data.get("resolved_at")
-                else None
+                datetime.fromisoformat(data["resolved_at"]) if data.get("resolved_at") else None
             ),
             decision=data.get("decision"),
             rationale=data.get("rationale"),
@@ -157,7 +156,7 @@ class EscalationHandler:
         context: str,
         question: str,
         options: list[EscalationOption],
-        recommendation: Optional[str] = None,
+        recommendation: str | None = None,
     ) -> Escalation:
         """
         Create a new escalation.
@@ -204,11 +203,19 @@ class EscalationHandler:
             urgency=EscalationUrgency.MEDIUM,
             step_id=step_id,
             context=context,
-            question=f"The proposed spec change conflicts with canonical requirements. How should we proceed?",
+            question="The proposed spec change conflicts with canonical requirements. How should we proceed?",
             options=[
-                EscalationOption("approve", "Approve Change", "Accept the proposed change, updating canonical"),
-                EscalationOption("reject", "Reject Change", "Reject the change, Builder must comply with canonical"),
-                EscalationOption("modify", "Modify Canonical", "The canonical spec should be updated"),
+                EscalationOption(
+                    "approve", "Approve Change", "Accept the proposed change, updating canonical"
+                ),
+                EscalationOption(
+                    "reject",
+                    "Reject Change",
+                    "Reject the change, Builder must comply with canonical",
+                ),
+                EscalationOption(
+                    "modify", "Modify Canonical", "The canonical spec should be updated"
+                ),
             ],
             recommendation="reject",
         )
@@ -264,7 +271,7 @@ class EscalationHandler:
         self,
         escalation_id: str,
         decision: str,
-        rationale: Optional[str] = None,
+        rationale: str | None = None,
         resolved_by: str = "human",
     ) -> Escalation:
         """
@@ -290,9 +297,7 @@ class EscalationHandler:
         # Validate decision is a valid option
         valid_options = {o.id for o in escalation.options}
         if decision not in valid_options:
-            raise EscalationError(
-                f"Invalid decision '{decision}'. Valid options: {valid_options}"
-            )
+            raise EscalationError(f"Invalid decision '{decision}'. Valid options: {valid_options}")
 
         escalation.resolved_at = datetime.now()
         escalation.decision = decision
@@ -303,7 +308,7 @@ class EscalationHandler:
 
         return escalation
 
-    def resolve_from_file(self, escalation_id: str) -> Optional[Escalation]:
+    def resolve_from_file(self, escalation_id: str) -> Escalation | None:
         """
         Try to resolve an escalation from a response file.
 
@@ -336,7 +341,7 @@ class EscalationHandler:
         except Exception as e:
             raise EscalationError(f"Failed to parse response file: {e}")
 
-    def try_resolve_with_callback(self, escalation_id: str) -> Optional[Escalation]:
+    def try_resolve_with_callback(self, escalation_id: str) -> Escalation | None:
         """Try to resolve using the callback (for interactive mode)."""
         if self.callback is None:
             return None
@@ -359,37 +364,29 @@ class EscalationHandler:
     # QUERIES
     # =========================================================================
 
-    def get_escalation(self, escalation_id: str) -> Optional[Escalation]:
+    def get_escalation(self, escalation_id: str) -> Escalation | None:
         """Get an escalation by ID."""
         return self._escalations.get(escalation_id)
 
     def get_pending_escalations(self) -> list[Escalation]:
         """Get all unresolved escalations."""
-        return [
-            esc for esc in self._escalations.values()
-            if esc.resolved_at is None
-        ]
+        return [esc for esc in self._escalations.values() if esc.resolved_at is None]
 
     def get_pending_for_step(self, step_id: str) -> list[Escalation]:
         """Get pending escalations for a specific step."""
         return [
-            esc for esc in self._escalations.values()
+            esc
+            for esc in self._escalations.values()
             if esc.step_id == step_id and esc.resolved_at is None
         ]
 
     def get_resolved_escalations(self) -> list[Escalation]:
         """Get all resolved escalations."""
-        return [
-            esc for esc in self._escalations.values()
-            if esc.resolved_at is not None
-        ]
+        return [esc for esc in self._escalations.values() if esc.resolved_at is not None]
 
     def has_pending_escalations(self) -> bool:
         """Check if there are any pending escalations."""
-        return any(
-            esc.resolved_at is None
-            for esc in self._escalations.values()
-        )
+        return any(esc.resolved_at is None for esc in self._escalations.values())
 
     def has_blocking_escalations(self) -> bool:
         """Check if there are high-urgency pending escalations."""
@@ -450,7 +447,7 @@ class EscalationHandler:
         self,
         escalation_id: str,
         poll_interval_seconds: float = 1.0,
-        timeout_seconds: Optional[float] = None,
+        timeout_seconds: float | None = None,
     ) -> Escalation:
         """
         Wait for an escalation to be resolved (blocking).
@@ -491,9 +488,7 @@ class EscalationHandler:
 
             # Check timeout
             if timeout_seconds and (time.time() - start) > timeout_seconds:
-                raise EscalationError(
-                    f"Timeout waiting for escalation {escalation_id}"
-                )
+                raise EscalationError(f"Timeout waiting for escalation {escalation_id}")
 
             time.sleep(poll_interval_seconds)
 
@@ -504,9 +499,9 @@ class EscalationHandler:
     def format_for_display(self, escalation: Escalation) -> str:
         """Format an escalation for display to humans."""
         lines = [
-            f"=" * 60,
+            "=" * 60,
             f"ESCALATION: {escalation.id}",
-            f"=" * 60,
+            "=" * 60,
             f"Type: {escalation.type.value}",
             f"Urgency: {escalation.urgency.value}",
             f"Step: {escalation.step_id}",
@@ -527,14 +522,16 @@ class EscalationHandler:
             lines.append(f"      {opt.description}")
 
         if escalation.resolved_at:
-            lines.extend([
-                "",
-                "RESOLUTION:",
-                f"  Decision: {escalation.decision}",
-                f"  Rationale: {escalation.rationale or 'None provided'}",
-                f"  Resolved by: {escalation.resolved_by}",
-                f"  Resolved at: {escalation.resolved_at.strftime('%Y-%m-%d %H:%M:%S')}",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "RESOLUTION:",
+                    f"  Decision: {escalation.decision}",
+                    f"  Rationale: {escalation.rationale or 'None provided'}",
+                    f"  Resolved by: {escalation.resolved_by}",
+                    f"  Resolved at: {escalation.resolved_at.strftime('%Y-%m-%d %H:%M:%S')}",
+                ]
+            )
 
         lines.append("=" * 60)
         return "\n".join(lines)

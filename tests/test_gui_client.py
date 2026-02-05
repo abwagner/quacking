@@ -1,8 +1,9 @@
 """Tests for GUI WebSocket client."""
 
 import json
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from feud.gui.client import (
     DaemonStatus,

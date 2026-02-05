@@ -38,4 +38,3 @@ command = "pip-audit"
 blocking = false
 timeout_seconds = 120
 produces_coverage = false
-

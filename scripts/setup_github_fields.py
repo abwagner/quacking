@@ -21,9 +21,8 @@ import argparse
 import json
 import os
 import sys
-from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-
+from urllib.request import Request, urlopen
 
 GITHUB_GRAPHQL_URL = "https://api.github.com/graphql"
 
@@ -140,9 +139,7 @@ def get_existing_fields(project_id: str, token: str) -> dict:
     return {f.get("name", "").lower(): f.get("id") for f in fields if f}
 
 
-def create_single_select_field(
-    project_id: str, name: str, options: list[str], token: str
-) -> str:
+def create_single_select_field(project_id: str, name: str, options: list[str], token: str) -> str:
     """Create a single-select field in the project."""
     # First create the field
     mutation = """
@@ -298,9 +295,7 @@ def main():
 
         print(f"  Creating '{name}'...")
         if config["type"] == "SINGLE_SELECT":
-            field_id = create_single_select_field(
-                project_id, name, config["options"], token
-            )
+            field_id = create_single_select_field(project_id, name, config["options"], token)
         else:
             field_id = create_text_field(project_id, name, token)
 
@@ -311,7 +306,9 @@ def main():
     print("Done!")
     print("")
     print("To get the full configuration, run:")
-    print(f"  python scripts/get_field_ids.py --owner {args.owner} --project {args.project} --format toml")
+    print(
+        f"  python scripts/get_field_ids.py --owner {args.owner} --project {args.project} --format toml"
+    )
 
 
 if __name__ == "__main__":

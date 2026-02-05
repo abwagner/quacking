@@ -26,6 +26,7 @@ feud doctor
 ```
 
 This checks:
+
 - Python version (requires 3.11+)
 - Git installation
 - Anthropic API key
@@ -88,12 +89,14 @@ uv sync
 ### "Cannot connect to daemon"
 
 **Symptoms:**
+
 - GUI shows "Not connected"
 - Client operations timeout
 
 **Solutions:**
 
 1. **Check if daemon is running:**
+
    ```bash
    # Start daemon in a terminal
    uv run feud daemon
@@ -103,6 +106,7 @@ uv sync
    ```
 
 2. **Check for port conflicts:**
+
    ```bash
    # Use a different port
    uv run feud daemon --port 8766
@@ -120,6 +124,7 @@ uv sync
 **Solution:**
 
 1. Initialize a project:
+
    ```bash
    feud init my-project
    ```
@@ -136,6 +141,7 @@ uv sync
 **Solutions:**
 
 1. **Restart the daemon:**
+
    ```bash
    # Stop with Ctrl+C
    # Restart
@@ -145,6 +151,7 @@ uv sync
 2. **Check daemon logs:** Look for error messages in the terminal running the daemon.
 
 3. **Increase timeout (client code):**
+
    ```python
    client._send_request("status", timeout=10.0)
    ```
@@ -164,11 +171,13 @@ uv sync
 2. **Check daemon is running** (see above)
 
 3. **Clear Streamlit cache:**
+
    ```bash
    rm -rf ~/.streamlit/cache
    ```
 
 4. **Restart GUI:**
+
    ```bash
    # Stop with Ctrl+C
    uv run feud gui
@@ -189,6 +198,7 @@ uv sync
 1. **Check mermaid syntax:** Validate at [Mermaid Live Editor](https://mermaid.live)
 
 2. **Reinstall package:**
+
    ```bash
    uv pip install --force-reinstall streamlit-mermaid
    ```
@@ -202,6 +212,7 @@ uv sync
 **Solutions:**
 
 1. **Check file size:** Default limit is 200MB. Adjust in `.streamlit/config.toml`:
+
    ```toml
    [server]
    maxUploadSize = 500
@@ -220,6 +231,7 @@ uv sync
 **Solutions:**
 
 1. **Check API key validity:**
+
    ```bash
    feud doctor
    ```
@@ -251,16 +263,19 @@ The daemon should show "orchestration.started" event when a project begins.
 **Solutions:**
 
 1. **Check state file:**
+
    ```bash
    cat .feud/projects/<project-id>/state.json
    ```
 
 2. **Check history:**
+
    ```bash
    feud history --format table
    ```
 
 3. **Enable verbose logging:** Set environment variable:
+
    ```bash
    export FEUD_DEBUG=1
    uv run feud daemon
@@ -273,11 +288,13 @@ The daemon should show "orchestration.started" event when a project begins.
 **Solutions:**
 
 1. **Check escalation exists:**
+
    ```bash
    feud escalations
    ```
 
 2. **Resolve via CLI:**
+
    ```bash
    feud escalations --resolve <id> --decision 0 --rationale "Approved"
    ```
@@ -291,11 +308,12 @@ The daemon should show "orchestration.started" event when a project begins.
 **Solution:**
 
 Set the environment variable:
+
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Get an API key from https://console.anthropic.com/settings/keys
+Get an API key from <https://console.anthropic.com/settings/keys>
 
 ### "API key invalid"
 
@@ -303,11 +321,12 @@ Get an API key from https://console.anthropic.com/settings/keys
 
 **Solutions:**
 
-1. **Verify key at Anthropic Console:** https://console.anthropic.com
+1. **Verify key at Anthropic Console:** <https://console.anthropic.com>
 
 2. **Regenerate key** and update environment variable.
 
 3. **Check for extra whitespace:**
+
    ```bash
    echo "[$ANTHROPIC_API_KEY]"  # Should show no spaces
    ```
@@ -327,6 +346,7 @@ Get an API key from https://console.anthropic.com/settings/keys
    - Projects: Read and Write
 
 2. **Rate limiting:** Wait and retry:
+
    ```bash
    sleep 60
    ./scripts/setup_github_project.sh <owner> <repo>
@@ -339,11 +359,13 @@ Get an API key from https://console.anthropic.com/settings/keys
 **Solutions:**
 
 1. **Create fields:**
+
    ```bash
    python scripts/setup_github_fields.py --owner <owner> --project <number>
    ```
 
 2. **Check fields exist:**
+
    ```bash
    python scripts/get_field_ids.py --owner <owner> --project <number>
    ```
@@ -355,11 +377,13 @@ Get an API key from https://console.anthropic.com/settings/keys
 **Solutions:**
 
 1. **Check token has project access:**
+
    ```bash
    gh project list --owner <owner>
    ```
 
 2. **Verify project exists:**
+
    ```bash
    gh project view <number> --owner <owner>
    ```
@@ -370,7 +394,7 @@ Get an API key from https://console.anthropic.com/settings/keys
 
 If issues persist:
 
-1. **Check existing issues:** https://github.com/anthropics/feud/issues
+1. **Check existing issues:** <https://github.com/anthropics/feud/issues>
 
 2. **Report new issues** with:
    - `feud doctor` output
@@ -379,6 +403,7 @@ If issues persist:
    - Error messages
 
 3. **Debug mode:** Run with verbose logging:
+
    ```bash
    export FEUD_DEBUG=1
    uv run feud daemon

@@ -7,21 +7,21 @@ queues, CI/CD integration, and adversary batching.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, List, Literal, Any
-
+from typing import Any, Literal, Optional
 
 # =============================================================================
 # QUEUE STRUCTURES
 # =============================================================================
 
+
 @dataclass
 class BuildQueueItem:
     step_id: str
     component: str
-    dependencies: List[str]  # Step IDs that must complete review first
+    dependencies: list[str]  # Step IDs that must complete review first
     status: Literal["pending", "in_progress", "committed", "ci_passed", "reviewed"]
-    assigned_at: Optional[datetime]
-    commit_hash: Optional[str]
+    assigned_at: datetime | None
+    commit_hash: str | None
     ci_results: Optional["CIResults"]  # Results from hooks/runners
 
 
@@ -33,26 +33,29 @@ class ReviewQueueItem:
     status: Literal["pending", "batched", "in_progress", "complete"]
     ci_results: "CIResults"  # Must have CI results before review
     findings: Optional["AdversaryFindings"]
-    batch_id: Optional[str]  # If part of a batch
+    batch_id: str | None  # If part of a batch
 
 
 @dataclass
 class ReviewBatch:
     """Batch of steps to review together for cost efficiency"""
+
     batch_id: str
-    step_ids: List[str]
+    step_ids: list[str]
     created_at: datetime
     status: Literal["accumulating", "ready", "in_progress", "complete"]
-    combined_context: Optional[str]  # Merged context for batch review
+    combined_context: str | None  # Merged context for batch review
 
 
 # =============================================================================
 # CI/CD RESULTS
 # =============================================================================
 
+
 @dataclass
 class CIResults:
     """Results from commit hooks and test runners"""
+
     commit_hash: str
     timestamp: datetime
 
@@ -60,7 +63,7 @@ class CIResults:
     lint_passed: bool
     type_check_passed: bool
     format_passed: bool
-    pre_commit_errors: List[str]
+    pre_commit_errors: list[str]
 
     # Post-commit runner results
     unit_tests: "TestResults"
@@ -79,13 +82,14 @@ class CIResults:
 @dataclass
 class PreCommitResults:
     passed: bool
-    blocking_failure: Optional[str]
+    blocking_failure: str | None
     results: dict
 
 
 # =============================================================================
 # CI MANAGER
 # =============================================================================
+
 
 class CIManager:
     """Manages CI/CD hooks and collects results"""
@@ -106,16 +110,12 @@ class CIManager:
 
                 if hook.blocking and not result.passed:
                     return PreCommitResults(
-                        passed=False,
-                        blocking_failure=hook.name,
-                        results=results
+                        passed=False, blocking_failure=hook.name, results=results
                     )
             except TimeoutError:
                 if hook.blocking:
                     return PreCommitResults(
-                        passed=False,
-                        blocking_failure=f"{hook.name} (timeout)",
-                        results=results
+                        passed=False, blocking_failure=f"{hook.name} (timeout)", results=results
                     )
 
         return PreCommitResults(passed=True, blocking_failure=None, results=results)
@@ -172,11 +172,12 @@ class CIManager:
 # WORK SCHEDULER
 # =============================================================================
 
+
 class WorkScheduler:
     def __init__(self, build_plan: "BuildPlan", ci_config: "CIConfig"):
         self.plan = build_plan
-        self.build_queue: List[BuildQueueItem] = []
-        self.review_queue: List[ReviewQueueItem] = []
+        self.build_queue: list[BuildQueueItem] = []
+        self.review_queue: list[ReviewQueueItem] = []
         self.builder_busy = False
         self.ci_manager = CIManager(ci_config)
         self.batcher = AdversaryBatcher(build_plan)
@@ -203,15 +204,17 @@ class WorkScheduler:
         if ci_results.all_blocking_passed:
             item.status = "ci_passed"
             # Add to review queue with CI results
-            self.review_queue.append(ReviewQueueItem(
-                step_id=step_id,
-                commit_hash=commit_hash,
-                queued_at=datetime.now(),
-                status="pending",
-                ci_results=ci_results,
-                findings=None,
-                batch_id=None
-            ))
+            self.review_queue.append(
+                ReviewQueueItem(
+                    step_id=step_id,
+                    commit_hash=commit_hash,
+                    queued_at=datetime.now(),
+                    status="pending",
+                    ci_results=ci_results,
+                    findings=None,
+                    batch_id=None,
+                )
+            )
         else:
             # CI failed - generate feedback, don't queue for review
             await self._handle_ci_failure(step_id, ci_results)
@@ -254,7 +257,7 @@ class WorkScheduler:
             item.status = "complete"
             await self._process_findings(step_id, findings)
 
-    def get_eligible_step(self) -> Optional[BuildQueueItem]:
+    def get_eligible_step(self) -> BuildQueueItem | None:
         """Find next step the Builder can work on"""
         for item in self.build_queue:
             if item.status != "pending":
@@ -262,8 +265,7 @@ class WorkScheduler:
 
             # Check all dependencies are reviewed
             deps_satisfied = all(
-                self.get_step_status(dep) == "reviewed"
-                for dep in item.dependencies
+                self.get_step_status(dep) == "reviewed" for dep in item.dependencies
             )
 
             if deps_satisfied:
@@ -307,7 +309,7 @@ class WorkScheduler:
         """Get status of a step"""
         return self.get_build_item(step_id).status
 
-    def get_next_review(self) -> Optional[ReviewQueueItem]:
+    def get_next_review(self) -> ReviewQueueItem | None:
         """Get next item ready for review"""
         for item in self.review_queue:
             if item.status == "pending":
@@ -338,14 +340,15 @@ class WorkScheduler:
 @dataclass
 class BatchingConfig:
     """Configuration for adversary review batching"""
+
     # Core parameters
-    max_batch_size: int = 3          # Conservative: start small
+    max_batch_size: int = 3  # Conservative: start small
     batch_timeout_seconds: int = 300  # 5 minutes before forcing batch
-    min_batch_for_savings: int = 2    # Need at least 2 items to batch
+    min_batch_for_savings: int = 2  # Need at least 2 items to batch
 
     # Bypass conditions
-    critical_path_bypass: bool = True   # Don't batch if blocking dependencies
-    high_complexity_bypass: bool = True # Don't batch steps with >500 LOC
+    critical_path_bypass: bool = True  # Don't batch if blocking dependencies
+    high_complexity_bypass: bool = True  # Don't batch steps with >500 LOC
     different_component_bypass: bool = False  # Can batch across components
 
     # Context limits
@@ -355,11 +358,11 @@ class BatchingConfig:
 class AdversaryBatcher:
     """Manages batching of adversary reviews for cost efficiency"""
 
-    def __init__(self, build_plan: "BuildPlan", config: Optional[BatchingConfig] = None):
+    def __init__(self, build_plan: "BuildPlan", config: BatchingConfig | None = None):
         self.build_plan = build_plan
         self.config = config or BatchingConfig()
-        self.current_batch: Optional[ReviewBatch] = None
-        self.build_queue: List[BuildQueueItem] = []  # Reference to build queue
+        self.current_batch: ReviewBatch | None = None
+        self.build_queue: list[BuildQueueItem] = []  # Reference to build queue
 
     def should_batch(self, item: ReviewQueueItem) -> bool:
         """Determine if item should be batched based on configured rules"""
@@ -400,7 +403,7 @@ class AdversaryBatcher:
         # Would parse diff from ci_results
         return 100  # Placeholder
 
-    def _estimate_batch_tokens(self, step_ids: List[str]) -> int:
+    def _estimate_batch_tokens(self, step_ids: list[str]) -> int:
         """Estimate total tokens for batched review"""
         # Base: system prompt + canonical spec
         base_tokens = 20000
@@ -408,7 +411,7 @@ class AdversaryBatcher:
         per_step_tokens = 5000
         return base_tokens + (len(step_ids) * per_step_tokens)
 
-    def add_to_batch(self, item: ReviewQueueItem) -> Optional[ReviewBatch]:
+    def add_to_batch(self, item: ReviewQueueItem) -> ReviewBatch | None:
         """Add item to batch, return batch if ready to process"""
         if self.current_batch is None:
             self.current_batch = ReviewBatch(
@@ -416,7 +419,7 @@ class AdversaryBatcher:
                 step_ids=[item.step_id],
                 created_at=datetime.now(),
                 status="accumulating",
-                combined_context=None
+                combined_context=None,
             )
         else:
             self.current_batch.step_ids.append(item.step_id)
@@ -430,7 +433,7 @@ class AdversaryBatcher:
 
         return None
 
-    def check_timeout(self) -> Optional[ReviewBatch]:
+    def check_timeout(self) -> ReviewBatch | None:
         """Check if current batch has timed out"""
         if self.current_batch is None:
             return None
@@ -445,7 +448,7 @@ class AdversaryBatcher:
 
         return None
 
-    def prepare_batch_context(self, batch: ReviewBatch, items: List[ReviewQueueItem]) -> str:
+    def prepare_batch_context(self, batch: ReviewBatch, items: list[ReviewQueueItem]) -> str:
         """Prepare combined context for batch review"""
         context_parts = []
 
@@ -467,13 +470,16 @@ class AdversaryBatcher:
 class BuildPlan:
     pass
 
+
 class CIConfig:
-    pre_commit_hooks: List[Any]
-    post_commit_runners: List[Any]
+    pre_commit_hooks: list[Any]
+    post_commit_runners: list[Any]
     coverage_requirements: Any
+
 
 class AdversaryFindings:
     pass
+
 
 class CodeAdversaryAgent:
     def __init__(self, model: str):
@@ -482,8 +488,10 @@ class CodeAdversaryAgent:
     async def evaluate_batch(self, context: str) -> dict:
         pass
 
+
 class TestResults:
     pass
+
 
 class SecurityResults:
     pass

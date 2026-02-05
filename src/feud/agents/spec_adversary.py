@@ -5,12 +5,10 @@ The Spec Adversary is an ephemeral agent that evaluates proposed
 specification changes against the canonical specification.
 """
 
-import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
-from feud.agents.base import EphemeralAgent, AgentError, AgentMetrics
+from feud.agents.base import AgentError, AgentMetrics, EphemeralAgent
 from feud.core.models import (
     Escalation,
     EscalationOption,
@@ -19,13 +17,13 @@ from feud.core.models import (
     SpecAdversaryContext,
     SpecAdversaryOutput,
     SpecChangeDecision,
-    SpecChangeProposal,
 )
 
 
 @dataclass
 class SpecEvaluationResult:
     """Result of spec adversary evaluation."""
+
     output: SpecAdversaryOutput
     metrics: AgentMetrics
 
@@ -134,7 +132,7 @@ Be rigorous. The Builder may try to "improve" requirements in ways that deviate 
 ```
 {change.proposed_text}
 ```
-- Rationale: {change.rationale or 'None provided'}
+- Rationale: {change.rationale or "None provided"}
 """)
 
         return f"""Evaluate the following proposed specification changes.
@@ -200,11 +198,13 @@ Respond ONLY with the JSON object."""
             elif decision_str == "escalate":
                 decision = SpecChangeDecision.ESCALATE
 
-            decisions.append((
-                d.get("change_id", ""),
-                decision,
-                d.get("reason"),
-            ))
+            decisions.append(
+                (
+                    d.get("change_id", ""),
+                    decision,
+                    d.get("reason"),
+                )
+            )
 
             # Update the original proposal with the decision
             for change in context.proposed_changes:
@@ -242,16 +242,18 @@ Respond ONLY with the JSON object."""
                 for i, opt in enumerate(e.get("options", ["Approve", "Reject"]))
             ]
 
-            escalations.append(Escalation(
-                id=f"ESC-{context.step_id}-{len(escalations)+1}",
-                type=esc_type,
-                urgency=urgency,
-                step_id=context.step_id,
-                created_at=datetime.now(),
-                context=f"Evaluating spec change: {e.get('change_id', '')}",
-                question=e.get("question", "How should this change be handled?"),
-                options=options,
-            ))
+            escalations.append(
+                Escalation(
+                    id=f"ESC-{context.step_id}-{len(escalations) + 1}",
+                    type=esc_type,
+                    urgency=urgency,
+                    step_id=context.step_id,
+                    created_at=datetime.now(),
+                    context=f"Evaluating spec change: {e.get('change_id', '')}",
+                    question=e.get("question", "How should this change be handled?"),
+                    options=options,
+                )
+            )
 
         return SpecEvaluationResult(
             output=SpecAdversaryOutput(

@@ -2,28 +2,18 @@
 
 import json
 import os
-import pytest
 import tempfile
-from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 from feud.cli import (
-    main,
-    init,
-    run,
-    status,
-    pause,
-    resume,
-    escalations,
-    doctor,
-    history,
-    metrics,
     _handle_daemon_message,
     _handle_escalation,
     _handle_step_complete,
+    main,
 )
 
 
@@ -92,7 +82,9 @@ class TestInitCommand:
             # Create a spec file
             Path("spec.md").write_text("# My Spec\n\nREQ-001: Test")
 
-            result = runner.invoke(main, ["--log-dir", "/tmp/feud-test-logs", "init", "--spec", "spec.md"])
+            result = runner.invoke(
+                main, ["--log-dir", "/tmp/feud-test-logs", "init", "--spec", "spec.md"]
+            )
 
             assert result.exit_code == 0
             assert Path(".feud/specs/canonical.md").exists()
@@ -212,12 +204,16 @@ name = "Test"
 orchestrator_repo = ".feud"
 project_repo = "."
 """)
-            Path(".feud/projects/test/state.json").write_text(json.dumps({
-                "phase": "building",
-                "steps_completed": 3,
-                "steps_total": 10,
-                "current_step": "step-004",
-            }))
+            Path(".feud/projects/test/state.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "building",
+                        "steps_completed": 3,
+                        "steps_total": 10,
+                        "current_step": "step-004",
+                    }
+                )
+            )
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(main, ["status"])
@@ -240,12 +236,18 @@ name = "Test"
 orchestrator_repo = ".feud"
 project_repo = "."
 """)
-            Path(".feud/projects/test/state.json").write_text(json.dumps({
-                "phase": "planning",
-            }))
+            Path(".feud/projects/test/state.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "planning",
+                    }
+                )
+            )
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
-                result = runner.invoke(main, ["--log-dir", "/tmp/feud-test-logs", "status", "--json"])
+                result = runner.invoke(
+                    main, ["--log-dir", "/tmp/feud-test-logs", "status", "--json"]
+                )
 
             assert result.exit_code == 0
             # Output contains the JSON state
@@ -456,14 +458,21 @@ project_repo = "."
 """)
             mock_dag = {
                 "nodes": [
-                    {"id": "node-1", "type": "build", "step_id": "step-1", "timestamp": "2026-01-21T10:00:00"},
+                    {
+                        "id": "node-1",
+                        "type": "build",
+                        "step_id": "step-1",
+                        "timestamp": "2026-01-21T10:00:00",
+                    },
                 ],
                 "edges": [],
             }
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 with patch("feud.core.history_manager.HistoryManager") as mock_mgr:
                     mock_mgr.return_value.export_dag.return_value = mock_dag
-                    result = runner.invoke(main, ["--log-dir", "/tmp/feud-test-logs", "history", "--format", "json"])
+                    result = runner.invoke(
+                        main, ["--log-dir", "/tmp/feud-test-logs", "history", "--format", "json"]
+                    )
 
             assert result.exit_code == 0
             # Output contains the JSON history
@@ -629,10 +638,14 @@ class TestDaemonMessageHandler:
     async def test_history_action(self, config, daemon_state):
         # Create history file
         history_file = config.orchestrator_repo / "projects" / "test-project" / "history.json"
-        history_file.write_text(json.dumps({
-            "nodes": [{"id": "n1", "type": "build"}],
-            "edges": [],
-        }))
+        history_file.write_text(
+            json.dumps(
+                {
+                    "nodes": [{"id": "n1", "type": "build"}],
+                    "edges": [],
+                }
+            )
+        )
 
         response = await _handle_daemon_message(
             {"action": "history"},

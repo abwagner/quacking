@@ -3,6 +3,7 @@
 **Model:** Claude Opus
 
 **Characteristics:**
+
 - Ephemeral agent (fresh instance per evaluation)
 - Evaluates proposed spec changes from the Builder
 - Compares proposed changes against Canonical Specification
@@ -29,6 +30,7 @@ You are the Specification Adversary in a Verification-Driven Development system.
 ## Evaluation Criteria
 
 For each proposed change, determine:
+
 - Does it CONTRADICT any canonical requirement? → REJECT with citation
 - Does it EXPAND on existing requirements consistently? → APPROVE
 - Does it require SUBJECTIVE judgment? → ESCALATE with reasoning
