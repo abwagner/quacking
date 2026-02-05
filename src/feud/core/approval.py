@@ -9,13 +9,13 @@ Provides:
 """
 
 import asyncio
+import json
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional
-import json
 
 from feud.core.logging import get_logger
 
@@ -24,6 +24,7 @@ logger = get_logger(__name__)
 
 class ApprovalMode(Enum):
     """When to require approval for API requests."""
+
     NEVER = "never"  # No approval required (fully automated)
     ALWAYS = "always"  # Every request requires approval
     THRESHOLD = "threshold"  # Only when tokens exceed threshold
@@ -31,6 +32,7 @@ class ApprovalMode(Enum):
 
 class ApprovalStatus(Enum):
     """Status of a pending approval request."""
+
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
@@ -40,6 +42,7 @@ class ApprovalStatus(Enum):
 @dataclass
 class TokenEstimate:
     """Estimated token counts for a pending request."""
+
     input_tokens: int
     cached_tokens: int = 0  # Tokens that may come from cache
     estimated_output_tokens: int = 0  # Based on max_tokens setting
@@ -54,10 +57,11 @@ class TokenEstimate:
 @dataclass
 class PendingRequest:
     """A request awaiting approval."""
+
     id: str
     agent_type: str
-    step_id: Optional[str]
-    phase: Optional[str]
+    step_id: str | None
+    phase: str | None
     model: str
     system_prompt_preview: str  # First 200 chars
     user_message_preview: str  # First 500 chars
@@ -66,9 +70,9 @@ class PendingRequest:
     messages_count: int  # Number of messages in conversation
     created_at: datetime
     status: ApprovalStatus = ApprovalStatus.PENDING
-    resolved_at: Optional[datetime] = None
-    resolved_by: Optional[str] = None  # "cli", "gui", "auto"
-    rejection_reason: Optional[str] = None
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None  # "cli", "gui", "auto"
+    rejection_reason: str | None = None
 
     def to_dict(self) -> dict:
         """Convert to dictionary for JSON serialization."""
@@ -99,10 +103,11 @@ class PendingRequest:
 @dataclass
 class RequestHistoryEntry:
     """A completed request in the history."""
+
     id: str
     agent_type: str
-    step_id: Optional[str]
-    phase: Optional[str]
+    step_id: str | None
+    phase: str | None
     model: str
     input_tokens: int
     output_tokens: int
@@ -112,8 +117,8 @@ class RequestHistoryEntry:
     timestamp: datetime
     duration_seconds: float
     success: bool
-    error: Optional[str] = None
-    approval_id: Optional[str] = None  # Links to the approval that allowed this
+    error: str | None = None
+    approval_id: str | None = None  # Links to the approval that allowed this
 
     def to_dict(self) -> dict:
         """Convert to dictionary for JSON serialization."""
@@ -148,9 +153,9 @@ class ApprovalManager:
         self,
         mode: ApprovalMode = ApprovalMode.THRESHOLD,
         token_threshold: int = 10000,
-        history_file: Optional[Path] = None,
-        on_approval_needed: Optional[Callable[[PendingRequest], None]] = None,
-        on_approval_persisted: Optional[Callable[[PendingRequest], None]] = None,
+        history_file: Path | None = None,
+        on_approval_needed: Callable[[PendingRequest], None] | None = None,
+        on_approval_persisted: Callable[[PendingRequest], None] | None = None,
     ):
         """
         Initialize the approval manager.
@@ -209,6 +214,7 @@ class ApprovalManager:
         Returns:
             TokenEstimate with counts and cost
         """
+
         # Simple estimation: ~4 characters per token
         # This is a rough approximation - could use tiktoken for accuracy
         def estimate_chars(text: str) -> int:
@@ -222,16 +228,14 @@ class ApprovalManager:
             return len(text) if text else 0
 
         system_chars = estimate_chars(system_prompt)
-        message_chars = sum(
-            estimate_chars(m.get("content", ""))
-            for m in messages
-        )
+        message_chars = sum(estimate_chars(m.get("content", "")) for m in messages)
 
         total_chars = system_chars + message_chars
         estimated_input = total_chars // 4  # Rough: 4 chars per token
 
         # Estimate cost based on model
         from feud.core.config import get_model_pricing
+
         pricing = get_model_pricing(model)
         input_cost = (estimated_input / 1_000_000) * pricing["input"]
         output_cost = (max_tokens / 1_000_000) * pricing["output"]
@@ -259,9 +263,9 @@ class ApprovalManager:
         system_prompt: str,
         messages: list[dict],
         token_estimate: TokenEstimate,
-        step_id: Optional[str] = None,
-        phase: Optional[str] = None,
-    ) -> tuple[bool, Optional[str]]:
+        step_id: str | None = None,
+        phase: str | None = None,
+    ) -> tuple[bool, str | None]:
         """
         Request approval for an API call. Waits indefinitely until approved or rejected.
 
@@ -287,7 +291,9 @@ class ApprovalManager:
             message_content = message_content[0].get("text", "") if message_content else ""
 
         # Get system prompt preview
-        system_preview = system_prompt[:200] if isinstance(system_prompt, str) else str(system_prompt)[:200]
+        system_preview = (
+            system_prompt[:200] if isinstance(system_prompt, str) else str(system_prompt)[:200]
+        )
 
         pending = PendingRequest(
             id=request_id,
@@ -296,7 +302,8 @@ class ApprovalManager:
             phase=phase,
             model=model,
             system_prompt_preview=system_preview + ("..." if len(system_prompt) > 200 else ""),
-            user_message_preview=message_content[:500] + ("..." if len(message_content) > 500 else ""),
+            user_message_preview=message_content[:500]
+            + ("..." if len(message_content) > 500 else ""),
             full_user_message=message_content,
             token_estimate=token_estimate,
             messages_count=len(messages),
@@ -369,10 +376,7 @@ class ApprovalManager:
         return True
 
     def reject(
-        self,
-        request_id: str,
-        reason: str = "Rejected by user",
-        resolved_by: str = "unknown"
+        self, request_id: str, reason: str = "Rejected by user", resolved_by: str = "unknown"
     ) -> bool:
         """
         Reject a pending request.
@@ -410,12 +414,9 @@ class ApprovalManager:
 
     def get_pending(self) -> list[PendingRequest]:
         """Get all pending approval requests."""
-        return [
-            p for p in self._pending.values()
-            if p.status == ApprovalStatus.PENDING
-        ]
+        return [p for p in self._pending.values() if p.status == ApprovalStatus.PENDING]
 
-    def get_pending_by_id(self, request_id: str) -> Optional[PendingRequest]:
+    def get_pending_by_id(self, request_id: str) -> PendingRequest | None:
         """Get a specific pending request."""
         return self._pending.get(request_id)
 
@@ -453,7 +454,9 @@ class ApprovalManager:
             full_user_message=pending_data.get("full_user_message", ""),
             token_estimate=token_estimate,
             messages_count=pending_data.get("messages_count", 0),
-            created_at=datetime.fromisoformat(pending_data["created_at"]) if pending_data.get("created_at") else datetime.now(),
+            created_at=datetime.fromisoformat(pending_data["created_at"])
+            if pending_data.get("created_at")
+            else datetime.now(),
         )
 
         self._pending[request_id] = pending
@@ -474,10 +477,10 @@ class ApprovalManager:
         cost: float,
         duration_seconds: float,
         success: bool,
-        step_id: Optional[str] = None,
-        phase: Optional[str] = None,
-        error: Optional[str] = None,
-        approval_id: Optional[str] = None,
+        step_id: str | None = None,
+        phase: str | None = None,
+        error: str | None = None,
+        approval_id: str | None = None,
     ) -> RequestHistoryEntry:
         """
         Record a completed request in history.
@@ -511,7 +514,7 @@ class ApprovalManager:
 
         # Trim history if needed
         if len(self._history) > self._max_history:
-            self._history = self._history[:self._max_history]
+            self._history = self._history[: self._max_history]
 
         # Update stats
         self._total_input_tokens += input_tokens
@@ -613,10 +616,10 @@ class ApprovalManager:
 
 
 # Global approval manager instance (set by orchestrator)
-_approval_manager: Optional[ApprovalManager] = None
+_approval_manager: ApprovalManager | None = None
 
 
-def get_approval_manager() -> Optional[ApprovalManager]:
+def get_approval_manager() -> ApprovalManager | None:
     """Get the global approval manager."""
     return _approval_manager
 

@@ -5,26 +5,23 @@ These tests verify end-to-end batch submission, polling, recovery after
 daemon restart, and timeout handling with mocked Anthropic API.
 """
 
-import asyncio
-import pytest
 import tempfile
-from datetime import datetime
 from pathlib import Path
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from feud.core.batch_api import (
-    BatchAPIClient,
-    BatchRequest,
-    BatchResult,
     Batch,
+    BatchAPIClient,
+    BatchResult,
     BatchStatus,
-    PendingBatchInfo,
 )
-
 
 # =============================================================================
 # Fixtures
 # =============================================================================
+
 
 @pytest.fixture
 def batch_storage_dir():
@@ -36,8 +33,10 @@ def batch_storage_dir():
 @pytest.fixture
 def mock_anthropic_batches():
     """Mock Anthropic batch API at the client level."""
-    with patch("feud.core.batch_api.anthropic.Anthropic") as mock_sync_cls, \
-         patch("feud.core.batch_api.anthropic.AsyncAnthropic") as mock_async_cls:
+    with (
+        patch("feud.core.batch_api.anthropic.Anthropic") as mock_sync_cls,
+        patch("feud.core.batch_api.anthropic.AsyncAnthropic") as mock_async_cls,
+    ):
         # Setup sync client mock
         mock_sync_client = MagicMock()
         mock_sync_cls.return_value = mock_sync_client
@@ -66,6 +65,7 @@ def batch_client(mock_anthropic_batches, batch_storage_dir):
 # =============================================================================
 # Mock Response Helpers
 # =============================================================================
+
 
 def mock_batch_submission(api_batch_id: str):
     """Create mock batch submission response."""
@@ -109,6 +109,7 @@ def mock_batch_result(custom_id: str, success: bool = True, error: str = None):
 # Integration Tests
 # =============================================================================
 
+
 class TestBatchEndToEnd:
     """End-to-end batch submission and polling tests."""
 
@@ -127,7 +128,9 @@ class TestBatchEndToEnd:
         assert batch_client.get_pending_count() == 1
 
         # Setup mock: submission returns batch ID
-        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_test123")
+        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission(
+            "msgbatch_test123"
+        )
 
         # Submit batch
         batch_id = await batch_client.submit_batch(
@@ -177,7 +180,9 @@ class TestBatchEndToEnd:
 
         # Setup mocks
         mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_multi")
-        mock_anthropic_batches["sync"].retrieve.return_value = mock_batch_status("ended", succeeded=3)
+        mock_anthropic_batches["sync"].retrieve.return_value = mock_batch_status(
+            "ended", succeeded=3
+        )
         mock_anthropic_batches["sync"].results.return_value = [
             mock_batch_result(f"req-{i:03d}", success=True) for i in range(3)
         ]
@@ -210,7 +215,9 @@ class TestBatchRecovery:
             max_tokens=100,
         )
 
-        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_persist")
+        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission(
+            "msgbatch_persist"
+        )
 
         batch_id = await client1.submit_batch(
             step_id="step-001",
@@ -242,7 +249,9 @@ class TestBatchRecovery:
             max_tokens=100,
         )
 
-        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_recover")
+        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission(
+            "msgbatch_recover"
+        )
 
         await client1.submit_batch(
             step_id="step-001",
@@ -262,7 +271,9 @@ class TestBatchRecovery:
         assert pending[0].step_id == "step-001"
 
         # Now batch is complete on Anthropic's side
-        mock_anthropic_batches["sync"].retrieve.return_value = mock_batch_status("ended", succeeded=1)
+        mock_anthropic_batches["sync"].retrieve.return_value = mock_batch_status(
+            "ended", succeeded=1
+        )
         mock_anthropic_batches["sync"].results.return_value = [
             mock_batch_result("req-001", success=True),
         ]
@@ -300,7 +311,9 @@ class TestBatchRecovery:
         client2 = BatchAPIClient(api_key="test-key", storage_dir=batch_storage_dir)
 
         # Recover batch
-        mock_anthropic_batches["sync"].retrieve.return_value = mock_batch_status("ended", succeeded=1)
+        mock_anthropic_batches["sync"].retrieve.return_value = mock_batch_status(
+            "ended", succeeded=1
+        )
         mock_anthropic_batches["sync"].results.return_value = [
             mock_batch_result("req-001", success=True),
         ]
@@ -309,13 +322,17 @@ class TestBatchRecovery:
         await client2.recover_batch(pending[0].api_batch_id)
 
         # Cache result for step
-        client2.cache_recovered_result("step-001", "execute", BatchResult(
-            custom_id="req-001",
-            success=True,
-            content="Recovered content",
-            input_tokens=100,
-            output_tokens=50,
-        ))
+        client2.cache_recovered_result(
+            "step-001",
+            "execute",
+            BatchResult(
+                custom_id="req-001",
+                success=True,
+                content="Recovered content",
+                input_tokens=100,
+                output_tokens=50,
+            ),
+        )
 
         # Verify cached result retrievable
         cached = client2.get_recovered_result("step-001", "execute")
@@ -338,7 +355,9 @@ class TestBatchTimeout:
             max_tokens=100,
         )
 
-        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_timeout")
+        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission(
+            "msgbatch_timeout"
+        )
 
         batch_id = await batch_client.submit_batch(
             step_id="step-001",
@@ -369,7 +388,9 @@ class TestBatchTimeout:
             max_tokens=100,
         )
 
-        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_pending")
+        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission(
+            "msgbatch_pending"
+        )
 
         batch_id = await batch_client.submit_batch(
             step_id="step-001",
@@ -478,7 +499,9 @@ class TestBatchPollingProgress:
             max_tokens=100,
         )
 
-        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission("msgbatch_progress")
+        mock_anthropic_batches["sync"].create.return_value = mock_batch_submission(
+            "msgbatch_progress"
+        )
 
         batch_id = await batch_client.submit_batch()
 

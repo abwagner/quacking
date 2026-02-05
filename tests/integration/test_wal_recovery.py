@@ -7,31 +7,25 @@ These tests verify end-to-end crash recovery scenarios:
 - Build plan persistence and resume
 """
 
-import asyncio
-import pytest
 import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from feud.core.config import FeudConfig, ModelConfig
-from feud.core.orchestrator import VDDOrchestrator, ProjectResult
-from feud.core.persistence import PersistentOrchestrator, WriteAheadLog, WALEntry
 from feud.core.models import (
     BuildPlan,
     BuildStep,
-    CIConfig,
-    CoverageRequirements,
 )
-from feud.agents.planning import PlanningResult
-from feud.agents.builder import BuilderStepResult, FileChange
-from feud.agents.base import AgentMetrics
-
+from feud.core.orchestrator import VDDOrchestrator
+from feud.core.persistence import PersistentOrchestrator
 
 # =============================================================================
 # Fixtures
 # =============================================================================
+
 
 @pytest.fixture
 def temp_dirs():
@@ -139,6 +133,7 @@ def sample_build_plan():
 # =============================================================================
 # WAL Crash Detection Tests
 # =============================================================================
+
 
 class TestWALCrashDetection:
     """Tests for detecting crashes via pending WAL operations."""
@@ -251,6 +246,7 @@ class TestWALCrashDetection:
 # Agent State Recovery Tests
 # =============================================================================
 
+
 class TestAgentStateRecovery:
     """Tests for recovering agent conversation state from WAL."""
 
@@ -322,6 +318,7 @@ class TestAgentStateRecovery:
 # Build Plan Persistence Tests
 # =============================================================================
 
+
 class TestBuildPlanPersistence:
     """Tests for build plan save/load across restarts."""
 
@@ -368,6 +365,7 @@ class TestBuildPlanPersistence:
 # Orchestrator WAL Integration Tests
 # =============================================================================
 
+
 class TestOrchestratorWALIntegration:
     """Tests for orchestrator's use of WAL during build operations."""
 
@@ -378,7 +376,7 @@ class TestOrchestratorWALIntegration:
 
         # Verify persistence is initialized
         assert orchestrator.persistence is not None
-        assert hasattr(orchestrator.persistence, 'wal')
+        assert hasattr(orchestrator.persistence, "wal")
 
         # WAL should be empty on fresh orchestrator
         assert orchestrator.persistence.should_recover() is False
@@ -443,6 +441,7 @@ class TestOrchestratorWALIntegration:
 # =============================================================================
 # Full Recovery Flow Tests
 # =============================================================================
+
 
 class TestFullRecoveryFlow:
     """End-to-end tests for crash and recovery scenarios."""
@@ -540,6 +539,7 @@ class TestFullRecoveryFlow:
 # =============================================================================
 # WAL Durability Under Concurrent Access
 # =============================================================================
+
 
 class TestWALDurability:
     """Tests for WAL file durability and consistency."""

@@ -5,8 +5,9 @@ These tests verify dependency resolution, parallel execution eligibility,
 step failures with retries, and maximum retry limit handling.
 """
 
-import pytest
 from datetime import datetime
+
+import pytest
 
 from feud.core.config import BatchingConfig
 from feud.core.models import (
@@ -18,10 +19,10 @@ from feud.core.models import (
 )
 from feud.core.work_scheduler import WorkScheduler
 
-
 # =============================================================================
 # Fixtures
 # =============================================================================
+
 
 @pytest.fixture
 def batching_config():
@@ -133,6 +134,7 @@ def complete_step_through_review(scheduler: WorkScheduler, step_id: str, ci_resu
 # Diamond Dependency Tests
 # =============================================================================
 
+
 class TestDiamondDependencies:
     """Tests for diamond dependency pattern A → {B, C} → D."""
 
@@ -219,6 +221,7 @@ class TestDiamondDependencies:
 # Parallel Eligibility Tests
 # =============================================================================
 
+
 class TestParallelEligibility:
     """Tests for detecting when multiple steps become eligible."""
 
@@ -276,6 +279,7 @@ class TestParallelEligibility:
 # =============================================================================
 # Step Failure and Retry Tests
 # =============================================================================
+
 
 class TestStepFailureAndRetry:
     """Tests for step failures and retry handling."""
@@ -364,6 +368,7 @@ class TestStepFailureAndRetry:
 # Maximum Retry Limit Tests
 # =============================================================================
 
+
 class TestMaximumRetryLimit:
     """Tests for maximum retry limit tracking."""
 
@@ -395,6 +400,7 @@ class TestMaximumRetryLimit:
 # =============================================================================
 # Builder Busy State Tests
 # =============================================================================
+
 
 class TestBuilderBusyState:
     """Tests for builder busy state management."""
@@ -441,6 +447,7 @@ class TestBuilderBusyState:
 # =============================================================================
 # State Consistency Tests
 # =============================================================================
+
 
 class TestStateConsistency:
     """Tests for scheduler state consistency."""

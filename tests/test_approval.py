@@ -1,20 +1,19 @@
 """Tests for Feud token approval system."""
 
 import asyncio
-import json
-import pytest
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+
+import pytest
 
 from feud.core.approval import (
+    ApprovalManager,
     ApprovalMode,
     ApprovalStatus,
-    TokenEstimate,
     PendingRequest,
     RequestHistoryEntry,
-    ApprovalManager,
+    TokenEstimate,
     get_approval_manager,
     set_approval_manager,
 )
@@ -645,6 +644,7 @@ class TestGlobalApprovalManager:
     def test_get_set_approval_manager(self):
         # Initially None
         from feud.core import approval
+
         original = approval._approval_manager
 
         try:

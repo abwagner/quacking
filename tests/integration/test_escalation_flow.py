@@ -9,7 +9,6 @@ These tests verify:
 """
 
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,6 @@ from feud.core.models import (
     EscalationType,
     EscalationUrgency,
 )
-
 
 # =============================================================================
 # Fixtures
@@ -426,12 +424,8 @@ class TestFileBasedResolution:
         create_high_urgency_escalation(handler, "step-003", standard_options)
 
         # Write response files for first two
-        (escalation_dir / f"{esc1.id}.response.json").write_text(
-            json.dumps({"decision": "yes"})
-        )
-        (escalation_dir / f"{esc2.id}.response.json").write_text(
-            json.dumps({"decision": "no"})
-        )
+        (escalation_dir / f"{esc1.id}.response.json").write_text(json.dumps({"decision": "yes"}))
+        (escalation_dir / f"{esc2.id}.response.json").write_text(json.dumps({"decision": "no"}))
 
         # Poll for responses
         resolved = handler.poll_for_responses()

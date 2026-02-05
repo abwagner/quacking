@@ -7,7 +7,6 @@ These tests verify end-to-end flows:
 - `feud escalations` resolving blocking escalations
 """
 
-import asyncio
 import json
 import tempfile
 from datetime import datetime
@@ -24,7 +23,6 @@ from feud.core.models import (
     EscalationType,
     EscalationUrgency,
 )
-
 
 # =============================================================================
 # Fixtures
@@ -111,13 +109,17 @@ class TestCLIStatusIntegration:
             setup_feud_project()
 
             # Write state file
-            Path(".feud/projects/test-project/state.json").write_text(json.dumps({
-                "phase": "building",
-                "steps_completed": 3,
-                "steps_total": 10,
-                "current_step": "step-004",
-                "pending_escalations": 0,
-            }))
+            Path(".feud/projects/test-project/state.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "building",
+                        "steps_completed": 3,
+                        "steps_total": 10,
+                        "current_step": "step-004",
+                        "pending_escalations": 0,
+                    }
+                )
+            )
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(main, ["status"])
@@ -135,12 +137,16 @@ class TestCLIStatusIntegration:
             setup_feud_project()
 
             # Write state with escalations
-            Path(".feud/projects/test-project/state.json").write_text(json.dumps({
-                "phase": "paused",
-                "steps_completed": 5,
-                "steps_total": 10,
-                "pending_escalations": 2,
-            }))
+            Path(".feud/projects/test-project/state.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "paused",
+                        "steps_completed": 5,
+                        "steps_total": 10,
+                        "pending_escalations": 2,
+                    }
+                )
+            )
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(main, ["status"])
@@ -155,16 +161,19 @@ class TestCLIStatusIntegration:
         with runner.isolated_filesystem():
             setup_feud_project()
 
-            Path(".feud/projects/test-project/state.json").write_text(json.dumps({
-                "phase": "reviewing",
-                "steps_completed": 7,
-                "steps_total": 10,
-            }))
+            Path(".feud/projects/test-project/state.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "reviewing",
+                        "steps_completed": 7,
+                        "steps_total": 10,
+                    }
+                )
+            )
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(
-                    main,
-                    ["--log-dir", "/tmp/feud-test-logs", "status", "--json"]
+                    main, ["--log-dir", "/tmp/feud-test-logs", "status", "--json"]
                 )
 
             assert result.exit_code == 0
@@ -189,22 +198,30 @@ class TestCLIStatusIntegration:
                 assert "planning" in result1.output.lower()
 
                 # Update state: building
-                Path(".feud/projects/test-project/state.json").write_text(json.dumps({
-                    "phase": "building",
-                    "steps_completed": 3,
-                    "steps_total": 10,
-                }))
+                Path(".feud/projects/test-project/state.json").write_text(
+                    json.dumps(
+                        {
+                            "phase": "building",
+                            "steps_completed": 3,
+                            "steps_total": 10,
+                        }
+                    )
+                )
 
                 result2 = runner.invoke(main, ["status"])
                 assert result2.exit_code == 0
                 assert "building" in result2.output.lower()
 
                 # Update state: complete
-                Path(".feud/projects/test-project/state.json").write_text(json.dumps({
-                    "phase": "complete",
-                    "steps_completed": 10,
-                    "steps_total": 10,
-                }))
+                Path(".feud/projects/test-project/state.json").write_text(
+                    json.dumps(
+                        {
+                            "phase": "complete",
+                            "steps_completed": 10,
+                            "steps_total": 10,
+                        }
+                    )
+                )
 
                 result3 = runner.invoke(main, ["status"])
                 assert result3.exit_code == 0
@@ -336,7 +353,11 @@ class TestCLIEscalationsIntegration:
                 )
 
             # Should fail or show error
-            assert result.exit_code != 0 or "invalid" in result.output.lower() or "error" in result.output.lower()
+            assert (
+                result.exit_code != 0
+                or "invalid" in result.output.lower()
+                or "error" in result.output.lower()
+            )
 
 
 # =============================================================================
