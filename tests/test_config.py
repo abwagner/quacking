@@ -8,6 +8,7 @@ import pytest
 from feud.core.config import (
     CLAUDE_HAIKU_4_5,
     CLAUDE_OPUS_4_5,
+    CLAUDE_OPUS_4_6,
     CLAUDE_SONNET_4_5,
     BatchingConfig,
     FeudConfig,
@@ -31,8 +32,8 @@ class TestFeudConfig:
 
         assert config.project_id == "test-project"
         # Default models per config.py ModelConfig
-        assert config.models.planning == CLAUDE_OPUS_4_5
-        assert config.models.builder == CLAUDE_OPUS_4_5
+        assert config.models.planning == CLAUDE_OPUS_4_6
+        assert config.models.builder == CLAUDE_OPUS_4_6
         assert config.models.adversary == CLAUDE_SONNET_4_5
 
     def test_custom_models(self):

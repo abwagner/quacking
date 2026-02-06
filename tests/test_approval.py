@@ -66,6 +66,7 @@ class TestPendingRequest:
             id="test-123",
             agent_type="builder",
             step_id="step-001",
+            project_id="test-project",
             phase="building",
             model="claude-opus-4-5",
             system_prompt_preview="You are a helpful...",
@@ -93,6 +94,7 @@ class TestPendingRequest:
             id="test-456",
             agent_type="planning",
             step_id=None,
+            project_id=None,
             phase=None,
             model="claude-sonnet-4-5",
             system_prompt_preview="System...",
@@ -246,8 +248,9 @@ class TestApprovalManager:
         )
 
         # Total chars ~3930, so ~983 tokens estimated
+        # realistic_output = min(max(estimated_input // 2, 1000), max_tokens) = 1000
         assert estimate.input_tokens > 0
-        assert estimate.estimated_output_tokens == 4096
+        assert estimate.estimated_output_tokens == 1000
         assert estimate.estimated_cost > 0
 
     def test_estimate_tokens_structured_content(self):
@@ -280,6 +283,7 @@ class TestApprovalManager:
             id="req-001",
             agent_type="builder",
             step_id="step-001",
+            project_id="test-project",
             phase="building",
             model="claude-opus-4-5",
             system_prompt_preview="System...",
@@ -312,6 +316,7 @@ class TestApprovalManager:
             id="req-002",
             agent_type="builder",
             step_id="step-001",
+            project_id="test-project",
             phase="building",
             model="claude-opus-4-5",
             system_prompt_preview="System...",
@@ -346,6 +351,7 @@ class TestApprovalManager:
                 id=f"req-{i}",
                 agent_type="builder",
                 step_id=f"step-{i}",
+                project_id="test-project",
                 phase="building",
                 model="claude-opus-4-5",
                 system_prompt_preview="System...",
@@ -370,6 +376,7 @@ class TestApprovalManager:
             id="req-find",
             agent_type="builder",
             step_id="step-001",
+            project_id="test-project",
             phase="building",
             model="claude-opus-4-5",
             system_prompt_preview="System...",

@@ -22,6 +22,7 @@ from rich.tree import Tree
 from feud.core.config import FeudConfig, load_config
 from feud.core.escalation_handler import EscalationHandler
 from feud.core.formula import FormulaError, FormulaManager
+from feud.core.git_manager import GitManager
 from feud.core.logging import configure_logging, get_logger
 from feud.core.models import Escalation
 from feud.core.orchestrator import OrchestratorError, ProjectResult, VDDOrchestrator
@@ -1662,6 +1663,8 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
                 on_step_complete=on_step_complete,
             )
             daemon_state["orchestrator"] = orchestrator
+            # Update project_folder to actual project path (for transcript lookup)
+            daemon_state["project_folder"] = str(orchestrator.proj_repo)
 
             console.print(f"[green]  Git repo initialized at: {orchestrator.proj_repo}[/green]")
 
@@ -1776,10 +1779,21 @@ async def _handle_daemon_message(
     project_dir = config.orchestrator_repo / "projects" / config.project_id
     orchestrator = daemon_state.get("orchestrator")
 
+    def get_github_url_for_project(folder: str | None) -> str | None:
+        """Get the GitHub URL for a project folder."""
+        if not folder:
+            return None
+        try:
+            git_mgr = GitManager(Path(folder))
+            return git_mgr.get_github_url()
+        except Exception:
+            return None
+
     if action == "status":
         # If orchestrator is running, get live status
         if orchestrator:
             state = orchestrator.get_state()
+            proj_folder = str(orchestrator.proj_repo)
             return {
                 "type": "status",
                 "data": {
@@ -1790,7 +1804,8 @@ async def _handle_daemon_message(
                     "pending_escalations": state.pending_escalations,
                     "builder_busy": state.builder_busy,
                     "project_name": daemon_state.get("project_name", config.project_id),
-                    "project_folder": str(orchestrator.proj_repo),
+                    "project_folder": proj_folder,
+                    "github_url": get_github_url_for_project(proj_folder),
                 },
             }
 
@@ -1814,6 +1829,7 @@ async def _handle_daemon_message(
             # Include project_folder from daemon_state if available
             if loaded_project_folder:
                 state_data["project_folder"] = loaded_project_folder
+                state_data["github_url"] = get_github_url_for_project(loaded_project_folder)
             return {"type": "status", "data": state_data}
 
         # If we have a loaded project with a build plan, construct status from that
@@ -1840,23 +1856,30 @@ async def _handle_daemon_message(
                             "builder_busy": False,
                             "project_name": daemon_state.get("project_name"),
                             "project_folder": loaded_project_folder,
+                            "github_url": get_github_url_for_project(loaded_project_folder),
                         },
                     }
                 except Exception:
                     pass
 
         # Return basic status with project info from daemon_state if available
-        status_data = {"phase": "not_started"}
+        status_data: dict[str, Any] = {"phase": "not_started"}
         if daemon_state.get("project_name"):
             status_data["project_name"] = daemon_state["project_name"]
         if loaded_project_folder:
             status_data["project_folder"] = loaded_project_folder
+            status_data["github_url"] = get_github_url_for_project(loaded_project_folder)
         return {"type": "status", "data": status_data}
 
     elif action == "start":
-        # Check if already running
-        if daemon_state.get("orchestrator_task"):
+        # Check if there's an ACTIVE orchestration task (not just stale state)
+        task = daemon_state.get("orchestrator_task")
+        if task and not task.done():
             return {"type": "error", "message": "Orchestration already running"}
+        # Clear stale task reference if it's done
+        if task and task.done():
+            daemon_state["orchestrator_task"] = None
+            daemon_state["orchestrator"] = None
 
         # Get spec content, project name, and folder
         spec_content = data.get("spec_content")
@@ -2122,8 +2145,13 @@ async def _handle_daemon_message(
 
     elif action == "resume_project":
         # Resume a project from saved build plan
-        if daemon_state.get("orchestrator_task"):
+        # Check if there's an ACTIVE orchestration task
+        task = daemon_state.get("orchestrator_task")
+        if task and not task.done():
             return {"type": "error", "message": "Orchestration already running"}
+        if task and task.done():
+            daemon_state["orchestrator_task"] = None
+            daemon_state["orchestrator"] = None
 
         resume_project_id = data.get("project_id")
         if not resume_project_id:
@@ -2185,16 +2213,20 @@ async def _handle_daemon_message(
 
     elif action == "load_project":
         # Load an existing project from a directory
-        if daemon_state.get("orchestrator_task"):
+        # Check if there's an ACTIVE orchestration task (not just stale state)
+        task = daemon_state.get("orchestrator_task")
+        if task and not task.done():
             return {"type": "error", "message": "Orchestration already running"}
+        # Clear stale task reference if it's done
+        if task and task.done():
+            daemon_state["orchestrator_task"] = None
+            daemon_state["orchestrator"] = None
 
         project_path = data.get("project_path")
         if not project_path:
             return {"type": "error", "message": "project_path required for load"}
 
         try:
-            from pathlib import Path
-
             proj_path = Path(project_path)
             if not proj_path.exists():
                 return {"type": "error", "message": f"Directory not found: {project_path}"}
@@ -2295,8 +2327,6 @@ async def _handle_daemon_message(
             return {"type": "project_info", "data": {"loaded": False}}
 
         # Check for spec and build plan files in project's .feud/ directory
-        from pathlib import Path
-
         project_data_dir: Path | None = Path(project_folder) / ".feud" if project_folder else None
 
         if project_data_dir and project_data_dir.exists():
@@ -2345,9 +2375,14 @@ async def _handle_daemon_message(
         # Start planning for the currently loaded project
         console.print("[cyan]Received start_planning request[/cyan]")
 
-        if daemon_state.get("orchestrator_task"):
+        # Check if there's an ACTIVE orchestration task
+        task = daemon_state.get("orchestrator_task")
+        if task and not task.done():
             console.print("[yellow]Orchestration already running[/yellow]")
             return {"type": "error", "message": "Orchestration already running"}
+        if task and task.done():
+            daemon_state["orchestrator_task"] = None
+            daemon_state["orchestrator"] = None
 
         project_name = daemon_state.get("project_name")
         project_folder = daemon_state.get("project_folder")
@@ -2357,8 +2392,6 @@ async def _handle_daemon_message(
             return {"type": "error", "message": "No project loaded"}
 
         # Find the spec file - check new location first, then old location for backwards compat
-        from pathlib import Path
-
         spec_path = None
 
         # New location: project_folder/.feud/canonical-spec.md
@@ -2451,6 +2484,21 @@ async def _handle_daemon_message(
         if not mgr:
             return {"type": "approval_pending", "data": []}
         pending_requests = mgr.get_pending()
+
+        # Filter to only show approvals for the current project
+        # This prevents stale approvals from deleted/other projects from appearing
+        current_project_id: str | None = None
+        if orchestrator:
+            current_project_id = orchestrator.project_id
+        else:
+            current_project_id = daemon_state.get("project_name")
+
+        # Only filter if we have a current project - otherwise show all approvals
+        # Use strict matching - only show approvals that explicitly match this project
+        # This filters out old approvals with project_id=None from previous runs
+        if current_project_id:
+            pending_requests = [p for p in pending_requests if p.project_id == current_project_id]
+
         return {
             "type": "approval_pending",
             "data": [p.to_dict() for p in pending_requests],
@@ -2551,6 +2599,144 @@ async def _handle_daemon_message(
             "data": {
                 "mode": mgr.mode.value,
                 "threshold": mgr.token_threshold,
+            },
+        }
+
+    elif action == "step_transcript":
+        # Get transcript entries for a specific step
+        step_id = data.get("step_id")
+        if not step_id:
+            return {"type": "error", "message": "step_id required"}
+
+        limit = data.get("limit", 20)
+        offset = data.get("offset", 0)
+
+        # Get transcripts from the orchestrator's proj_repo (where they're actually stored)
+        orchestrator = daemon_state.get("orchestrator")
+        if not orchestrator:
+            return {
+                "type": "step_transcript",
+                "data": {"step_id": step_id, "entries": [], "total": 0, "has_more": False},
+            }
+
+        from feud.core.transcript_parser import get_transcript_entries_for_step
+
+        transcripts_dir = orchestrator.feud_data_dir / "transcripts"
+        entries = get_transcript_entries_for_step(transcripts_dir, step_id)
+
+        # Paginate
+        total = len(entries)
+        paginated = entries[offset : offset + limit]
+
+        return {
+            "type": "step_transcript",
+            "data": {
+                "step_id": step_id,
+                "entries": [e.to_dict() for e in paginated],
+                "total": total,
+                "has_more": total > offset + limit,
+            },
+        }
+
+    elif action == "step_invocations":
+        # Get invocations (prompt/response pairs) for a specific step
+        step_id = data.get("step_id")
+        if not step_id:
+            return {"type": "error", "message": "step_id required"}
+
+        orchestrator = daemon_state.get("orchestrator")
+        if not orchestrator:
+            # Fallback: try to use project_folder from daemon_state
+            project_folder = daemon_state.get("project_folder")
+            if project_folder:
+                transcripts_dir = Path(project_folder) / ".feud" / "transcripts"
+                if transcripts_dir.exists():
+                    from feud.core.transcript_parser import get_invocations_for_step
+
+                    invocations = get_invocations_for_step(transcripts_dir, step_id)
+                    return {
+                        "type": "step_invocations",
+                        "data": {
+                            "step_id": step_id,
+                            "invocations": [inv.to_dict() for inv in invocations],
+                            "total": len(invocations),
+                        },
+                    }
+            return {
+                "type": "step_invocations",
+                "data": {"step_id": step_id, "invocations": [], "total": 0},
+            }
+
+        from feud.core.transcript_parser import get_invocations_for_step
+
+        transcripts_dir = orchestrator.feud_data_dir / "transcripts"
+        invocations = get_invocations_for_step(transcripts_dir, step_id)
+
+        return {
+            "type": "step_invocations",
+            "data": {
+                "step_id": step_id,
+                "invocations": [inv.to_dict() for inv in invocations],
+                "total": len(invocations),
+            },
+        }
+
+    elif action == "step_approvals":
+        # Get pending approvals, optionally filtered by step_id
+        from feud.core.approval import get_approval_manager
+
+        filter_step_id = data.get("step_id")
+
+        mgr = get_approval_manager()
+        if not mgr:
+            return {"type": "step_approvals", "data": []}
+
+        pending_approvals = mgr.get_pending()
+
+        # Filter to only show approvals for the current project
+        current_project_id: str | None = None
+        if orchestrator:
+            current_project_id = orchestrator.project_id
+        else:
+            current_project_id = daemon_state.get("project_name")
+
+        # Use strict matching - only show approvals that explicitly match this project
+        if current_project_id:
+            pending_approvals = [p for p in pending_approvals if p.project_id == current_project_id]
+
+        # Filter by step_id if provided
+        if filter_step_id:
+            pending_approvals = [p for p in pending_approvals if p.step_id == filter_step_id]
+
+        return {
+            "type": "step_approvals",
+            "data": [p.to_dict() for p in pending_approvals],
+        }
+
+    elif action == "activity_timeline":
+        # Get recent transcript activity for the activity timeline view
+        limit = data.get("limit", 30)
+
+        orchestrator = daemon_state.get("orchestrator")
+        if not orchestrator:
+            return {
+                "type": "activity_timeline",
+                "data": {"entries": [], "total": 0},
+            }
+
+        from feud.core.transcript_parser import get_all_transcript_entries
+
+        transcripts_dir = orchestrator.feud_data_dir / "transcripts"
+        entries = get_all_transcript_entries(transcripts_dir)
+
+        # Take most recent entries
+        recent = entries[:limit]
+
+        return {
+            "type": "activity_timeline",
+            "data": {
+                "entries": [e.to_dict() for e in recent],
+                "total": len(entries),
             },
         }
 

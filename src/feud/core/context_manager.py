@@ -16,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from feud.core.config import CLAUDE_OPUS_4_5, get_model_context_limit
+from feud.core.config import CLAUDE_OPUS_4_6, get_model_context_limit
 from feud.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -635,7 +635,7 @@ class ContextManager:
     def check_context_health(
         self,
         messages: list[dict[str, Any]],
-        model: str = CLAUDE_OPUS_4_5,
+        model: str = CLAUDE_OPUS_4_6,
         warning_threshold: float = 0.8,
         critical_threshold: float = 0.9,
     ) -> ContextHealth:

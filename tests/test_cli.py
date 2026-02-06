@@ -1,7 +1,6 @@
 """Tests for Feud CLI."""
 
 import json
-import os
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -129,10 +128,11 @@ project_repo = "."
 """)
             # Create a spec file so the API key check is reached
             Path(".feud/specs/canonical.md").write_text("# Test Spec\n")
-            # Ensure ANTHROPIC_API_KEY is not set (user might have it in their env)
-            env_without_key = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-            with patch.dict("os.environ", env_without_key, clear=True):
-                result = runner.invoke(main, ["run"])
+            # Mock get_api_key to return None (ensures no API key from ~/.feud)
+            # and ensure ANTHROPIC_API_KEY env var is empty
+            with patch("feud.core.auth.get_api_key", return_value=None):
+                with patch.dict("os.environ", {"ANTHROPIC_API_KEY": ""}, clear=False):
+                    result = runner.invoke(main, ["run"])
 
             assert result.exit_code == 1
             assert "ANTHROPIC_API_KEY" in result.output
@@ -677,7 +677,10 @@ class TestDaemonMessageHandler:
 
     @pytest.mark.asyncio
     async def test_start_already_running(self, config, daemon_state):
-        daemon_state["orchestrator_task"] = MagicMock()
+        # Create a mock task that reports as still running (.done() returns False)
+        mock_task = MagicMock()
+        mock_task.done.return_value = False
+        daemon_state["orchestrator_task"] = mock_task
 
         response = await _handle_daemon_message(
             {"action": "start", "spec_content": "# Test"},

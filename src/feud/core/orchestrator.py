@@ -35,9 +35,10 @@ from feud.core.models import (
     Finding,
     ProjectMetrics,
     SpecChangeProposal,
+    StepStatus,
 )
 from feud.core.persistence import PersistentOrchestrator
-from feud.core.work_scheduler import WorkScheduler
+from feud.core.work_scheduler import SchedulerError, WorkScheduler
 from feud.tracking.database import TrackingDatabase
 from feud.tracking.metrics import MetricsTracker
 
@@ -542,7 +543,7 @@ class VDDOrchestrator:
         self._logger.debug("wal_builder_step_start", step_id=step_id, wal_op_id=wal_op_id)
 
         # Set step context on builder for batch recovery tracking
-        self.builder_agent.set_step_context(step_id, phase="analyze")
+        self.builder_agent.set_step_context(step_id, phase="analyze", project_id=self.project_id)
 
         # Phase 1: Builder analyzes the step
         self.current_activity = "Analyzing step requirements..."
@@ -573,7 +574,9 @@ class VDDOrchestrator:
         sub_tasks: list[dict[str, Any]] = []
         if len(proposed_files) > 3 or complexity == "high":
             self.current_activity = "Planning sub-tasks for complex step..."
-            self.planning_agent.set_step_context(step_id, phase="plan_subtasks")
+            self.planning_agent.set_step_context(
+                step_id, phase="plan_subtasks", project_id=self.project_id
+            )
             log("Phase 2: Planner creating sub-tasks...")
             sub_tasks, planner_metrics = await self.planning_agent.create_sub_tasks(
                 step, analysis, max_files_per_task=3
@@ -605,7 +608,7 @@ class VDDOrchestrator:
         self.current_activity = f"Implementing code changes ({len(proposed_files)} files)..."
         self.current_sub_tasks[1]["status"] = "in_progress"
         self._persist_activity()  # Persist before long-running execution
-        self.builder_agent.set_step_context(step_id, phase="execute")
+        self.builder_agent.set_step_context(step_id, phase="execute", project_id=self.project_id)
         log(
             f"Phase 3: Builder executing {'with ' + str(len(sub_tasks)) + ' sub-tasks' if sub_tasks else 'directly'}..."
         )
@@ -1034,6 +1037,73 @@ class VDDOrchestrator:
                 # Clear the pending batch to avoid repeated failures
                 self._batch_client.clear_pending_batch(pending.api_batch_id)
 
+    def _restore_step_statuses_from_wal(self, log: Callable[[str], None]) -> int:
+        """
+        Restore scheduler step statuses from completed WAL operations.
+
+        Scans the WAL for completed builder_step_start and review_start operations
+        and updates the scheduler's step statuses accordingly.
+
+        Args:
+            log: Progress logging callback
+
+        Returns:
+            Number of steps restored
+        """
+        if self.scheduler is None:
+            return 0
+
+        # Read WAL entries to find completed steps
+        entries = self.persistence.wal.list_entries(limit=1000)
+
+        # Build a map of step_id -> completion info
+        # We need to track the latest status for each step
+        step_completions: dict[str, dict[str, Any]] = {}
+
+        for entry in entries:
+            if entry.operation == "builder_step_start" and entry.status == "complete":
+                step_id = entry.data.get("step_id")
+                if step_id and entry.result:
+                    step_completions[step_id] = {
+                        "commit_hash": entry.result.get("commit_hash"),
+                        "files_changed": entry.result.get("files_changed", []),
+                        "reviewed": False,
+                    }
+
+            elif entry.operation == "review_start" and entry.status == "complete":
+                step_id = entry.data.get("step_id")
+                if step_id and step_id in step_completions:
+                    step_completions[step_id]["reviewed"] = True
+                    if entry.result:
+                        step_completions[step_id]["verdict"] = entry.result.get("verdict")
+
+        # Apply to scheduler
+        restored_count = 0
+        for step_id, completion in step_completions.items():
+            try:
+                item = self.scheduler.get_build_item(step_id)
+
+                # Update the step status based on what was completed
+                if completion.get("reviewed"):
+                    item.status = StepStatus.REVIEWED
+                    log(f"  Restored {step_id}: REVIEWED")
+                elif completion.get("commit_hash"):
+                    # Step was committed but not yet reviewed
+                    item.status = StepStatus.CI_PASSED
+                    log(f"  Restored {step_id}: CI_PASSED (pending review)")
+
+                # Restore commit hash
+                if completion.get("commit_hash"):
+                    item.commit_hash = completion["commit_hash"]
+
+                restored_count += 1
+
+            except SchedulerError:
+                # Step not in current plan (might have been removed)
+                pass
+
+        return restored_count
+
     async def resume_from_plan(
         self, on_progress: Callable[[str], None] | None = None
     ) -> ProjectResult:
@@ -1075,8 +1145,14 @@ class VDDOrchestrator:
         if self.current_step_id:
             log(f"Restored activity: {self.current_activity} (step {self.current_step_id})")
 
-        # TODO: Restore step statuses from history/database
-        # For now, we start fresh but with the existing plan
+        # Restore step statuses from WAL (completed steps, reviewed steps)
+        restored_count = self._restore_step_statuses_from_wal(log)
+        if restored_count > 0:
+            log(f"Restored {restored_count} step status(es) from previous run")
+            # Update metrics to reflect restored progress
+            self.metrics.completed_steps = sum(
+                1 for item in self.scheduler.build_queue if item.status == StepStatus.REVIEWED
+            )
 
         self._phase = "building"
         log("Entering build loop...")

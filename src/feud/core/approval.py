@@ -62,6 +62,7 @@ class PendingRequest:
     id: str
     agent_type: str
     step_id: str | None
+    project_id: str | None
     phase: str | None
     model: str
     system_prompt_preview: str  # First 200 chars
@@ -81,6 +82,7 @@ class PendingRequest:
             "id": self.id,
             "agent_type": self.agent_type,
             "step_id": self.step_id,
+            "project_id": self.project_id,
             "phase": self.phase,
             "model": self.model,
             "system_prompt_preview": self.system_prompt_preview,
@@ -239,12 +241,16 @@ class ApprovalManager:
 
         pricing = get_model_pricing(model)
         input_cost = (estimated_input / 1_000_000) * pricing["input"]
-        output_cost = (max_tokens / 1_000_000) * pricing["output"]
+
+        # Use a realistic output estimate (typically ~25% of max_tokens, min 1000)
+        # Using max_tokens would vastly overestimate cost
+        realistic_output = min(max(estimated_input // 2, 1000), max_tokens)
+        output_cost = (realistic_output / 1_000_000) * pricing["output"]
 
         return TokenEstimate(
             input_tokens=estimated_input,
             cached_tokens=0,  # Can't know until after the call
-            estimated_output_tokens=max_tokens,
+            estimated_output_tokens=realistic_output,
             estimated_cost=input_cost + output_cost,
         )
 
@@ -266,6 +272,7 @@ class ApprovalManager:
         token_estimate: TokenEstimate,
         step_id: str | None = None,
         phase: str | None = None,
+        project_id: str | None = None,
     ) -> tuple[bool, str | None]:
         """
         Request approval for an API call. Waits indefinitely until approved or rejected.
@@ -278,6 +285,7 @@ class ApprovalManager:
             token_estimate: Estimated token counts
             step_id: Optional step ID
             phase: Optional phase
+            project_id: Optional project ID for filtering
 
         Returns:
             Tuple of (approved: bool, rejection_reason: Optional[str])
@@ -300,6 +308,7 @@ class ApprovalManager:
             id=request_id,
             agent_type=agent_type,
             step_id=step_id,
+            project_id=project_id,
             phase=phase,
             model=model,
             system_prompt_preview=system_preview + ("..." if len(system_prompt) > 200 else ""),
@@ -448,6 +457,7 @@ class ApprovalManager:
             id=request_id,
             agent_type=pending_data.get("agent_type", "unknown"),
             step_id=pending_data.get("step_id"),
+            project_id=pending_data.get("project_id"),
             phase=pending_data.get("phase"),
             model=pending_data.get("model", "unknown"),
             system_prompt_preview=pending_data.get("system_prompt_preview", ""),

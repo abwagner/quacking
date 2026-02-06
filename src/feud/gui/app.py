@@ -290,9 +290,9 @@ def render_sidebar() -> DaemonStatus:
             st.session_state.global_page = "All Projects"
             st.rerun()
 
-    # Auto-refresh
+    # Auto-refresh (enabled by default for live updates)
     st.sidebar.divider()
-    auto_refresh = st.sidebar.checkbox("Auto-refresh", value=False)
+    auto_refresh = st.sidebar.checkbox("Auto-refresh", value=True)
     refresh_interval = st.sidebar.slider("Interval (sec)", 2, 30, 5, disabled=not auto_refresh)
     st.session_state.auto_refresh = auto_refresh
     st.session_state.refresh_interval = refresh_interval
@@ -802,7 +802,7 @@ def render_project_dashboard(status: DaemonStatus) -> None:
     is_archived = st.session_state.get("viewing_archived", False)
 
     # Header
-    col1, col2 = st.columns([3, 1])
+    col1, col2, col3 = st.columns([3, 1, 0.5])
     with col1:
         st.title(f"📁 {project_id}")
     with col2:
@@ -821,10 +821,18 @@ def render_project_dashboard(status: DaemonStatus) -> None:
                 "failed": "❌ Failed",
             }.get(status.phase, status.phase)
             st.info(phase_badge)
+    with col3:
+        if st.button("🔄 Refresh", use_container_width=True):
+            st.rerun()
 
-    # Project folder location
-    if status.project_folder:
-        st.caption(f"📂 `{status.project_folder}`")
+    # Project folder and GitHub link
+    if status.project_folder or status.github_url:
+        info_parts = []
+        if status.project_folder:
+            info_parts.append(f"📂 `{status.project_folder}`")
+        if status.github_url:
+            info_parts.append(f"[🔗 GitHub]({status.github_url})")
+        st.caption(" | ".join(info_parts))
 
     # Progress bar
     if status.steps_total > 0:
@@ -979,6 +987,14 @@ def render_work_tree_summary(status: DaemonStatus) -> None:
         client = get_client()
         steps = client.get_progress()
 
+        # Get approval counts by step
+        all_approvals = client.get_pending_approvals()
+        approval_counts: dict[str, int] = {}
+        for appr in all_approvals:
+            sid = appr.get("step_id")
+            if sid:
+                approval_counts[sid] = approval_counts.get(sid, 0) + 1
+
         if not steps:
             # Show phase-appropriate message
             if status.phase == "planning":
@@ -1015,8 +1031,11 @@ def render_work_tree_summary(status: DaemonStatus) -> None:
             # Show in-progress steps with detail
             for step in in_progress[:2]:
                 icon = "🔨"
+                appr_count = approval_counts.get(step.step_id, 0)
+                appr_badge = f" 🎫{appr_count}" if appr_count else ""
                 with st.expander(
-                    f"{icon} **{step.step_id}**: {step.description[:40]}...", expanded=True
+                    f"{icon} **{step.step_id}**: {step.description[:40]}...{appr_badge}",
+                    expanded=True,
                 ):
                     component = getattr(step, "component", None)
                     current_activity = getattr(step, "current_activity", None)
@@ -1157,6 +1176,39 @@ def render_agent_activity_summary(status: DaemonStatus) -> None:
             unsafe_allow_html=True,
         )
 
+        # Recent activity timeline
+        st.markdown("**Recent Activity:**")
+        timeline_data = client.get_activity_timeline(limit=5)
+        entries = timeline_data.get("entries", [])
+
+        if entries:
+            for entry in entries:
+                agent = entry.get("agent_type", "?").upper()
+                direction = entry.get("direction", "?")
+                timestamp = entry.get("timestamp", "")
+                step_id = entry.get("step_id", "")
+                phase = entry.get("phase", "")
+                tokens = entry.get("tokens")
+
+                # Format time as just HH:MM:SS
+                time_str = timestamp[11:19] if len(timestamp) > 19 else timestamp
+
+                # Direction icon
+                dir_icon = "➡️" if "PROMPT" in direction else "⬅️"
+
+                # Build info parts
+                info = f"{dir_icon} {time_str} {agent}"
+                if phase:
+                    info += f" [{phase}]"
+                if step_id:
+                    info += f" - {step_id}"
+                if tokens:
+                    info += f" ({tokens:,} tok)"
+
+                st.caption(info)
+        else:
+            st.caption("No activity yet")
+
         st.markdown("---")
 
 
@@ -1221,6 +1273,89 @@ def render_project_controls(status: DaemonStatus) -> None:
 # =============================================================================
 
 
+def render_step_transcript(client: "FeudDaemonClient", step_id: str) -> None:
+    """Render the prompt/response transcript for a step, grouped by invocation."""
+    invocations_data = client.get_step_invocations(step_id)
+    invocations = invocations_data.get("invocations", [])
+    total = invocations_data.get("total", 0)
+
+    st.markdown("### 💬 Invocations")
+
+    if not invocations:
+        st.caption("No invocations for this step yet.")
+        return
+
+    st.caption(f"{total} invocation(s)")
+
+    for i, inv in enumerate(invocations):
+        agent_type = inv.get("agent_type", "unknown").upper()
+        phase = inv.get("phase", "")
+        started_at = inv.get("started_at", "")[:19]
+        duration = inv.get("duration_seconds")
+        total_tokens = inv.get("total_tokens", 0)
+        prompt = inv.get("prompt", {})
+        response = inv.get("response")
+
+        # Format duration
+        duration_str = ""
+        if duration:
+            if duration >= 60:
+                mins = int(duration // 60)
+                secs = int(duration % 60)
+                duration_str = f" ({mins}m {secs}s)"
+            else:
+                duration_str = f" ({duration:.1f}s)"
+
+        # Format tokens
+        tokens_str = f" [{total_tokens:,} tokens]" if total_tokens else ""
+
+        # Phase badge
+        phase_str = f" [{phase}]" if phase else ""
+
+        # Invocation header
+        header = f"🔄 {agent_type}{phase_str} - {started_at}{duration_str}{tokens_str}"
+
+        with st.expander(header, expanded=False):
+            # Prompt section
+            st.markdown("**➡️ Prompt:**")
+            prompt_content = prompt.get("content", "")
+            prompt_tokens = prompt.get("tokens")
+            system_prompt = prompt.get("system_prompt")
+
+            if prompt_tokens:
+                st.caption(f"Input: {prompt_tokens:,} tokens")
+
+            # Show system prompt if present (collapsed by default)
+            if system_prompt:
+                with st.expander("System Prompt", expanded=False):
+                    truncated = system_prompt[:2000] + ("..." if len(system_prompt) > 2000 else "")
+                    st.code(truncated, language=None)
+
+            # Show prompt content
+            if len(prompt_content) > 3000:
+                st.code(prompt_content[:3000] + "\n\n... (truncated)", language="markdown")
+            else:
+                st.code(prompt_content, language="markdown")
+
+            st.divider()
+
+            # Response section
+            if response:
+                st.markdown("**⬅️ Response:**")
+                response_content = response.get("content", "")
+                response_tokens = response.get("tokens")
+
+                if response_tokens:
+                    st.caption(f"Output: {response_tokens:,} tokens")
+
+                if len(response_content) > 3000:
+                    st.code(response_content[:3000] + "\n\n... (truncated)", language="markdown")
+                else:
+                    st.code(response_content, language="markdown")
+            else:
+                st.caption("⏳ Awaiting response...")
+
+
 def render_work_tree_full(status: DaemonStatus) -> None:
     """Render full work tree page for current project."""
     project_name = st.session_state.get("current_project", "Project")
@@ -1235,6 +1370,16 @@ def render_work_tree_full(status: DaemonStatus) -> None:
 
     client = get_client()
     steps = client.get_progress()
+
+    # Get all pending approvals and index by step_id
+    all_approvals = client.get_pending_approvals()
+    approvals_by_step: dict[str, list[dict[str, Any]]] = {}
+    for appr in all_approvals:
+        sid = appr.get("step_id")
+        if sid:
+            if sid not in approvals_by_step:
+                approvals_by_step[sid] = []
+            approvals_by_step[sid].append(appr)
 
     if not steps:
         if status.phase == "planning":
@@ -1307,7 +1452,13 @@ def render_work_tree_full(status: DaemonStatus) -> None:
             testing_requirements = getattr(step, "testing_requirements", [])
             files_changed = getattr(step, "files_changed", [])
 
-            with st.expander(f"{icon} {step.step_id}: {step.description}", expanded=is_active):
+            # Get approvals for this step
+            step_approvals = approvals_by_step.get(step.step_id, [])
+            approval_badge = f" 🎫{len(step_approvals)}" if step_approvals else ""
+
+            with st.expander(
+                f"{icon} {step.step_id}: {step.description}{approval_badge}", expanded=is_active
+            ):
                 # Current activity banner for in-progress steps
                 if is_active and current_activity:
                     st.info(f"💭 **Current Activity:** {current_activity}")
@@ -1315,13 +1466,166 @@ def render_work_tree_full(status: DaemonStatus) -> None:
                 # Sub-tasks for in-progress steps
                 if is_active and sub_tasks:
                     st.markdown("**Sub-tasks:**")
-                    for task in sub_tasks:
+
+                    # Fetch all invocations for this step to distribute across sub-tasks
+                    step_invocations = client.get_step_invocations(step.step_id)
+                    all_invocations = step_invocations.get("invocations", [])
+
+                    # Group invocations by phase
+                    invocations_by_phase: dict[str, list[dict[str, Any]]] = {}
+                    for inv in all_invocations:
+                        phase = inv.get("phase") or "unknown"
+                        if phase not in invocations_by_phase:
+                            invocations_by_phase[phase] = []
+                        invocations_by_phase[phase].append(inv)
+
+                    # Group approvals by phase too
+                    approvals_by_phase: dict[str, list[dict[str, Any]]] = {}
+                    for appr in step_approvals:
+                        phase = appr.get("phase") or "unknown"
+                        if phase not in approvals_by_phase:
+                            approvals_by_phase[phase] = []
+                        approvals_by_phase[phase].append(appr)
+
+                    # Map sub-task descriptions to phases
+                    phase_mapping = {
+                        "Analyze step requirements": ["analyze"],
+                        "Implement code changes": ["execute", "build"],
+                        "Create/update tests": ["test", "tests"],
+                        "Commit changes": ["commit"],
+                    }
+
+                    for task_idx, task in enumerate(sub_tasks):
                         task_status = task.get("status", "pending")
                         task_icon = {"done": "✅", "in_progress": "🔄", "pending": "⬜"}.get(
                             task_status, "⬜"
                         )
                         task_desc = task.get("description", "Task")
-                        st.markdown(f"  {task_icon} {task_desc}")
+                        task_phase = task.get("phase")  # Might have explicit phase
+
+                        # Find invocations and approvals for this sub-task
+                        task_invocations: list[dict[str, Any]] = []
+                        task_approvals: list[dict[str, Any]] = []
+                        matched_phases: list[str] = []
+
+                        if task_phase:
+                            matched_phases = [task_phase]
+                        else:
+                            # Try to match by description
+                            for desc_pattern, phases in phase_mapping.items():
+                                if desc_pattern.lower() in task_desc.lower():
+                                    matched_phases = phases
+                                    break
+
+                            # For dynamic sub-tasks (from planner), match by "execute" or "build"
+                            if not matched_phases and task_idx > 0:
+                                matched_phases = ["execute", "build", "plan_subtasks"]
+
+                        # Collect matching invocations and approvals
+                        for p in matched_phases:
+                            task_invocations.extend(invocations_by_phase.get(p, []))
+                            task_approvals.extend(approvals_by_phase.get(p, []))
+
+                        # For approvals without a phase, add them to "unknown" phase
+                        # which only shows under the first in-progress task (index 0)
+                        if task_status == "in_progress" and task_idx == 0:
+                            for appr in approvals_by_phase.get("unknown", []):
+                                if appr not in task_approvals:
+                                    task_approvals.append(appr)
+
+                        invocation_count = len(task_invocations)
+                        approval_count = len(task_approvals)
+                        inv_badge = f" 💬{invocation_count}" if invocation_count > 0 else ""
+                        appr_badge = f" 🎫{approval_count}" if approval_count > 0 else ""
+
+                        with st.expander(
+                            f"{task_icon} {task_desc}{appr_badge}{inv_badge}",
+                            expanded=(task_status == "in_progress"),
+                        ):
+                            # Show approvals first (they block progress)
+                            if task_approvals:
+                                st.markdown("**🎫 Pending Approvals:**")
+                                for appr in task_approvals:
+                                    request_id = appr.get("id", "unknown")
+                                    agent_type = appr.get("agent_type", "unknown")
+                                    token_est = appr.get("token_estimate", {})
+                                    est_tokens = token_est.get("total_input", 0)
+                                    est_cost = token_est.get("estimated_cost", 0)
+
+                                    col_info, col_approve, col_reject = st.columns([3, 1, 1])
+                                    with col_info:
+                                        st.markdown(
+                                            f"**{agent_type}** - {est_tokens:,} tokens (~${est_cost:.3f})"
+                                        )
+                                    with col_approve:
+                                        if st.button(
+                                            "✓",
+                                            key=f"st_appr_{step.step_id}_{task_idx}_{request_id}",
+                                            type="primary",
+                                            use_container_width=True,
+                                            help="Approve",
+                                        ):
+                                            if client.approve_request(request_id):
+                                                st.success("Approved!")
+                                                time.sleep(0.3)
+                                                st.rerun()
+                                    with col_reject:
+                                        if st.button(
+                                            "✗",
+                                            key=f"st_rej_{step.step_id}_{task_idx}_{request_id}",
+                                            use_container_width=True,
+                                            help="Reject",
+                                        ):
+                                            if client.reject_request(request_id):
+                                                st.info("Rejected")
+                                                time.sleep(0.3)
+                                                st.rerun()
+                                st.divider()
+
+                            # Show invocations
+                            if task_invocations:
+                                st.markdown("**💬 Invocations:**")
+                                for inv in task_invocations:
+                                    agent = inv.get("agent_type", "?").upper()
+                                    duration = inv.get("duration_seconds")
+                                    total_tokens = inv.get("total_tokens", 0)
+                                    started = inv.get("started_at", "")[:19]
+
+                                    # Format duration
+                                    dur_str = ""
+                                    if duration:
+                                        if duration >= 60:
+                                            dur_str = (
+                                                f" ({int(duration // 60)}m {int(duration % 60)}s)"
+                                            )
+                                        else:
+                                            dur_str = f" ({duration:.1f}s)"
+
+                                    tok_str = f" [{total_tokens:,} tok]" if total_tokens else ""
+                                    st.caption(f"🔄 {agent} - {started}{dur_str}{tok_str}")
+
+                                    # Show prompt/response in nested expander
+                                    prompt = inv.get("prompt", {})
+                                    response = inv.get("response")
+
+                                    if prompt.get("content"):
+                                        with st.expander("➡️ Prompt", expanded=False):
+                                            content = prompt.get("content", "")
+                                            if len(content) > 2000:
+                                                st.code(content[:2000] + "\n...(truncated)")
+                                            else:
+                                                st.code(content)
+
+                                    if response and response.get("content"):
+                                        with st.expander("⬅️ Response", expanded=False):
+                                            content = response.get("content", "")
+                                            if len(content) > 2000:
+                                                st.code(content[:2000] + "\n...(truncated)")
+                                            else:
+                                                st.code(content)
+                            elif not task_approvals:
+                                st.caption("No activity yet")
+
                     st.divider()
 
                 # Step details
@@ -1339,8 +1643,39 @@ def render_work_tree_full(status: DaemonStatus) -> None:
                     completed_at = getattr(step, "completed_at", None)
                     if started_at:
                         st.markdown(f"**Started:** {started_at[:19]}")
-                    if completed_at:
-                        st.markdown(f"**Completed:** {completed_at[:19]}")
+
+                        # Calculate elapsed time for active or completed steps
+                        try:
+                            from datetime import datetime
+
+                            start_dt = datetime.fromisoformat(started_at[:19])
+                            if completed_at:
+                                end_dt = datetime.fromisoformat(completed_at[:19])
+                                st.markdown(f"**Completed:** {completed_at[:19]}")
+                                elapsed = end_dt - start_dt
+                            else:
+                                elapsed = datetime.now() - start_dt
+
+                            # Format elapsed time
+                            total_secs = int(elapsed.total_seconds())
+                            if total_secs >= 3600:
+                                hours = total_secs // 3600
+                                mins = (total_secs % 3600) // 60
+                                elapsed_str = f"{hours}h {mins}m"
+                            elif total_secs >= 60:
+                                mins = total_secs // 60
+                                secs = total_secs % 60
+                                elapsed_str = f"{mins}m {secs}s"
+                            else:
+                                elapsed_str = f"{total_secs}s"
+
+                            if is_active:
+                                st.markdown(f"**⏱️ Elapsed:** {elapsed_str}")
+                            elif completed_at:
+                                st.caption(f"Duration: {elapsed_str}")
+                        except Exception:
+                            pass
+
                     if estimated_loc > 0:
                         st.caption(f"Est. LOC: ~{estimated_loc}")
 
@@ -1371,6 +1706,52 @@ def render_work_tree_full(status: DaemonStatus) -> None:
                             st.code(f, language=None)
                         if len(step.files_changed) > 10:
                             st.caption(f"+ {len(step.files_changed) - 10} more files")
+
+                # Pending approvals for this step (only show when no sub-tasks visible)
+                # Active steps with sub-tasks show approvals per sub-task above
+                if step_approvals and not (is_active and sub_tasks):
+                    st.divider()
+                    st.markdown("### 🎫 Pending Approvals")
+                    for appr in step_approvals:
+                        request_id = appr.get("id", "unknown")
+                        agent_type = appr.get("agent_type", "unknown")
+                        token_est = appr.get("token_estimate", {})
+                        est_tokens = token_est.get("total_input", 0)
+                        est_cost = token_est.get("estimated_cost", 0)
+
+                        col_info, col_approve, col_reject = st.columns([3, 1, 1])
+                        with col_info:
+                            st.markdown(
+                                f"**{agent_type}** - {est_tokens:,} tokens (~${est_cost:.3f})"
+                            )
+                            st.caption(f"ID: {request_id[:12]}...")
+                        with col_approve:
+                            if st.button(
+                                "✓ Approve",
+                                key=f"wt_appr_{step.step_id}_{request_id}",
+                                type="primary",
+                                use_container_width=True,
+                            ):
+                                if client.approve_request(request_id):
+                                    st.success("Approved!")
+                                    time.sleep(0.3)
+                                    st.rerun()
+                        with col_reject:
+                            if st.button(
+                                "✗ Reject",
+                                key=f"wt_rej_{step.step_id}_{request_id}",
+                                use_container_width=True,
+                            ):
+                                if client.reject_request(request_id):
+                                    st.info("Rejected")
+                                    time.sleep(0.3)
+                                    st.rerun()
+
+                # Transcript viewer (only show for completed steps without sub-tasks)
+                # Active steps show invocations per sub-task above
+                if not (is_active and sub_tasks):
+                    st.divider()
+                    render_step_transcript(client, step.step_id)
 
         st.divider()
 

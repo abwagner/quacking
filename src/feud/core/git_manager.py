@@ -451,6 +451,62 @@ class GitManager:
             args.append(branch)
         self._run_git(*args)
 
+    def get_remote_url(self, remote: str = "origin") -> str | None:
+        """
+        Get the URL for a remote.
+
+        Args:
+            remote: Name of the remote (default: origin)
+
+        Returns:
+            Remote URL or None if not found
+        """
+        try:
+            result = self._run_git("remote", "get-url", remote)
+            url = result.strip()
+            return url if url else None
+        except GitError:
+            return None
+
+    def get_github_url(self, remote: str = "origin") -> str | None:
+        """
+        Get a browsable GitHub URL from the remote.
+
+        Converts SSH and git:// URLs to https:// URLs.
+
+        Args:
+            remote: Name of the remote (default: origin)
+
+        Returns:
+            HTTPS GitHub URL or None if not a GitHub repo
+        """
+        url = self.get_remote_url(remote)
+        if not url:
+            return None
+
+        # Already an HTTPS URL
+        if url.startswith("https://github.com/"):
+            # Remove .git suffix if present
+            if url.endswith(".git"):
+                url = url[:-4]
+            return url
+
+        # SSH URL format: git@github.com:owner/repo.git
+        if url.startswith("git@github.com:"):
+            path = url[15:]  # Remove git@github.com:
+            if path.endswith(".git"):
+                path = path[:-4]
+            return f"https://github.com/{path}"
+
+        # git:// URL format
+        if url.startswith("git://github.com/"):
+            path = url[17:]  # Remove git://github.com/
+            if path.endswith(".git"):
+                path = path[:-4]
+            return f"https://github.com/{path}"
+
+        return None
+
     # =========================================================================
     # HOOKS
     # =========================================================================

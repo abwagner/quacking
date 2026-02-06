@@ -27,6 +27,7 @@ class DaemonStatus:
     error: str | None = None
     project_name: str | None = None
     project_folder: str | None = None
+    github_url: str | None = None
 
 
 @dataclass
@@ -199,6 +200,7 @@ class FeudDaemonClient:
                 connected=True,
                 project_name=data.get("project_name"),
                 project_folder=data.get("project_folder"),
+                github_url=data.get("github_url"),
             )
         except Exception as e:
             # Disconnect on error so next call tries fresh connection
@@ -598,3 +600,94 @@ class FeudDaemonClient:
             return True
         except Exception:
             return False
+
+    # =========================================================================
+    # Transcript Methods
+    # =========================================================================
+
+    def get_step_transcript(
+        self,
+        step_id: str,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """
+        Get transcript entries for a specific step.
+
+        Args:
+            step_id: The step ID to get transcript for
+            limit: Max entries to return (pagination)
+            offset: Offset for pagination
+
+        Returns:
+            Dict with entries, total count, has_more flag
+        """
+        try:
+            response = self._send_request(
+                "step_transcript",
+                step_id=step_id,
+                limit=limit,
+                offset=offset,
+            )
+            data: dict[str, Any] = response.get(
+                "data", {"entries": [], "total": 0, "has_more": False}
+            )
+            return data
+        except Exception:
+            return {"entries": [], "total": 0, "has_more": False}
+
+    def get_step_approvals(self, step_id: str | None = None) -> list[dict[str, Any]]:
+        """
+        Get pending approvals, optionally filtered by step.
+
+        Args:
+            step_id: Optional step ID to filter by
+
+        Returns:
+            List of pending approval dicts
+        """
+        try:
+            params: dict[str, Any] = {}
+            if step_id:
+                params["step_id"] = step_id
+            response = self._send_request("step_approvals", **params)
+            data: list[dict[str, Any]] = response.get("data", [])
+            return data
+        except Exception:
+            return []
+
+    def get_step_invocations(self, step_id: str) -> dict[str, Any]:
+        """
+        Get invocations (prompt/response pairs) for a specific step.
+
+        Args:
+            step_id: The step ID to get invocations for
+
+        Returns:
+            Dict with invocations list and total count
+        """
+        try:
+            response = self._send_request("step_invocations", step_id=step_id)
+            data: dict[str, Any] = response.get(
+                "data", {"step_id": step_id, "invocations": [], "total": 0}
+            )
+            return data
+        except Exception:
+            return {"step_id": step_id, "invocations": [], "total": 0}
+
+    def get_activity_timeline(self, limit: int = 30) -> dict[str, Any]:
+        """
+        Get recent transcript activity for the activity timeline.
+
+        Args:
+            limit: Max entries to return
+
+        Returns:
+            Dict with entries and total count
+        """
+        try:
+            response = self._send_request("activity_timeline", limit=limit)
+            data: dict[str, Any] = response.get("data", {"entries": [], "total": 0})
+            return data
+        except Exception:
+            return {"entries": [], "total": 0}

@@ -191,8 +191,11 @@ class Agent(ABC):
         # Current step context for batch recovery tracking
         self._current_step_id: str | None = None
         self._current_phase: str | None = None
+        self._current_project_id: str | None = None
 
-    def set_step_context(self, step_id: str | None, phase: str | None = None) -> None:
+    def set_step_context(
+        self, step_id: str | None, phase: str | None = None, project_id: str | None = None
+    ) -> None:
         """
         Set the current step context for batch recovery tracking.
 
@@ -202,14 +205,18 @@ class Agent(ABC):
         Args:
             step_id: The step ID being processed
             phase: The phase name ('analyze', 'execute', 'review', etc.)
+            project_id: The project ID for approval filtering
         """
         self._current_step_id = step_id
         self._current_phase = phase
+        if project_id is not None:
+            self._current_project_id = project_id
 
     def clear_step_context(self) -> None:
         """Clear the step context after processing is complete."""
         self._current_step_id = None
         self._current_phase = None
+        # Note: Don't clear project_id - it stays for the session
 
     @abstractmethod
     def _default_system_prompt(self) -> str:
@@ -395,6 +402,7 @@ class Agent(ABC):
                     token_estimate=estimate,
                     step_id=self._current_step_id,
                     phase=self._current_phase,
+                    project_id=self._current_project_id,
                 )
 
                 if not approved:
