@@ -3,12 +3,20 @@ Reactive state management for the Feud GUI.
 
 Provides a centralized state container that components can observe
 and update. State changes trigger UI refreshes via NiceGUI's reactive system.
+
+Also holds the global ``client`` reference so that all modules can access
+the daemon connection without circular imports.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from feud.gui_next.client import DaemonStatus, Escalation, Metrics, StepProgress
+
+if TYPE_CHECKING:
+    from feud.gui_next.client import AsyncFeudDaemonClient
 
 
 @dataclass
@@ -111,8 +119,41 @@ class AppState:
 # Global state instance
 state = AppState()
 
+# Global client instance (shared across all gui_next modules)
+client: AsyncFeudDaemonClient | None = None
+
 
 def reset_state() -> None:
     """Reset state to defaults (e.g., when disconnecting)."""
     global state
     state = AppState(daemon_url=state.daemon_url)
+
+
+async def refresh_all_data() -> None:
+    """Fetch all data from the daemon and update state."""
+    if not client:
+        return
+
+    status = await client.get_status()
+    state.update_from_status(status)
+
+    steps = await client.get_progress()
+    state.update_steps(steps)
+
+    escalations = await client.get_escalations()
+    state.update_escalations(escalations)
+
+    approvals = await client.get_pending_approvals()
+    state.update_approvals(approvals)
+
+    metrics = await client.get_metrics()
+    state.update_metrics(metrics)
+
+
+async def disconnect_from_daemon() -> None:
+    """Disconnect from the daemon and reset state."""
+    global client
+    if client:
+        await client.disconnect()
+        client = None
+    reset_state()

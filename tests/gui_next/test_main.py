@@ -22,7 +22,7 @@ class TestHandleDaemonEvent:
         )
 
         with (
-            patch("feud.gui_next.main.client", self.mock_client),
+            patch("feud.gui_next.state.client", self.mock_client),
             patch("feud.gui_next.main.status_panel") as self.mock_status_panel,
             patch("feud.gui_next.main.worktree_panel") as self.mock_worktree_panel,
             patch("feud.gui_next.main.escalations_panel") as self.mock_escalations_panel,

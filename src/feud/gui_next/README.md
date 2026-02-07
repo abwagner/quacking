@@ -87,21 +87,39 @@ Navigate to `http://localhost:8081`.
 
 ```
 src/feud/gui_next/
-├── __init__.py          # Package exports
-├── main.py              # NiceGUI app, pages, panels, event handlers
-├── client.py            # AsyncFeudDaemonClient (WebSocket)
-├── state.py             # AppState dataclass (centralized state)
-├── components/          # Reusable UI components (placeholder)
-├── pages/               # Page components (placeholder)
-├── utils/               # Utility functions (placeholder)
-└── visualizations/      # DAG/graph renderers (placeholder)
+├── __init__.py              # Package exports
+├── main.py                  # Event handlers, connection management, app lifecycle
+├── client.py                # AsyncFeudDaemonClient (WebSocket)
+├── state.py                 # AppState dataclass, global client ref, refresh/disconnect
+├── components/
+│   ├── __init__.py          # Re-exports panels + sidebar
+│   ├── panels.py            # All @ui.refreshable panels + step detail dialog
+│   └── sidebar.py           # Navigation sidebar
+├── pages/
+│   ├── __init__.py          # Imports all pages (registers routes)
+│   ├── dashboard.py         # @ui.page("/")
+│   ├── projects.py          # @ui.page("/projects")
+│   ├── worktree.py          # @ui.page("/worktree")
+│   ├── escalations.py       # @ui.page("/escalations")
+│   ├── approvals.py         # @ui.page("/approvals")
+│   ├── metrics.py           # @ui.page("/metrics")
+│   └── history.py           # @ui.page("/history")
+├── utils/
+│   ├── __init__.py          # Re-exports dialog functions
+│   └── dialogs.py           # Native file/folder picker (AppleScript/zenity)
+└── visualizations/
+    └── __init__.py           # DAG/graph renderers (placeholder)
 ```
 
 ### Adding a New Page
 
-1. Define a page function in `main.py`:
+1. Create a page file in `pages/`:
 
    ```python
+   # pages/my_page.py
+   from nicegui import ui
+   from feud.gui_next.components.sidebar import create_sidebar
+
    @ui.page("/my-page")
    async def my_page():
        create_sidebar()
@@ -109,7 +127,8 @@ src/feud/gui_next/
            ui.label("My Page").classes("text-3xl font-bold mb-4")
    ```
 
-2. Add a navigation button in `create_sidebar()`.
+2. Import it in `pages/__init__.py`.
+3. Add a navigation button in `components/sidebar.py`.
 
 ### Event Handling
 
