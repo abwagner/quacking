@@ -3021,6 +3021,55 @@ def gui(port: int, daemon_url: str, browser: bool) -> None:
 
 
 # ============================================================================
+# gui-next command (NiceGUI-based dashboard)
+# ============================================================================
+
+
+@main.command("gui-next")
+@click.option("--port", "-p", type=int, default=8080, help="Port for NiceGUI server")
+@click.option(
+    "--daemon-url", type=str, default="ws://localhost:8765", help="Feud daemon WebSocket URL"
+)
+@click.option("--reload", is_flag=True, help="Enable auto-reload for development")
+@click.option("--browser/--no-browser", default=True, help="Open browser automatically")
+def gui_next(port: int, daemon_url: str, reload: bool, browser: bool) -> None:
+    """
+    Launch the next-generation Feud GUI dashboard.
+
+    A real-time dashboard built with NiceGUI featuring:
+    - WebSocket push updates (no polling)
+    - DAG visualization for build dependencies
+    - Interactive step management
+
+    Requires the gui-next extras:
+
+        uv sync --extra gui-next
+
+    The GUI connects to a running Feud daemon (feud daemon).
+    """
+    try:
+        from feud.gui_next.main import run_app
+    except ImportError:
+        console.print("[red]Error:[/red] NiceGUI not installed")
+        console.print("Install with: uv sync --extra gui-next")
+        sys.exit(1)
+
+    console.print(f"[bold]Starting Feud GUI (Next) on http://localhost:{port}[/bold]")
+    console.print(f"Connecting to daemon at {daemon_url}")
+    console.print("Press Ctrl+C to stop")
+
+    if browser:
+        import webbrowser
+
+        webbrowser.open(f"http://localhost:{port}")
+
+    try:
+        run_app(port=port, daemon_url=daemon_url, reload=reload)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]GUI stopped.[/yellow]")
+
+
+# ============================================================================
 # metrics command
 # ============================================================================
 

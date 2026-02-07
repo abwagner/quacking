@@ -555,3 +555,49 @@ Note: Stlite requires modifications to work without WebSocket (offline mode).
 | Docker | Server deployment | Isolated, reproducible | Container overhead |
 | Electron | Desktop app | Native feel, offline | Larger bundle |
 | Streamlit Cloud | Public sharing | Free hosting | Limited customization |
+
+---
+
+## 8. NiceGUI Implementation (`gui_next`)
+
+A next-generation GUI built with [NiceGUI](https://nicegui.io/), providing real-time push updates via WebSocket instead of polling.
+
+### 8.1 Running
+
+Both GUIs can run simultaneously against the same daemon:
+
+```bash
+feud daemon                    # WebSocket API on port 8765
+feud gui                       # Streamlit GUI on port 8501
+feud gui-next --port 8081      # NiceGUI GUI on port 8081
+```
+
+### 8.2 Architecture
+
+- **`src/feud/gui_next/client.py`** — `AsyncFeudDaemonClient` using `websockets.asyncio`
+- **`src/feud/gui_next/state.py`** — Centralized `AppState` dataclass
+- **`src/feud/gui_next/main.py`** — NiceGUI app with pages, panels, and event handlers
+
+### 8.3 Key Differences from Streamlit
+
+| Aspect | Streamlit (`gui`) | NiceGUI (`gui_next`) |
+|--------|-------------------|----------------------|
+| Update model | Polling (configurable interval) | WebSocket push (instant) |
+| Client | Sync `FeudDaemonClient` | Async `AsyncFeudDaemonClient` |
+| UI updates | Full page rerender | `@ui.refreshable` partial updates |
+| Event handling | Poll-based queue drain | Push-based `on_event()` handlers |
+| Framework | Streamlit | NiceGUI (FastAPI + Starlette) |
+
+### 8.4 Event Handling
+
+The daemon pushes events to the GUI over the same WebSocket used for requests:
+
+```
+Daemon → {"type": "event", "event": "step.complete", "data": {...}}
+       → {"type": "event", "event": "escalation.new", "data": {...}}
+       → {"type": "event", "event": "orchestration.complete"}
+```
+
+The `handle_daemon_event` function in `main.py` routes events to the appropriate panel refreshes and user notifications.
+
+See `src/feud/gui_next/README.md` for full documentation.

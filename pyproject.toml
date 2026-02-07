@@ -48,6 +48,12 @@ gui = [
     "streamlit>=1.30.0",
     "websockets>=12.0",
 ]
+gui-next = [
+    "nicegui>=2.0.0",
+    "websockets>=12.0",
+    "networkx>=3.0",
+    "plotly>=5.0.0",
+]
 
 [project.scripts]
 feud = "feud.cli:main"
@@ -95,6 +101,7 @@ ignore = [
 "tests/*" = ["F841"]
 # GUI code has some unused assignments for state tracking
 "src/feud/gui/*" = ["F841"]
+"src/feud/gui_next/*" = ["F841"]
 # CLI has incomplete code with undefined references (TODO: fix)
 "src/feud/cli.py" = ["F821", "F841", "F401"]
 # Core modules have some unused vars to fix gradually
