@@ -406,6 +406,7 @@ class BuildQueueItem:
     commit_hash: str | None = None
     ci_results: CIResults | None = None
     retry_count: int = 0
+    subtask_commits: list[dict] | None = None
 
 
 @dataclass
@@ -419,6 +420,7 @@ class ReviewQueueItem:
     ci_results: CIResults | None = None
     findings: list["Finding"] | None = None
     batch_id: str | None = None
+    subtask_id: str | None = None
 
 
 @dataclass

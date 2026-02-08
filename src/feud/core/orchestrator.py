@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from feud.agents.base import AgentMetrics, set_transcript_file
+from feud.agents.base import AgentMetrics, set_transcript_dir
 from feud.agents.builder import BuilderAgent
 from feud.agents.code_adversary import CodeAdversaryAgent
 from feud.agents.planning import PlanningAgent, PlanningResult
@@ -120,13 +120,9 @@ class VDDOrchestrator:
         self.proj_repo.mkdir(parents=True, exist_ok=True)
         self.feud_data_dir.mkdir(parents=True, exist_ok=True)
 
-        # Initialize transcript logging for debugging
+        # Initialize per-invocation transcript logging
         transcript_dir = self.feud_data_dir / "transcripts"
-        transcript_dir.mkdir(parents=True, exist_ok=True)
-        transcript_file = (
-            transcript_dir / f"transcript_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
-        )
-        set_transcript_file(transcript_file)
+        set_transcript_dir(transcript_dir)
 
         # Initialize tracking database (per-project, stored in project's .feud/)
         db_path = self.feud_data_dir / "feud.db"
@@ -483,8 +479,11 @@ class VDDOrchestrator:
         review_item = self.scheduler.get_next_review()
         if review_item:
             self._phase = "reviewing"
-            log(f"Running review for: {review_item.step_id}")
-            await self._run_review(review_item.step_id, review_item.commit_hash)
+            subtask_label = f"/{review_item.subtask_id}" if review_item.subtask_id else ""
+            log(f"Running review for: {review_item.step_id}{subtask_label}")
+            await self._run_review(
+                review_item.step_id, review_item.commit_hash, review_item.subtask_id
+            )
 
         # Check for batch timeout
         batch = self.scheduler.check_batch_timeout()
@@ -604,110 +603,189 @@ class VDDOrchestrator:
                 )
                 self._persist_activity()  # Persist updated sub-tasks
 
-        # Phase 3: Builder executes (with or without sub-tasks)
-        self.current_activity = f"Implementing code changes ({len(proposed_files)} files)..."
-        self.current_sub_tasks[1]["status"] = "in_progress"
-        self._persist_activity()  # Persist before long-running execution
+        # Phase 3: Builder executes
         self.builder_agent.set_step_context(step_id, phase="execute", project_id=self.project_id)
-        log(
-            f"Phase 3: Builder executing {'with ' + str(len(sub_tasks)) + ' sub-tasks' if sub_tasks else 'directly'}..."
-        )
-        result = await self.builder_agent.execute_step(
-            context, sub_tasks=sub_tasks if sub_tasks else None
-        )
 
-        # Clear step context now that execution is done
-        self.builder_agent.clear_step_context()
+        if sub_tasks:
+            # Per-subtask execution: commit and queue review after each subtask
+            log(f"Phase 3: Builder executing {len(sub_tasks)} sub-tasks (per-subtask commits)...")
+            all_modified_files: list[str] = []
+            last_commit_hash: str | None = None
+            step_failed = False
 
-        # Record builder metrics
-        self._record_agent_metrics(result.metrics, step_id)
+            for i, sub_task in enumerate(sub_tasks):
+                subtask_id = sub_task.get("id", f"sub-{i + 1}")
+                is_last = i == len(sub_tasks) - 1
 
-        log(
-            f"Execution result: success={result.success}, files={len(result.file_changes)}, error={result.error}"
-        )
-
-        if result.success:
-            # Mark implementation done
-            self.current_sub_tasks[1]["status"] = "done"
-            self.current_activity = "Applying file changes..."
-
-            # Apply file changes
-            modified_files = self.builder_agent.apply_file_changes(
-                result.file_changes, self.proj_repo
-            )
-
-            # Log what we're committing
-            log(f"Files to commit: {modified_files}")
-            log(f"Commit message: {result.commit_message[:100]}...")
-
-            if not modified_files:
-                log("WARNING: No files to commit - builder produced no file changes")
-                log(
-                    "This may indicate the response was truncated. Marking step as failed for retry."
+                # Update activity tracking (+1 offset for analysis entry at index 0)
+                self.current_activity = (
+                    f"Building subtask {i + 1}/{len(sub_tasks)}: "
+                    f"{sub_task.get('description', '')[:40]}..."
                 )
-                self.persistence.wal.fail_operation(
-                    wal_op_id, "No files produced - response may have been truncated"
+                self.current_sub_tasks[i + 1]["status"] = "in_progress"
+                self._persist_activity()
+
+                # Set subtask context for transcript routing
+                self.builder_agent.set_step_context(
+                    step_id,
+                    phase="execute",
+                    project_id=self.project_id,
+                    subtask_id=subtask_id,
                 )
-                self.scheduler.on_ci_failed(
-                    step_id, "No files produced - response may have been truncated"
+
+                # Execute single subtask
+                subtask_result = await self.builder_agent.execute_subtask(
+                    context, sub_task, i, len(sub_tasks)
                 )
+                self._record_agent_metrics(subtask_result.metrics, step_id)
+
+                if not subtask_result.success:
+                    log(f"Subtask {subtask_id} failed: {subtask_result.error}")
+                    step_failed = True
+                    break
+
+                log(f"Subtask {subtask_id}: {len(subtask_result.file_changes)} file changes")
+
+                # Apply files to disk
+                modified_files = self.builder_agent.apply_file_changes(
+                    subtask_result.file_changes, self.proj_repo
+                )
+
+                if not modified_files:
+                    log(f"Subtask {subtask_id}: no files produced, skipping commit")
+                    self.current_sub_tasks[i + 1]["status"] = "done"
+                    continue
+
+                all_modified_files.extend(modified_files)
+
+                # Commit this subtask
+                commit_msg = (
+                    f"{step_id}/{subtask_id}: {sub_task.get('description', 'subtask')[:60]}"
+                )
+                commit_hash = self.git_mgr.create_commit(commit_msg, modified_files)
+                last_commit_hash = commit_hash
+                log(f"Subtask {subtask_id} committed: {commit_hash[:8]}")
+
+                if is_last:
+                    self.scheduler.on_step_committed(step_id, commit_hash)
+                else:
+                    self.scheduler.on_subtask_committed(step_id, subtask_id, commit_hash)
+
+                # Run CI on this subtask's commit
+                ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+
+                if is_last:
+                    self.scheduler.on_ci_complete(step_id, ci_results)
+                else:
+                    self.scheduler.on_subtask_ci_complete(step_id, subtask_id, ci_results)
+
+                self.current_sub_tasks[i + 1]["status"] = "done"
+
+            # Clear step context
+            self.builder_agent.clear_step_context()
+
+            if step_failed or not last_commit_hash:
+                error_msg = "Subtask execution failed" if step_failed else "No files produced"
+                self.persistence.wal.fail_operation(wal_op_id, error_msg)
+                if not step_failed:
+                    self.scheduler.on_ci_failed(step_id, error_msg)
                 self._clear_activity()
                 return
 
-            # Mark tests as done (tests are created as part of implementation)
-            self.current_sub_tasks[2]["status"] = "done"
-            self.current_activity = f"Committing {len(modified_files)} files..."
-            self.current_sub_tasks[3]["status"] = "in_progress"
-
-            # Create commit
-            commit_hash = self.git_mgr.create_commit(
-                result.commit_message,
-                modified_files,
-            )
-
-            # Update scheduler
-            self.scheduler.on_step_committed(step_id, commit_hash)
-
-            # Mark commit done
-            self.current_sub_tasks[3]["status"] = "done"
-            self.current_activity = "Running CI checks..."
-
-            # Run CI
-            ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
-            ci_passed = self.scheduler.on_ci_complete(step_id, ci_results)
-
             # Record in history
-            self.history_mgr.record_step_committed(
-                step_id,
-                commit_hash,
-                modified_files,
-                len(result.output.spec_changes),
-            )
+            self.history_mgr.record_step_committed(step_id, last_commit_hash, all_modified_files, 0)
 
             # WAL: Mark step as complete
-            self.persistence.complete_builder_step(wal_op_id, modified_files, commit_hash)
+            self.persistence.complete_builder_step(wal_op_id, all_modified_files, last_commit_hash)
             self._logger.debug(
                 "wal_builder_step_complete",
                 step_id=step_id,
                 wal_op_id=wal_op_id,
-                commit_hash=commit_hash,
+                commit_hash=last_commit_hash,
             )
 
             # Clear activity tracking - step is now in review queue
             self._clear_activity()
 
-            # Handle spec change proposals
-            if result.output.spec_changes:
-                await self._process_spec_changes(step_id, result.output.spec_changes)
-
         else:
-            # Builder failed
-            log(f"Builder failed: {result.error}")
-            self.persistence.wal.fail_operation(wal_op_id, result.error or "Unknown error")
-            self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
+            # Simple step execution (no sub-tasks) -- existing flow
+            self.current_activity = f"Implementing code changes ({len(proposed_files)} files)..."
+            self.current_sub_tasks[1]["status"] = "in_progress"
+            self._persist_activity()
+            log("Phase 3: Builder executing directly...")
+            result = await self.builder_agent.execute_step(context)
 
-            # Clear activity tracking on failure
-            self._clear_activity()
+            # Clear step context
+            self.builder_agent.clear_step_context()
+
+            # Record builder metrics
+            self._record_agent_metrics(result.metrics, step_id)
+
+            log(
+                f"Execution result: success={result.success}, "
+                f"files={len(result.file_changes)}, error={result.error}"
+            )
+
+            if result.success:
+                self.current_sub_tasks[1]["status"] = "done"
+                self.current_activity = "Applying file changes..."
+
+                modified_files = self.builder_agent.apply_file_changes(
+                    result.file_changes, self.proj_repo
+                )
+
+                log(f"Files to commit: {modified_files}")
+                log(f"Commit message: {result.commit_message[:100]}...")
+
+                if not modified_files:
+                    log("WARNING: No files to commit - builder produced no file changes")
+                    self.persistence.wal.fail_operation(
+                        wal_op_id, "No files produced - response may have been truncated"
+                    )
+                    self.scheduler.on_ci_failed(
+                        step_id, "No files produced - response may have been truncated"
+                    )
+                    self._clear_activity()
+                    return
+
+                self.current_sub_tasks[2]["status"] = "done"
+                self.current_activity = f"Committing {len(modified_files)} files..."
+                self.current_sub_tasks[3]["status"] = "in_progress"
+
+                commit_hash = self.git_mgr.create_commit(result.commit_message, modified_files)
+                self.scheduler.on_step_committed(step_id, commit_hash)
+
+                self.current_sub_tasks[3]["status"] = "done"
+                self.current_activity = "Running CI checks..."
+
+                ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+                self.scheduler.on_ci_complete(step_id, ci_results)
+
+                self.history_mgr.record_step_committed(
+                    step_id,
+                    commit_hash,
+                    modified_files,
+                    len(result.output.spec_changes),
+                )
+
+                self.persistence.complete_builder_step(wal_op_id, modified_files, commit_hash)
+                self._logger.debug(
+                    "wal_builder_step_complete",
+                    step_id=step_id,
+                    wal_op_id=wal_op_id,
+                    commit_hash=commit_hash,
+                )
+
+                self._clear_activity()
+
+                if result.output.spec_changes:
+                    await self._process_spec_changes(step_id, result.output.spec_changes)
+
+            else:
+                log(f"Builder failed: {result.error}")
+                self.persistence.wal.fail_operation(wal_op_id, result.error or "Unknown error")
+                self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
+                self._clear_activity()
 
     async def _process_spec_changes(
         self,
@@ -741,28 +819,43 @@ class VDDOrchestrator:
             if self.on_escalation:
                 self.on_escalation(escalation)
 
-    async def _run_review(self, step_id: str, commit_hash: str) -> None:
-        """Run adversarial review on a committed step."""
+    async def _run_review(
+        self, step_id: str, commit_hash: str, subtask_id: str | None = None
+    ) -> None:
+        """Run adversarial review on a committed step or subtask."""
         if self.scheduler is None:
             raise OrchestratorError("Scheduler not initialized")
 
         # WAL: Log review start for crash recovery
         wal_op_id = self.persistence.begin_review(step_id, commit_hash)
         self._logger.debug(
-            "wal_review_start", step_id=step_id, commit_hash=commit_hash, wal_op_id=wal_op_id
+            "wal_review_start",
+            step_id=step_id,
+            subtask_id=subtask_id,
+            commit_hash=commit_hash,
+            wal_op_id=wal_op_id,
         )
 
-        # Get CI results
+        # Get CI results -- for subtask reviews, look up from subtask_commits
         build_item = self.scheduler.get_build_item(step_id)
-        ci_results = build_item.ci_results or CIResults(
-            commit_hash=commit_hash, timestamp=datetime.now()
-        )
+        ci_results = None
+        if subtask_id and build_item.subtask_commits:
+            for sc in build_item.subtask_commits:
+                if sc["subtask_id"] == subtask_id:
+                    ci_results = sc.get("ci_results")
+                    break
+        if ci_results is None:
+            ci_results = build_item.ci_results or CIResults(
+                commit_hash=commit_hash, timestamp=datetime.now()
+            )
 
         # Get context
         context = self.context_mgr.get_code_adversary_context(commit_hash, ci_results, step_id)
 
-        # Run Code Adversary
+        # Run Code Adversary (set context for transcript routing)
+        self.code_adversary.set_step_context(step_id, phase="review", subtask_id=subtask_id)
         review_result = await self.code_adversary.evaluate(context)
+        self.code_adversary.clear_step_context()
 
         # Record code adversary metrics
         self._record_agent_metrics(review_result.metrics, step_id)
@@ -778,11 +871,13 @@ class VDDOrchestrator:
         # Get spec evaluation (if there was one)
         spec_eval = None  # Would be retrieved from earlier processing
 
-        # Run Spec Manager
+        # Run Spec Manager (set context for transcript routing)
+        self.spec_manager.set_step_context(step_id, phase="review", subtask_id=subtask_id)
         spec_mgr_context = self.context_mgr.get_spec_manager_context(
             spec_eval, review_result.output, step_id
         )
         feedback_result = await self.spec_manager.process(spec_mgr_context)
+        self.spec_manager.clear_step_context()
 
         # Record spec manager metrics
         self._record_agent_metrics(feedback_result.metrics, step_id)
@@ -802,10 +897,13 @@ class VDDOrchestrator:
             step_id,
             review_result.output.findings,
             feedback_result.output.verdict,
+            subtask_id=subtask_id,
         )
 
-        # Update metrics
-        self.metrics.completed_steps += 1
+        # Update metrics (only count step as completed when build item is REVIEWED)
+        build_item_updated = self.scheduler.get_build_item(step_id)
+        if build_item_updated.status == StepStatus.REVIEWED:
+            self.metrics.completed_steps += 1
         self.metrics.total_findings += len(review_result.output.findings)
 
         # Callback

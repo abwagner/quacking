@@ -10,6 +10,7 @@ Provides common functionality for all agents including:
 """
 
 import json
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,75 +25,173 @@ from feud.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Global transcript file path - set by orchestrator
+# Global transcript directory - set by orchestrator
+_transcript_dir: Path | None = None
+_transcript_seq: int = 0
+_transcript_lock = threading.Lock()
+
+# Per-directory invocation counters: maps subdir path -> next seq number
+_dir_counters: dict[str, int] = {}
+
+
+def set_transcript_dir(path: Path) -> None:
+    """Set the transcript directory for per-invocation file logging."""
+    global _transcript_dir, _transcript_seq, _dir_counters
+    _transcript_dir = path
+    _transcript_seq = 0
+    _dir_counters = {}
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def get_transcript_dir() -> Path | None:
+    """Get the current transcript directory path."""
+    return _transcript_dir
+
+
+def _next_seq_for_dir(subdir: str) -> int:
+    """Get next sequence number for a subdirectory, thread-safe."""
+    with _transcript_lock:
+        current = _dir_counters.get(subdir, 0) + 1
+        _dir_counters[subdir] = current
+        return current
+
+
+def _next_global_seq() -> int:
+    """Get next global sequence number, thread-safe."""
+    global _transcript_seq
+    with _transcript_lock:
+        _transcript_seq += 1
+        return _transcript_seq
+
+
+def _compute_transcript_subdir(
+    step_id: str | None,
+    phase: str | None,
+    subtask_id: str | None,
+) -> str:
+    """Compute the subdirectory path for an invocation file."""
+    if not step_id:
+        return phase or "other"
+    parts = [step_id]
+    if phase:
+        parts.append(phase)
+    if subtask_id:
+        parts.append(subtask_id)
+    return "/".join(parts)
+
+
+def write_invocation_file(
+    agent_type: str,
+    prompt_content: str,
+    response_content: str,
+    step_id: str | None = None,
+    phase: str | None = None,
+    subtask_id: str | None = None,
+    system_prompt: str | None = None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> None:
+    """
+    Write a single prompt+response invocation to its own file.
+
+    Creates a markdown file at:
+        <transcript_dir>/<step_id>/<phase>[/<subtask_id>]/<NNN>_<agent_type>.md
+
+    Also appends a line to manifest.jsonl for fast lookups.
+    """
+    if _transcript_dir is None:
+        return
+
+    try:
+        subdir = _compute_transcript_subdir(step_id, phase, subtask_id)
+        seq = _next_seq_for_dir(subdir)
+        global_seq = _next_global_seq()
+
+        # Build file path
+        rel_dir = Path(subdir)
+        filename = f"{seq:03d}_{agent_type}.md"
+        rel_path = rel_dir / filename
+        full_path = _transcript_dir / rel_path
+
+        # Create directory
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Build header
+        location_parts = [agent_type]
+        if step_id:
+            location_parts.insert(0, step_id)
+        if phase:
+            location_parts.append(phase)
+        if subtask_id:
+            location_parts.append(subtask_id)
+        header = " / ".join(location_parts)
+        ts = datetime.now().isoformat()
+
+        # Write the invocation file
+        with open(full_path, "w") as f:
+            f.write(f"# {header}  [#{seq:03d}]\n\n")
+            f.write(f"- **Timestamp**: {ts}\n")
+            f.write(f"- **Input Tokens**: {input_tokens}\n")
+            f.write(f"- **Output Tokens**: {output_tokens}\n\n")
+
+            if system_prompt:
+                f.write("## System Prompt\n\n")
+                f.write(system_prompt)
+                f.write("\n\n")
+
+            f.write("## Prompt\n\n")
+            f.write(prompt_content)
+            f.write("\n\n")
+
+            f.write("## Response\n\n")
+            f.write(response_content)
+            f.write("\n")
+
+        # Append to manifest
+        manifest_path = _transcript_dir / "manifest.jsonl"
+        entry = {
+            "seq": global_seq,
+            "file": str(rel_path),
+            "agent": agent_type,
+            "step_id": step_id,
+            "phase": phase,
+            "subtask_id": subtask_id,
+            "ts": ts,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+        }
+        with open(manifest_path, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+
+    except Exception as e:
+        logger.warning("transcript_write_failed", error=str(e))
+
+
+# Backward-compatible aliases (deprecated)
 _transcript_file: Path | None = None
 
 
 def set_transcript_file(path: Path) -> None:
-    """Set the transcript file path for logging all prompts and responses."""
-    global _transcript_file
-    _transcript_file = path
-    # Create/clear the file with a header
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        f.write(f"# Feud Agent Transcript - {datetime.now().isoformat()}\n")
-        f.write(
-            "# Format: Each entry has timestamp, agent, direction (PROMPT/RESPONSE), and content\n\n"
-        )
+    """Deprecated: Use set_transcript_dir() instead."""
+    set_transcript_dir(path.parent)
 
 
 def get_transcript_file() -> Path | None:
-    """Get the current transcript file path."""
-    return _transcript_file
+    """Deprecated: Use get_transcript_dir() instead."""
+    return _transcript_dir
 
 
 def log_transcript(
     agent_type: str,
-    direction: str,  # "PROMPT" or "RESPONSE"
+    direction: str,
     content: str,
     step_id: str | None = None,
     phase: str | None = None,
     tokens: int | None = None,
     system_prompt: str | None = None,
 ) -> None:
-    """
-    Log a prompt or response to the transcript file.
-
-    Args:
-        agent_type: Type of agent (e.g., "builder", "planning")
-        direction: "PROMPT" or "RESPONSE"
-        content: The actual prompt or response content
-        step_id: Optional step ID for context
-        phase: Optional phase for context
-        tokens: Optional token count
-        system_prompt: Optional system prompt (only logged with PROMPT)
-    """
-    if _transcript_file is None:
-        return
-
-    try:
-        with open(_transcript_file, "a") as f:
-            f.write(f"\n{'=' * 80}\n")
-            f.write(f"[{datetime.now().isoformat()}] {agent_type.upper()} - {direction}\n")
-            if step_id:
-                f.write(f"Step: {step_id}")
-                if phase:
-                    f.write(f" | Phase: {phase}")
-                f.write("\n")
-            if tokens:
-                f.write(f"Tokens: {tokens}\n")
-            f.write(f"{'=' * 80}\n\n")
-
-            # Log system prompt if provided (first prompt only typically)
-            if system_prompt and direction == "PROMPT":
-                f.write("--- SYSTEM PROMPT ---\n")
-                f.write(system_prompt)
-                f.write("\n--- END SYSTEM PROMPT ---\n\n")
-
-            f.write(content)
-            f.write("\n")
-    except Exception as e:
-        logger.warning("transcript_write_failed", error=str(e))
+    """Deprecated: Use write_invocation_file() instead. Kept for backward compatibility."""
+    pass  # No-op; per-invocation files handle this now
 
 
 class AgentError(Exception):
@@ -188,27 +287,34 @@ class Agent(ABC):
         # Pending batch requests (custom_id -> callback data)
         self._pending_batch_requests: dict[str, dict[str, Any]] = {}
 
-        # Current step context for batch recovery tracking
+        # Current step context for batch recovery tracking and transcript routing
         self._current_step_id: str | None = None
         self._current_phase: str | None = None
         self._current_project_id: str | None = None
+        self._current_subtask_id: str | None = None
 
     def set_step_context(
-        self, step_id: str | None, phase: str | None = None, project_id: str | None = None
+        self,
+        step_id: str | None,
+        phase: str | None = None,
+        project_id: str | None = None,
+        subtask_id: str | None = None,
     ) -> None:
         """
-        Set the current step context for batch recovery tracking.
+        Set the current step context for batch recovery tracking and transcript routing.
 
-        Call this before invoking the agent so batch submissions can be tracked
-        for recovery if the daemon restarts.
+        Call this before invoking the agent so transcripts are written to the
+        correct directory (step/phase/subtask).
 
         Args:
             step_id: The step ID being processed
             phase: The phase name ('analyze', 'execute', 'review', etc.)
             project_id: The project ID for approval filtering
+            subtask_id: The subtask ID within a step (for per-subtask transcripts)
         """
         self._current_step_id = step_id
         self._current_phase = phase
+        self._current_subtask_id = subtask_id
         if project_id is not None:
             self._current_project_id = project_id
 
@@ -216,6 +322,7 @@ class Agent(ABC):
         """Clear the step context after processing is complete."""
         self._current_step_id = None
         self._current_phase = None
+        self._current_subtask_id = None
         # Note: Don't clear project_id - it stays for the session
 
     @abstractmethod
@@ -341,20 +448,18 @@ class Agent(ABC):
 
         last_error: Exception | None = None
 
-        # Log the prompt to transcript (only on first attempt)
+        # Prepare prompt content for transcript (built once, written after response)
+        prompt_for_transcript = ""
         if messages:
-            # Get the last user message as the prompt
             user_messages = [m for m in messages if m.get("role") == "user"]
             if user_messages:
                 last_msg = user_messages[-1]
-                # Handle both string and structured content
                 if isinstance(last_msg.get("content"), list):
-                    prompt_content = (
+                    prompt_for_transcript = (
                         last_msg["content"][0].get("text", "") if last_msg["content"] else ""
                     )
                 else:
-                    prompt_content = last_msg.get("content", "")
-                # Include conversation context if there's history
+                    prompt_for_transcript = last_msg.get("content", "")
                 if len(messages) > 1:
                     context = "\n--- CONVERSATION HISTORY ---\n"
                     for m in messages[:-1]:
@@ -362,21 +467,11 @@ class Agent(ABC):
                         content = m.get("content", "")
                         if isinstance(content, list):
                             content = content[0].get("text", "") if content else ""
-                        # Truncate very long history entries
                         if len(content) > 2000:
                             content = content[:2000] + "\n... [truncated]"
                         context += f"[{role}]: {content}\n\n"
                     context += "--- END HISTORY ---\n\n"
-                    prompt_content = context + prompt_content
-
-                log_transcript(
-                    agent_type=self.agent_type,
-                    direction="PROMPT",
-                    content=prompt_content,
-                    step_id=self._current_step_id,
-                    phase=self._current_phase,
-                    system_prompt=self.system_prompt if self.invocation_count == 0 else None,
-                )
+                    prompt_for_transcript = context + prompt_for_transcript
 
         # Format system and messages with caching
         system_param = self._format_system_with_caching()
@@ -441,6 +536,16 @@ class Agent(ABC):
                     if hasattr(response.usage, "cache_read_input_tokens"):
                         cache_read_tokens = response.usage.cache_read_input_tokens or 0
 
+                    # Check for output truncation
+                    if response.stop_reason == "max_tokens":
+                        logger.warning(
+                            "response_truncated",
+                            agent_type=self.agent_type,
+                            max_tokens=self.max_tokens,
+                            output_tokens=output_tokens,
+                            step_id=self._current_step_id,
+                        )
+
                 # Update totals
                 self.total_input_tokens += input_tokens
                 self.total_output_tokens += output_tokens
@@ -459,14 +564,17 @@ class Agent(ABC):
                         step_id=self._current_step_id,
                     )
 
-                # Log the response to transcript
-                log_transcript(
+                # Write per-invocation transcript file (prompt + response together)
+                write_invocation_file(
                     agent_type=self.agent_type,
-                    direction="RESPONSE",
-                    content=text_content,
+                    prompt_content=prompt_for_transcript,
+                    response_content=text_content,
                     step_id=self._current_step_id,
                     phase=self._current_phase,
-                    tokens=output_tokens,
+                    subtask_id=self._current_subtask_id,
+                    system_prompt=self.system_prompt if self.invocation_count == 1 else None,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
                 )
 
                 # Record to history if approval manager exists
@@ -498,8 +606,14 @@ class Agent(ABC):
 
             except anthropic.RateLimitError as e:
                 last_error = e
-                # Exponential backoff
-                wait_time = (2**attempt) * 1
+                # Rate limits are per-minute, so wait longer
+                wait_time = 30 * (attempt + 1)  # 30s, 60s, 90s
+                logger.info(
+                    "rate_limit_retry",
+                    agent_type=self.agent_type,
+                    attempt=attempt + 1,
+                    wait_seconds=wait_time,
+                )
                 await asyncio.sleep(wait_time)
 
             except anthropic.APIConnectionError as e:
@@ -548,20 +662,14 @@ class Agent(ABC):
             },
         )
 
-        # Log the prompt to transcript
-        log_transcript(
-            agent_type=self.agent_type,
-            direction="PROMPT (BATCH)",
-            content=user_message,
-            step_id=self._current_step_id,
-            phase=self._current_phase,
-            system_prompt=self.system_prompt if self.invocation_count == 0 else None,
-        )
-
-        # Track pending request
+        # Track pending request (prompt stored for transcript when response arrives)
         self._pending_batch_requests[custom_id] = {
             "user_message": user_message,
             "queued_at": datetime.now().isoformat(),
+            "step_id": self._current_step_id,
+            "phase": self._current_phase,
+            "subtask_id": self._current_subtask_id,
+            "system_prompt": self.system_prompt if self.invocation_count == 0 else None,
         }
 
     def process_batch_result(
@@ -592,14 +700,17 @@ class Agent(ABC):
                 self.messages.append(Message(role="user", content=pending["user_message"]))
             self.messages.append(Message(role="assistant", content=result.content))
 
-            # Log the response to transcript
-            log_transcript(
+            # Write per-invocation transcript file (prompt + response)
+            write_invocation_file(
                 agent_type=self.agent_type,
-                direction="RESPONSE (BATCH)",
-                content=result.content,
-                step_id=self._current_step_id,
-                phase=self._current_phase,
-                tokens=result.output_tokens,
+                prompt_content=pending.get("user_message", "") if pending else "",
+                response_content=result.content,
+                step_id=pending.get("step_id") if pending else self._current_step_id,
+                phase=pending.get("phase") if pending else self._current_phase,
+                subtask_id=pending.get("subtask_id") if pending else self._current_subtask_id,
+                system_prompt=pending.get("system_prompt") if pending else None,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
             )
 
             metrics = AgentMetrics(

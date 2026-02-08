@@ -194,6 +194,60 @@ class WorkScheduler:
             item.status = StepStatus.CI_FAILED
             return False
 
+    def on_subtask_committed(
+        self,
+        step_id: str,
+        subtask_id: str,
+        commit_hash: str,
+    ) -> None:
+        """
+        Record a subtask commit without freeing the builder.
+
+        The builder stays busy and the step stays IN_PROGRESS until
+        the final subtask calls on_step_committed().
+        """
+        item = self.get_build_item(step_id)
+        if item.subtask_commits is None:
+            item.subtask_commits = []
+        item.subtask_commits.append(
+            {
+                "subtask_id": subtask_id,
+                "commit_hash": commit_hash,
+                "ci_results": None,
+            }
+        )
+
+    def on_subtask_ci_complete(
+        self,
+        step_id: str,
+        subtask_id: str,
+        ci_results: CIResults,
+    ) -> bool:
+        """
+        Handle CI completion for a subtask. Queues review if CI passed.
+
+        Returns:
+            True if CI passed and subtask is queued for review
+        """
+        item = self.get_build_item(step_id)
+        # Update the matching subtask_commits entry
+        for sc in item.subtask_commits or []:
+            if sc["subtask_id"] == subtask_id:
+                sc["ci_results"] = ci_results
+                break
+
+        if ci_results.all_blocking_passed:
+            review_item = ReviewQueueItem(
+                step_id=step_id,
+                commit_hash=sc["commit_hash"],
+                queued_at=datetime.now(),
+                ci_results=ci_results,
+                subtask_id=subtask_id,
+            )
+            self.review_queue.append(review_item)
+            return True
+        return False
+
     def on_ci_failed(self, step_id: str, error: str) -> None:
         """Handle CI failure for a step."""
         item = self.get_build_item(step_id)
@@ -227,12 +281,13 @@ class WorkScheduler:
 
         self.review_queue.append(review_item)
 
-    def get_review_item(self, step_id: str) -> ReviewQueueItem:
-        """Get a review queue item by step ID."""
+    def get_review_item(self, step_id: str, subtask_id: str | None = None) -> ReviewQueueItem:
+        """Get a review queue item by step ID and optional subtask ID."""
         for item in self.review_queue:
             if item.step_id == step_id:
-                return item
-        raise SchedulerError(f"Step not found in review queue: {step_id}")
+                if subtask_id is None or item.subtask_id == subtask_id:
+                    return item
+        raise SchedulerError(f"Review not found: {step_id}/{subtask_id}")
 
     def get_next_review(self) -> ReviewQueueItem | None:
         """Get the next item ready for review."""
@@ -374,20 +429,24 @@ class WorkScheduler:
         step_id: str,
         findings: list[Finding],
         verdict: str,
+        subtask_id: str | None = None,
     ) -> None:
         """
         Handle completion of adversary review.
 
-        Updates both review queue and build queue items.
+        Updates review queue item. Only marks the build queue item as REVIEWED
+        when ALL subtask reviews for this step are complete.
         """
         # Update review queue
-        review_item = self.get_review_item(step_id)
+        review_item = self.get_review_item(step_id, subtask_id)
         review_item.status = ReviewStatus.COMPLETE
         review_item.findings = findings
 
-        # Update build queue
-        build_item = self.get_build_item(step_id)
-        build_item.status = StepStatus.REVIEWED
+        # Only mark build item REVIEWED when ALL reviews for this step are done
+        all_reviews = [r for r in self.review_queue if r.step_id == step_id]
+        if all(r.status == ReviewStatus.COMPLETE for r in all_reviews):
+            build_item = self.get_build_item(step_id)
+            build_item.status = StepStatus.REVIEWED
 
     def on_batch_complete(
         self,

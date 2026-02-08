@@ -390,6 +390,13 @@ Respond ONLY with the JSON object, no additional text."""
             data = self._parse_json_response(response)
             return self._parse_planning_result(data, metrics, formula, suggested_formula_name)
         except Exception as e:
+            # Check if truncation caused the parse failure
+            if metrics.output_tokens >= self.max_tokens - 10:
+                raise AgentError(
+                    f"Planning response was truncated at {metrics.output_tokens} tokens "
+                    f"(max_tokens={self.max_tokens}). The spec may be too large for a "
+                    f"single planning call. Consider increasing max_tokens or simplifying the spec."
+                )
             raise AgentError(f"Failed to parse planning result: {e}")
 
     def _build_formula_context(self, formula: Formula) -> str:
@@ -484,6 +491,26 @@ Respond ONLY with the JSON object, no additional text."""
 
         return "\n".join(parts)
 
+    @staticmethod
+    def _coerce_numeric(value: Any, target_type: type = int) -> int | float:
+        """Coerce a value to a number, handling range strings like '350-500'."""
+        if isinstance(value, int | float):
+            return target_type(value)
+        if isinstance(value, str):
+            import re
+
+            # Handle range strings like "350-500" -> take the midpoint
+            range_match = re.match(r"(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)", value)
+            if range_match:
+                low = float(range_match.group(1))
+                high = float(range_match.group(2))
+                return target_type((low + high) / 2)
+            # Handle strings with ~ prefix like "~200"
+            cleaned = re.sub(r"[^\d.]", "", value)
+            if cleaned:
+                return target_type(float(cleaned))
+        return target_type(0)
+
     def _parse_planning_result(
         self,
         data: dict[str, Any],
@@ -515,8 +542,8 @@ Respond ONLY with the JSON object, no additional text."""
                     description=step.get("description", ""),
                     requirements=step.get("requirements", []),
                     dependencies=step.get("dependencies", []),
-                    estimated_loc=step.get("estimated_loc", 0),
-                    estimated_hours=step.get("estimated_hours", 0.0),
+                    estimated_loc=self._coerce_numeric(step.get("estimated_loc", 0), int),
+                    estimated_hours=self._coerce_numeric(step.get("estimated_hours", 0.0), float),
                     parallelizable=step.get("parallelizable", True),
                     testing_requirements=step.get("testing_requirements", []),
                 )

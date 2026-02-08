@@ -32,6 +32,17 @@ class FileChange:
 
 
 @dataclass
+class SubtaskResult:
+    """Result of a single subtask execution."""
+
+    subtask_id: str
+    file_changes: list[FileChange]
+    metrics: AgentMetrics
+    success: bool
+    error: str | None = None
+
+
+@dataclass
 class BuilderStepResult:
     """Result of a build step execution."""
 
@@ -159,6 +170,160 @@ When you receive feedback:
                 metrics=AgentMetrics(
                     agent_type="builder", model=self.model, success=False, error=str(e)
                 ),
+                success=False,
+                error=str(e),
+            )
+
+    async def execute_subtask(
+        self,
+        context: BuilderContext,
+        sub_task: dict[str, Any],
+        subtask_index: int,
+        total_subtasks: int,
+    ) -> SubtaskResult:
+        """
+        Execute a single subtask and return its file changes.
+
+        Unlike execute_step() which runs all subtasks and accumulates results,
+        this method runs one subtask at a time so the orchestrator can commit
+        and queue reviews per-subtask.
+
+        Conversation context is preserved across calls (same agent instance).
+
+        Args:
+            context: The builder context with spec, feedback, and step info
+            sub_task: Single subtask dict with id, files, description
+            subtask_index: 0-based index of this subtask
+            total_subtasks: Total number of subtasks in this step
+
+        Returns:
+            SubtaskResult with this subtask's file changes and metrics
+        """
+        step = context.current_step
+        sub_task_id = sub_task.get("id", f"sub-{subtask_index + 1}")
+        files = sub_task.get("files", [])
+        description = sub_task.get("description", "")
+
+        # Normalize files to list of dicts
+        normalized_files = []
+        for f in files:
+            if isinstance(f, str):
+                normalized_files.append({"path": f, "description": "", "action": "create"})
+            elif isinstance(f, dict):
+                normalized_files.append(
+                    {
+                        "path": f.get("path", ""),
+                        "description": f.get("description", ""),
+                        "action": f.get("action", "create"),
+                    }
+                )
+            else:
+                normalized_files.append({"path": str(f), "description": "", "action": "create"})
+
+        file_paths = [f["path"] for f in normalized_files]
+
+        logger.info(
+            "builder_executing_subtask",
+            subtask_num=subtask_index + 1,
+            total_subtasks=total_subtasks,
+            subtask_id=sub_task_id,
+            files=file_paths,
+            batch_mode=self.use_batch_api,
+        )
+
+        file_changes: list[FileChange] = []
+        metrics = AgentMetrics(agent_type="builder", model=self.model, success=True)
+
+        try:
+            if self.use_batch_api and self.batch_client and len(normalized_files) > 1:
+                # Parallel batch execution
+                batch_requests = []
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context,
+                        file_info["path"],
+                        file_info["description"],
+                        {"files": files, "sub_task": description},
+                    )
+                    batch_requests.append((file_info["path"], prompt))
+
+                results = await self.invoke_batch_parallel(
+                    batch_requests,
+                    step_id=step.step_id,
+                    phase=f"subtask_{sub_task_id}",
+                )
+
+                for file_info in normalized_files:
+                    file_path = file_info["path"]
+                    if file_path in results:
+                        response, m = results[file_path]
+                        metrics.input_tokens += m.input_tokens
+                        metrics.output_tokens += m.output_tokens
+                        metrics.duration_seconds += m.duration_seconds
+                        metrics.cost += m.cost
+
+                        if m.success:
+                            content = self._parse_file_content_response(response, file_path)
+                            if content:
+                                file_changes.append(
+                                    FileChange(
+                                        path=file_path,
+                                        action=file_info["action"],
+                                        content=content,
+                                    )
+                                )
+                        else:
+                            logger.warning(
+                                "builder_file_generation_failed",
+                                file_path=file_path,
+                                error=m.error,
+                            )
+            else:
+                # Sequential execution
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context,
+                        file_info["path"],
+                        file_info["description"],
+                        {"files": files, "sub_task": description},
+                    )
+                    response, m = await self.invoke(prompt)
+                    metrics.input_tokens += m.input_tokens
+                    metrics.output_tokens += m.output_tokens
+                    metrics.duration_seconds += m.duration_seconds
+                    metrics.cost += m.cost
+
+                    content = self._parse_file_content_response(response, file_info["path"])
+                    if content:
+                        file_changes.append(
+                            FileChange(
+                                path=file_info["path"],
+                                action=file_info["action"],
+                                content=content,
+                            )
+                        )
+
+            return SubtaskResult(
+                subtask_id=sub_task_id,
+                file_changes=file_changes,
+                metrics=metrics,
+                success=True,
+            )
+
+        except Exception as e:
+            logger.error(
+                "builder_subtask_error",
+                error=str(e),
+                subtask_id=sub_task_id,
+                step_id=step.step_id,
+                exc_info=True,
+            )
+            metrics.success = False
+            metrics.error = str(e)
+            return SubtaskResult(
+                subtask_id=sub_task_id,
+                file_changes=file_changes,
+                metrics=metrics,
                 success=False,
                 error=str(e),
             )

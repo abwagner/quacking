@@ -155,7 +155,9 @@ def calculate_cost(
 class ModelConfig:
     """Configuration for AI model usage."""
 
-    builder: str = CLAUDE_OPUS_4_6
+    builder: str = (
+        CLAUDE_SONNET_4_5  # Sonnet has higher rate limits; Opus too slow for many sub-tasks
+    )
     adversary: str = CLAUDE_SONNET_4_5
     planning: str = CLAUDE_OPUS_4_6
     spec_manager: str = CLAUDE_SONNET_4_5
@@ -165,7 +167,7 @@ class ModelConfig:
 class PlanningAgentConfig:
     """Configuration for the Planning Agent."""
 
-    max_tokens: int = 16000  # Opus 4 max is 32000, 16k is plenty for planning
+    max_tokens: int = 32000  # Large specs need full 32K for build_plan + ci_config + builder_spec
     temperature: float = 0.7
 
 

@@ -2639,43 +2639,94 @@ async def _handle_daemon_message(
         }
 
     elif action == "step_invocations":
-        # Get invocations (prompt/response pairs) for a specific step
+        # Get invocations (prompt/response pairs) for a specific step,
+        # optionally filtered to a specific subtask
         step_id = data.get("step_id")
         if not step_id:
             return {"type": "error", "message": "step_id required"}
 
+        subtask_id = data.get("subtask_id")
+
         orchestrator = daemon_state.get("orchestrator")
-        if not orchestrator:
-            # Fallback: try to use project_folder from daemon_state
+        transcripts_dir = None
+        if orchestrator:
+            transcripts_dir = orchestrator.feud_data_dir / "transcripts"
+        else:
             project_folder = daemon_state.get("project_folder")
             if project_folder:
-                transcripts_dir = Path(project_folder) / ".feud" / "transcripts"
-                if transcripts_dir.exists():
-                    from feud.core.transcript_parser import get_invocations_for_step
+                candidate = Path(project_folder) / ".feud" / "transcripts"
+                if candidate.exists():
+                    transcripts_dir = candidate
 
-                    invocations = get_invocations_for_step(transcripts_dir, step_id)
-                    return {
-                        "type": "step_invocations",
-                        "data": {
-                            "step_id": step_id,
-                            "invocations": [inv.to_dict() for inv in invocations],
-                            "total": len(invocations),
-                        },
-                    }
+        if not transcripts_dir:
             return {
                 "type": "step_invocations",
-                "data": {"step_id": step_id, "invocations": [], "total": 0},
+                "data": {
+                    "step_id": step_id,
+                    "subtask_id": subtask_id,
+                    "invocations": [],
+                    "total": 0,
+                },
             }
 
-        from feud.core.transcript_parser import get_invocations_for_step
+        from feud.core.transcript_parser import (
+            get_invocations_for_step,
+            get_invocations_for_subtask,
+        )
 
-        transcripts_dir = orchestrator.feud_data_dir / "transcripts"
-        invocations = get_invocations_for_step(transcripts_dir, step_id)
+        if subtask_id:
+            invocations = get_invocations_for_subtask(transcripts_dir, step_id, subtask_id)
+        else:
+            invocations = get_invocations_for_step(transcripts_dir, step_id)
 
         return {
             "type": "step_invocations",
             "data": {
                 "step_id": step_id,
+                "subtask_id": subtask_id,
+                "invocations": [inv.to_dict() for inv in invocations],
+                "total": len(invocations),
+            },
+        }
+
+    elif action == "subtask_invocations":
+        # Get invocations for a specific subtask within a step
+        step_id = data.get("step_id")
+        subtask_id = data.get("subtask_id")
+        if not step_id or not subtask_id:
+            return {"type": "error", "message": "step_id and subtask_id required"}
+
+        orchestrator = daemon_state.get("orchestrator")
+        transcripts_dir = None
+        if orchestrator:
+            transcripts_dir = orchestrator.feud_data_dir / "transcripts"
+        else:
+            project_folder = daemon_state.get("project_folder")
+            if project_folder:
+                candidate = Path(project_folder) / ".feud" / "transcripts"
+                if candidate.exists():
+                    transcripts_dir = candidate
+
+        if not transcripts_dir:
+            return {
+                "type": "subtask_invocations",
+                "data": {
+                    "step_id": step_id,
+                    "subtask_id": subtask_id,
+                    "invocations": [],
+                    "total": 0,
+                },
+            }
+
+        from feud.core.transcript_parser import get_invocations_for_subtask
+
+        invocations = get_invocations_for_subtask(transcripts_dir, step_id, subtask_id)
+
+        return {
+            "type": "subtask_invocations",
+            "data": {
+                "step_id": step_id,
+                "subtask_id": subtask_id,
                 "invocations": [inv.to_dict() for inv in invocations],
                 "total": len(invocations),
             },

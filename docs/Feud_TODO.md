@@ -1,6 +1,6 @@
 # Feud TDD - Remaining Work Items
 
-**Last Updated:** February 5, 2026
+**Last Updated:** February 6, 2026
 ---
 
 DO NOT UNDER ANY CIRCUMSTANCES USE THIS AS A CHECKLIST
@@ -15,10 +15,6 @@ These will be determined after running the benchmark project:
 - **Model Selection Defaults** - Section 7.A
 - **Effectiveness KPI Targets** - Section 9.2
 - **Batching Configuration** - Section 10.4
-
-## GUI Improvements
-
-- **Folder picker Browse button** - Currently using AppleScript dialog; needs testing and may need alternative approach
 
 ## Deferred / Future Work
 

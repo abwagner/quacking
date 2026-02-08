@@ -241,9 +241,62 @@ class GitManager:
     # =========================================================================
 
     def stage_files(self, files: list[str]) -> None:
-        """Stage files for commit."""
-        if files:
+        """Stage files for commit, handling .gitignore conflicts from builder-generated code."""
+        if not files:
+            return
+        try:
             self._run_git("add", *files)
+        except GitError as e:
+            if "ignored by one of your .gitignore files" in e.stderr:
+                # Builder generated both the .gitignore and the files.
+                # Fix by negating the ignored paths in .gitignore.
+                self._unignore_files(files)
+                self._run_git("add", *files)
+            else:
+                raise
+
+    def _unignore_files(self, files: list[str]) -> None:
+        """Add negation rules to .gitignore for files the builder created but accidentally ignored."""
+        # Ask git which files are ignored
+        ignored: list[str] = []
+        for f in files:
+            try:
+                self._run_git("check-ignore", "-q", f)
+                ignored.append(f)
+            except GitError:
+                pass  # Not ignored
+
+        if not ignored:
+            return
+
+        # Find which .gitignore files are responsible and add negation rules
+        gitignore_fixes: dict[str, list[str]] = {}
+        for f in ignored:
+            try:
+                out = self._run_git("check-ignore", "-v", f)
+                # Output: ".gitignore:3:pattern\tfile"
+                parts = out.split("\t")[0] if "\t" in out else out
+                gi_path = parts.split(":")[0]
+                if gi_path not in gitignore_fixes:
+                    gitignore_fixes[gi_path] = []
+                gitignore_fixes[gi_path].append(f)
+            except GitError:
+                pass
+
+        for gi_path, negated_files in gitignore_fixes.items():
+            gi_full = self.repo_path / gi_path
+            if gi_full.exists():
+                content = gi_full.read_text()
+                additions = "\n# Builder-generated files (auto-negated)\n"
+                for nf in negated_files:
+                    # Make path relative to the .gitignore location
+                    gi_dir = gi_full.parent
+                    try:
+                        rel = Path(nf).relative_to(gi_dir.relative_to(self.repo_path))
+                    except ValueError:
+                        rel = Path(nf)
+                    additions += f"!{rel}\n"
+                gi_full.write_text(content.rstrip("\n") + "\n" + additions)
 
     def stage_all(self) -> None:
         """Stage all changes."""
