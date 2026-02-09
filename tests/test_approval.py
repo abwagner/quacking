@@ -1,4 +1,4 @@
-"""Tests for Feud token approval system."""
+"""Tests for Quacking token approval system."""
 
 import asyncio
 import tempfile
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.approval import (
+from quacking.core.approval import (
     ApprovalManager,
     ApprovalMode,
     ApprovalStatus,
@@ -650,7 +650,7 @@ class TestGlobalApprovalManager:
 
     def test_get_set_approval_manager(self):
         # Initially None
-        from feud.core import approval
+        from quacking.core import approval
 
         original = approval._approval_manager
 

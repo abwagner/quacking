@@ -1,1 +1,1 @@
-"""Feud test suite."""
+"""Quacking test suite."""

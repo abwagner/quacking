@@ -2,9 +2,9 @@
 Integration tests for CLI-to-Daemon communication.
 
 These tests verify end-to-end flows:
-- `feud run` starting daemon and orchestration
-- `feud status` querying running daemon state
-- `feud escalations` resolving blocking escalations
+- `quacking run` starting daemon and orchestration
+- `quacking status` querying running daemon state
+- `quacking escalations` resolving blocking escalations
 """
 
 import json
@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from feud.cli import _handle_daemon_message, main
-from feud.core.escalation_handler import EscalationHandler
-from feud.core.models import (
+from quacking.cli import _handle_daemon_message, main
+from quacking.core.escalation_handler import EscalationHandler
+from quacking.core.models import (
     EscalationOption,
     EscalationType,
     EscalationUrgency,
@@ -70,27 +70,27 @@ def daemon_state():
     return {"orchestrator": None, "orchestrator_task": None}
 
 
-def setup_feud_project(spec_content: str | None = None) -> None:
-    """Helper to set up a feud project in current directory."""
-    Path(".feud").mkdir()
-    Path(".feud/projects/test-project").mkdir(parents=True)
-    Path(".feud/projects/test-project/escalations").mkdir(parents=True)
-    Path(".feud/specs").mkdir()
-    Path(".feud/history").mkdir()
-    Path(".feud/escalations").mkdir()
+def setup_quacking_project(spec_content: str | None = None) -> None:
+    """Helper to set up a quacking project in current directory."""
+    Path(".quacking").mkdir()
+    Path(".quacking/projects/test-project").mkdir(parents=True)
+    Path(".quacking/projects/test-project/escalations").mkdir(parents=True)
+    Path(".quacking/specs").mkdir()
+    Path(".quacking/history").mkdir()
+    Path(".quacking/escalations").mkdir()
 
-    Path(".feud/config.toml").write_text("""
+    Path(".quacking/config.toml").write_text("""
 [project]
 id = "test-project"
 name = "Test Project"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
 
     if spec_content:
-        Path(".feud/specs/canonical.md").write_text(spec_content)
+        Path(".quacking/specs/canonical.md").write_text(spec_content)
 
 
 # =============================================================================
@@ -99,17 +99,17 @@ project_repo = "."
 
 
 class TestCLIStatusIntegration:
-    """Integration tests for `feud status` command."""
+    """Integration tests for `quacking status` command."""
 
     def test_status_shows_building_phase(self):
         """Status command shows current phase from state file."""
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             # Write state file
-            Path(".feud/projects/test-project/state.json").write_text(
+            Path(".quacking/projects/test-project/state.json").write_text(
                 json.dumps(
                     {
                         "phase": "building",
@@ -134,10 +134,10 @@ class TestCLIStatusIntegration:
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             # Write state with escalations
-            Path(".feud/projects/test-project/state.json").write_text(
+            Path(".quacking/projects/test-project/state.json").write_text(
                 json.dumps(
                     {
                         "phase": "paused",
@@ -159,9 +159,9 @@ class TestCLIStatusIntegration:
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
-            Path(".feud/projects/test-project/state.json").write_text(
+            Path(".quacking/projects/test-project/state.json").write_text(
                 json.dumps(
                     {
                         "phase": "reviewing",
@@ -173,7 +173,7 @@ class TestCLIStatusIntegration:
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(
-                    main, ["--log-dir", "/tmp/feud-test-logs", "status", "--json"]
+                    main, ["--log-dir", "/tmp/quacking-test-logs", "status", "--json"]
                 )
 
             assert result.exit_code == 0
@@ -185,10 +185,10 @@ class TestCLIStatusIntegration:
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             # Initial state: planning
-            Path(".feud/projects/test-project/state.json").write_text(
+            Path(".quacking/projects/test-project/state.json").write_text(
                 json.dumps({"phase": "planning", "steps_completed": 0})
             )
 
@@ -198,7 +198,7 @@ class TestCLIStatusIntegration:
                 assert "planning" in result1.output.lower()
 
                 # Update state: building
-                Path(".feud/projects/test-project/state.json").write_text(
+                Path(".quacking/projects/test-project/state.json").write_text(
                     json.dumps(
                         {
                             "phase": "building",
@@ -213,7 +213,7 @@ class TestCLIStatusIntegration:
                 assert "building" in result2.output.lower()
 
                 # Update state: complete
-                Path(".feud/projects/test-project/state.json").write_text(
+                Path(".quacking/projects/test-project/state.json").write_text(
                     json.dumps(
                         {
                             "phase": "complete",
@@ -234,14 +234,14 @@ class TestCLIStatusIntegration:
 
 
 class TestCLIEscalationsIntegration:
-    """Integration tests for `feud escalations` command."""
+    """Integration tests for `quacking escalations` command."""
 
     def test_escalations_lists_pending(self):
         """Escalations command lists pending escalations."""
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             # Create an escalation file
             escalation_data = {
@@ -262,7 +262,7 @@ class TestCLIEscalationsIntegration:
                 "rationale": None,
                 "resolved_by": None,
             }
-            Path(".feud/projects/test-project/escalations/ESC-12345678.json").write_text(
+            Path(".quacking/projects/test-project/escalations/ESC-12345678.json").write_text(
                 json.dumps(escalation_data)
             )
 
@@ -278,7 +278,7 @@ class TestCLIEscalationsIntegration:
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             # Create an escalation file
             escalation_data = {
@@ -299,7 +299,7 @@ class TestCLIEscalationsIntegration:
                 "rationale": None,
                 "resolved_by": None,
             }
-            esc_path = Path(".feud/projects/test-project/escalations/ESC-RESOLVE1.json")
+            esc_path = Path(".quacking/projects/test-project/escalations/ESC-RESOLVE1.json")
             esc_path.write_text(json.dumps(escalation_data))
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -321,7 +321,7 @@ class TestCLIEscalationsIntegration:
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             escalation_data = {
                 "id": "ESC-INVALID1",
@@ -341,7 +341,7 @@ class TestCLIEscalationsIntegration:
                 "rationale": None,
                 "resolved_by": None,
             }
-            Path(".feud/projects/test-project/escalations/ESC-INVALID1.json").write_text(
+            Path(".quacking/projects/test-project/escalations/ESC-INVALID1.json").write_text(
                 json.dumps(escalation_data)
             )
 
@@ -547,10 +547,10 @@ class TestEndToEndFlows:
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            setup_feud_project()
+            setup_quacking_project()
 
             # Create handler and blocking escalation
-            esc_dir = Path(".feud/projects/test-project/escalations")
+            esc_dir = Path(".quacking/projects/test-project/escalations")
             handler = EscalationHandler(esc_dir)
             esc = handler.create_escalation(
                 esc_type=EscalationType.SECURITY_CONCERN,

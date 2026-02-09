@@ -1,5 +1,5 @@
 """
-Tests for feud/skills/spec_writing.py - Specification Writing Skill.
+Tests for quacking/skills/spec_writing.py - Specification Writing Skill.
 
 These tests cover the SpecWriterSkill class, state management,
 helper functions, and serialization.
@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from feud.skills.spec_writing import (
+from quacking.skills.spec_writing import (
     Component,
     Requirement,
     SpecWriterPhase,

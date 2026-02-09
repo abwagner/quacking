@@ -1,4 +1,4 @@
-# Feud Daemon WebSocket Protocol Specification
+# Quacking Daemon WebSocket Protocol Specification
 
 **Version:** 1.0.0
 **Status:** Stable
@@ -6,7 +6,7 @@
 
 ## Overview
 
-The Feud daemon provides a WebSocket interface for real-time communication with IDE integrations, monitoring tools, and external systems. This document specifies the protocol for interacting with the daemon.
+The Quacking daemon provides a WebSocket interface for real-time communication with IDE integrations, monitoring tools, and external systems. This document specifies the protocol for interacting with the daemon.
 
 ## Connection
 
@@ -588,7 +588,7 @@ Emitted when CI/CD results are available.
 ### JavaScript/TypeScript Example
 
 ```typescript
-class FeudClient {
+class QuackingClient {
   private ws: WebSocket;
   private requestId = 0;
   private pendingRequests = new Map<string, {resolve: Function, reject: Function}>();
@@ -657,7 +657,7 @@ import asyncio
 import json
 import websockets
 
-class FeudClient:
+class QuackingClient:
     def __init__(self, url: str = 'ws://localhost:8765'):
         self.url = url
         self.ws = None

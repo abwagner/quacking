@@ -1,28 +1,28 @@
-"""Tests for Feud configuration."""
+"""Tests for Quacking configuration."""
 
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from feud.core.config import (
+from quacking.core.config import (
     CLAUDE_HAIKU_4_5,
     CLAUDE_OPUS_4_5,
     CLAUDE_OPUS_4_6,
     CLAUDE_SONNET_4_5,
     BatchingConfig,
-    FeudConfig,
     ModelConfig,
+    QuackingConfig,
     calculate_cost,
     load_config,
 )
 
 
-class TestFeudConfig:
-    """Tests for FeudConfig."""
+class TestQuackingConfig:
+    """Tests for QuackingConfig."""
 
     def test_default_config(self):
-        config = FeudConfig(
+        config = QuackingConfig(
             project_id="test-project",
             project_name="Test Project",
             orchestrator_repo=Path("/tmp/orch"),
@@ -44,7 +44,7 @@ class TestFeudConfig:
             spec_manager=CLAUDE_HAIKU_4_5,
         )
 
-        config = FeudConfig(
+        config = QuackingConfig(
             project_id="test-project",
             project_name="Test Project",
             orchestrator_repo=Path("/tmp/orch"),
@@ -63,7 +63,7 @@ class TestFeudConfig:
             min_batch_for_savings=3,
         )
 
-        config = FeudConfig(
+        config = QuackingConfig(
             project_id="test-project",
             project_name="Test Project",
             orchestrator_repo=Path("/tmp/orch"),
@@ -76,7 +76,7 @@ class TestFeudConfig:
         assert config.batching.batch_timeout_seconds == 600
 
     def test_batching_defaults(self):
-        config = FeudConfig(
+        config = QuackingConfig(
             project_id="test-project",
             project_name="Test Project",
             orchestrator_repo=Path("/tmp/orch"),
@@ -100,7 +100,7 @@ id = "my-project"
 name = "My Project"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 
 [models]

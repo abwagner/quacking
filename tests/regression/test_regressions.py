@@ -1,5 +1,5 @@
 """
-Regression tests for Feud.
+Regression tests for Quacking.
 
 These tests verify that specific bugs don't reoccur and that
 expected behaviors remain stable across versions.
@@ -14,19 +14,19 @@ from unittest.mock import patch
 
 import pytest
 
-from feud.agents.base import AgentMetrics
-from feud.core.config import (
+from quacking.agents.base import AgentMetrics
+from quacking.core.config import (
     BatchingConfig,
     CISettings,
     HookDefinition,
     RunnerDefinition,
     calculate_cost,
 )
-from feud.core.context_manager import ContextManager
-from feud.core.escalation_handler import EscalationHandler
-from feud.core.git_manager import GitError, GitManager
-from feud.core.history_manager import HistoryManager
-from feud.core.models import (
+from quacking.core.context_manager import ContextManager
+from quacking.core.escalation_handler import EscalationHandler
+from quacking.core.git_manager import GitError, GitManager
+from quacking.core.history_manager import HistoryManager
+from quacking.core.models import (
     BuildPlan,
     BuildStep,
     CIResults,
@@ -37,9 +37,9 @@ from feud.core.models import (
     FindingCategory,
     FindingSeverity,
 )
-from feud.core.persistence import WriteAheadLog
-from feud.core.work_scheduler import WorkScheduler
-from feud.tracking.database import TrackingDatabase
+from quacking.core.persistence import WriteAheadLog
+from quacking.core.work_scheduler import WorkScheduler
+from quacking.tracking.database import TrackingDatabase
 
 
 def make_build_plan(steps: list[BuildStep], project_id: str = "test") -> BuildPlan:
@@ -567,7 +567,7 @@ class TestTokenEstimation:
 
     def test_token_estimate_within_bounds(self):
         """Token estimates should be within reasonable bounds."""
-        from feud.utils.tokens import estimate_tokens
+        from quacking.utils.tokens import estimate_tokens
 
         # Test with known content
         text = "Hello, world! " * 100  # ~1400 chars
@@ -579,7 +579,7 @@ class TestTokenEstimation:
 
     def test_code_estimation_higher_than_text(self):
         """Code should estimate higher tokens than plain text."""
-        from feud.utils.tokens import estimate_tokens
+        from quacking.utils.tokens import estimate_tokens
 
         text = "The quick brown fox jumps over the lazy dog."
         code = "def foo(): return bar.baz(x, y, z)"
@@ -736,7 +736,7 @@ class TestWALDurability:
             wal_path = Path(temp_dir) / "wal.jsonl"
             wal = WriteAheadLog(wal_path)
 
-            with patch("feud.core.persistence.os.fsync") as mock_fsync:
+            with patch("quacking.core.persistence.os.fsync") as mock_fsync:
                 wal.begin_operation(
                     operation="builder_step",
                     data={"step_id": "step-001", "test": "data"},
@@ -756,7 +756,7 @@ class TestWALDurability:
                 data={"step_id": "step-001"},
             )
 
-            with patch("feud.core.persistence.os.fsync") as mock_fsync:
+            with patch("quacking.core.persistence.os.fsync") as mock_fsync:
                 wal.complete_operation(op_id, result={"success": True})
 
                 assert mock_fsync.called
@@ -772,7 +772,7 @@ class TestWALDurability:
                 data={"step_id": "step-001"},
             )
 
-            with patch("feud.core.persistence.os.fsync") as mock_fsync:
+            with patch("quacking.core.persistence.os.fsync") as mock_fsync:
                 wal.fail_operation(op_id, error="Test error")
 
                 assert mock_fsync.called
@@ -891,28 +891,28 @@ class TestCLIErrorMessages:
         """Missing API key should show actionable error message."""
         from click.testing import CliRunner
 
-        from feud.cli import main
+        from quacking.cli import main
 
         runner = CliRunner()
 
         with runner.isolated_filesystem():
             # Create minimal config without API key
-            os.makedirs(".feud/specs", exist_ok=True)
-            Path(".feud/config.toml").write_text("""
+            os.makedirs(".quacking/specs", exist_ok=True)
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             # Create spec file so API key check is reached (otherwise spec error happens first)
-            Path(".feud/specs/canonical.md").write_text("# Test Spec\n")
+            Path(".quacking/specs/canonical.md").write_text("# Test Spec\n")
 
             # Mock get_api_key to return None (simulates no API key from any source)
-            # This is needed because API key can come from env, .feud/.env, ~/.feud/.env, or ~/.feud/credentials
-            with patch("feud.core.auth.get_api_key", return_value=None):
+            # This is needed because API key can come from env, .quacking/.env, ~/.quacking/.env, or ~/.quacking/credentials
+            with patch("quacking.core.auth.get_api_key", return_value=None):
                 result = runner.invoke(main, ["run"])
 
             assert result.exit_code == 1
@@ -926,19 +926,19 @@ project_repo = "."
         """Missing specification should show actionable error message."""
         from click.testing import CliRunner
 
-        from feud.cli import main
+        from quacking.cli import main
 
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            os.makedirs(".feud")
-            Path(".feud/config.toml").write_text("""
+            os.makedirs(".quacking")
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
 
@@ -951,15 +951,15 @@ project_repo = "."
             assert "--spec" in result.output or "canonical" in result.output.lower()
 
     def test_missing_config_shows_helpful_message(self):
-        """Missing config should suggest running feud init."""
+        """Missing config should suggest running quacking init."""
         from click.testing import CliRunner
 
-        from feud.cli import main
+        from quacking.cli import main
 
         runner = CliRunner()
 
         with runner.isolated_filesystem():
-            # No .feud directory
+            # No .quacking directory
             result = runner.invoke(main, ["run"])
 
             assert result.exit_code == 1

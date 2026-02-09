@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from feud.agents.base import AgentError, AgentMetrics
-from feud.agents.code_reviewer import (
+from quacking.agents.base import AgentError, AgentMetrics
+from quacking.agents.code_reviewer import (
     CodeReviewerAgent,
     CodeReviewResult,
 )
-from feud.core.models import (
+from quacking.core.models import (
     CIResults,
     CodeReviewerContext,
     FindingCategory,
@@ -24,7 +24,7 @@ class TestCodeReviewResult:
     """Tests for CodeReviewResult dataclass."""
 
     def test_create_result(self):
-        from feud.core.models import CodeReviewerOutput
+        from quacking.core.models import CodeReviewerOutput
 
         output = CodeReviewerOutput(
             step_id="step-1",
@@ -44,7 +44,7 @@ class TestCodeReviewerAgent:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     def test_agent_type(self, agent):
@@ -62,7 +62,7 @@ class TestCodeReviewerPromptBuilding:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     @pytest.fixture
@@ -107,11 +107,11 @@ class TestCodeReviewerSpecChangesInPrompt:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     def test_prompt_includes_spec_changes(self, agent):
-        from feud.core.models import SpecChangeProposal
+        from quacking.core.models import SpecChangeProposal
 
         context = CodeReviewerContext(
             canonical_spec="# Canonical",
@@ -165,7 +165,7 @@ class TestCodeReviewerCIFormatting:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     def test_format_ci_results_full(self, agent):
@@ -199,7 +199,7 @@ class TestCodeReviewerFindingsParsing:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     def test_parse_findings_complete(self, agent):
@@ -266,7 +266,7 @@ class TestCodeReviewerTestParsing:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     def test_parse_review_tests(self, agent):
@@ -305,7 +305,7 @@ class TestCodeReviewerEvaluation:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     @pytest.fixture
@@ -418,7 +418,7 @@ class TestCodeReviewerBatchEvaluation:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield CodeReviewerAgent(model="test-model")
 
     @pytest.fixture

@@ -1,0 +1,1485 @@
+"""
+VDD Orchestrator - Core orchestration loop for Quacking VDD Framework.
+
+The orchestrator coordinates all agents and manages the build process:
+1. Planning Phase: Create build plan and derive builder spec
+2. Build Loop: Iterate through steps with Builder and Reviewer reviews
+3. Feedback Loop: Process findings and update specifications
+"""
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from quacking.agents.base import AgentMetrics, set_transcript_dir
+from quacking.agents.builder import BuilderAgent
+from quacking.agents.code_reviewer import CodeReviewerAgent
+from quacking.agents.planning import PlanningAgent, PlanningResult
+from quacking.agents.spec_manager import SpecManagerAgent
+from quacking.agents.spec_reviewer import SpecReviewerAgent
+from quacking.core.batch_api import BatchAPIClient
+from quacking.core.ci_manager import CIManager
+from quacking.core.config import QuackingConfig
+from quacking.core.context_manager import ContextManager
+from quacking.core.escalation_handler import EscalationHandler
+from quacking.core.git_manager import GitManager
+from quacking.core.history_manager import HistoryManager
+from quacking.core.logging import get_logger
+from quacking.core.models import (
+    BuildPlan,
+    BuildQueueItem,
+    CIResults,
+    Finding,
+    ProjectMetrics,
+    StepStatus,
+)
+from quacking.core.persistence import PersistentOrchestrator
+from quacking.core.work_scheduler import SchedulerError, WorkScheduler
+from quacking.tracking.database import TrackingDatabase
+from quacking.tracking.metrics import MetricsTracker
+
+
+class OrchestratorError(Exception):
+    """Raised when orchestration fails."""
+
+    pass
+
+
+@dataclass
+class OrchestratorState:
+    """Current state of the orchestrator."""
+
+    phase: str  # "idle", "planning", "building", "reviewing", "paused", "complete"
+    current_step: str | None
+    steps_completed: int
+    steps_total: int
+    pending_escalations: int
+    builder_busy: bool
+
+
+@dataclass
+class ProjectResult:
+    """Result of a complete project run."""
+
+    status: str  # "complete", "failed", "paused"
+    metrics: ProjectMetrics
+    history: dict[str, Any]
+    findings: list[Finding]
+
+
+class VDDOrchestrator:
+    """
+    Main orchestrator for Verification-Driven Development.
+
+    Coordinates:
+    - Planning Agent: Creates build plan and derives builder spec
+    - Builder Agent: Implements features step by step
+    - Spec Reviewer: Evaluates proposed spec changes
+    - Code Reviewer: Reviews implementations
+    - Spec Manager: Generates feedback documents
+
+    Manages:
+    - Work queues and scheduling
+    - CI/CD integration
+    - Context isolation
+    - Process history
+    - Escalations
+    """
+
+    def __init__(
+        self,
+        config: QuackingConfig,
+        project_name: str | None = None,
+        on_escalation: Callable[..., Any] | None = None,
+        on_step_complete: Callable[..., Any] | None = None,
+    ):
+        """
+        Initialize the orchestrator.
+
+        Args:
+            config: Quacking configuration
+            project_name: Human-readable project name (used for tracking)
+            on_escalation: Callback when escalation is created
+            on_step_complete: Callback when a step completes
+        """
+        self.config = config
+        self.project_name = project_name or config.project_id
+        # Normalize project name for folder (lowercase, replace spaces with dashes)
+        self.project_id = self.project_name.lower().replace(" ", "-")
+
+        # Paths - project repo and its .quacking data directory
+        self.orch_repo = config.orchestrator_repo  # Keep for backwards compat
+        self.proj_repo = config.project_repo / self.project_id
+        self.quacking_data_dir = self.proj_repo / ".quacking"  # Project-specific data
+
+        # Ensure directories exist
+        self.proj_repo.mkdir(parents=True, exist_ok=True)
+        self.quacking_data_dir.mkdir(parents=True, exist_ok=True)
+
+        # Initialize per-invocation transcript logging
+        transcript_dir = self.quacking_data_dir / "transcripts"
+        set_transcript_dir(transcript_dir)
+
+        # Initialize tracking database (per-project, stored in project's .quacking/)
+        db_path = self.quacking_data_dir / "quacking.db"
+        self.tracking_db = TrackingDatabase(db_path)
+
+        # Get or create project in database by NAME (not ID)
+        # This ensures same project name always references same data
+        self.db_project_id = self.tracking_db.get_or_create_project_by_name(
+            name=self.project_name,
+        )
+
+        # Initialize metrics tracker
+        self.metrics_tracker = MetricsTracker(self.tracking_db, self.db_project_id)
+
+        # Initialize project repo (creates and git inits if needed)
+        self.git_mgr = GitManager.init_repo(self.proj_repo)
+
+        # Core managers - all use project's .quacking directory
+        self.context_mgr = ContextManager(
+            self.project_id, self.quacking_data_dir, self.proj_repo, verify_isolation=False
+        )
+        self.history_mgr = HistoryManager(self.quacking_data_dir, self.project_id)
+        self.ci_mgr = CIManager(self.proj_repo)
+        self.escalation_handler = EscalationHandler(self.quacking_data_dir / "escalations")
+
+        # WAL persistence for crash recovery
+        self.persistence = PersistentOrchestrator(self.quacking_data_dir)
+        self._logger = get_logger(__name__)
+
+        # Scheduler (initialized after planning)
+        self.scheduler: WorkScheduler | None = None
+
+        # Build plan (set after planning)
+        self.build_plan: BuildPlan | None = None
+
+        # Agents (initialized on demand)
+        self._planning_agent: PlanningAgent | None = None
+        self._builder_agent: BuilderAgent | None = None
+        self._spec_reviewer: SpecReviewerAgent | None = None
+        self._code_reviewer: CodeReviewerAgent | None = None
+        self._spec_manager: SpecManagerAgent | None = None
+
+        # Callbacks
+        self.on_escalation = on_escalation
+        self.on_step_complete = on_step_complete
+        self.on_rate_limit: Callable[[dict[str, Any]], None] | None = None
+
+        # Batch API support (50% cost savings)
+        self.use_batch_api = config.use_batch_api
+        self._batch_client: BatchAPIClient | None = None
+        if self.use_batch_api:
+            self._batch_client = BatchAPIClient(
+                api_key=config.anthropic_api_key,
+                storage_dir=self.quacking_data_dir / "batches",
+            )
+
+        # Track pending batch requests: custom_id -> (step_id, agent_type, context)
+        self._pending_batch_requests: dict[str, tuple[str, str, Any]] = {}
+        self._current_batch_id: str | None = None
+
+        # State
+        self._phase = "idle"
+        self._paused = False
+
+        # Activity tracking for GUI
+        self.current_step_id: str | None = None
+        self.current_activity: str | None = None
+        self.current_sub_tasks: list[dict[str, Any]] = []
+        self._on_progress: Callable[[str], None] | None = None
+
+        # Metrics (in-memory, also persisted to DB)
+        self.metrics = ProjectMetrics(
+            project_id=self.project_id,
+            started_at=datetime.now(),
+        )
+
+    def _handle_rate_limit(self, info: dict[str, Any]) -> None:
+        """Called when any agent hits a rate limit. Broadcasts to GUI."""
+        self._logger.warning("rate_limit_hit_orchestrator", **info)
+        if self.on_rate_limit:
+            self.on_rate_limit(info)
+
+    # =========================================================================
+    # AGENT PROPERTIES (lazy initialization)
+    # =========================================================================
+
+    @property
+    def planning_agent(self) -> PlanningAgent:
+        if self._planning_agent is None:
+            self._planning_agent = PlanningAgent(
+                model=self.config.models.planning,
+                api_key=self.config.anthropic_api_key,
+                max_tokens=self.config.planning.max_tokens,
+                temperature=self.config.planning.temperature,
+                batch_client=self._batch_client,
+                use_batch_api=self.use_batch_api,
+            )
+            self._planning_agent._on_rate_limit = self._handle_rate_limit
+        return self._planning_agent
+
+    @property
+    def builder_agent(self) -> BuilderAgent:
+        if self._builder_agent is None:
+            self._builder_agent = BuilderAgent(
+                model=self.config.models.builder,
+                api_key=self.config.anthropic_api_key,
+                max_tokens=self.config.builder.max_tokens_per_step,
+                temperature=self.config.builder.temperature,
+                batch_client=self._batch_client,
+                use_batch_api=self.use_batch_api,
+            )
+            self._builder_agent._on_rate_limit = self._handle_rate_limit
+        return self._builder_agent
+
+    @property
+    def spec_reviewer(self) -> SpecReviewerAgent:
+        # Always create fresh instance (ephemeral)
+        agent = SpecReviewerAgent(
+            model=self.config.models.reviewer,
+            api_key=self.config.anthropic_api_key,
+            temperature=self.config.reviewer.temperature,
+            batch_client=self._batch_client,
+            use_batch_api=self.use_batch_api,
+        )
+        agent._on_rate_limit = self._handle_rate_limit
+        return agent
+
+    @property
+    def code_reviewer(self) -> CodeReviewerAgent:
+        # Always create fresh instance (ephemeral)
+        agent = CodeReviewerAgent(
+            model=self.config.models.reviewer,
+            api_key=self.config.anthropic_api_key,
+            temperature=self.config.reviewer.temperature,
+            batch_client=self._batch_client,
+            use_batch_api=self.use_batch_api,
+        )
+        agent._on_rate_limit = self._handle_rate_limit
+        return agent
+
+    @property
+    def spec_manager(self) -> SpecManagerAgent:
+        if self._spec_manager is None:
+            self._spec_manager = SpecManagerAgent(
+                model=self.config.models.spec_manager,
+                api_key=self.config.anthropic_api_key,
+                batch_client=self._batch_client,
+                use_batch_api=self.use_batch_api,
+            )
+            self._spec_manager._on_rate_limit = self._handle_rate_limit
+        return self._spec_manager
+
+    # =========================================================================
+    # ACTIVITY TRACKING (for GUI progress display)
+    # =========================================================================
+
+    def _persist_activity(self) -> None:
+        """Persist current activity state to a file for crash recovery."""
+        activity_file = self.quacking_data_dir / "current_activity.json"
+        try:
+            import json
+
+            activity_file.write_text(
+                json.dumps(
+                    {
+                        "step_id": self.current_step_id,
+                        "activity": self.current_activity,
+                        "sub_tasks": self.current_sub_tasks,
+                        "updated_at": datetime.now().isoformat(),
+                    }
+                )
+            )
+        except Exception as e:
+            self._logger.warning("activity_persist_failed", error=str(e))
+
+    def _clear_activity(self) -> None:
+        """Clear activity tracking (when step completes or fails)."""
+        self.current_step_id = None
+        self.current_activity = None
+        self.current_sub_tasks = []
+        # Remove activity file
+        activity_file = self.quacking_data_dir / "current_activity.json"
+        if activity_file.exists():
+            activity_file.unlink()
+
+    def _restore_activity(self) -> None:
+        """Restore activity state from file (called on resume)."""
+        activity_file = self.quacking_data_dir / "current_activity.json"
+        if activity_file.exists():
+            try:
+                import json
+
+                data = json.loads(activity_file.read_text())
+                self.current_step_id = data.get("step_id")
+                self.current_activity = data.get("activity", "Recovering...")
+                self.current_sub_tasks = data.get("sub_tasks", [])
+                self._logger.info(
+                    "activity_restored",
+                    step_id=self.current_step_id,
+                    activity=self.current_activity,
+                )
+            except Exception as e:
+                self._logger.warning("activity_restore_failed", error=str(e))
+
+    # =========================================================================
+    # MAIN ORCHESTRATION
+    # =========================================================================
+
+    async def run_project(
+        self, canonical_spec: str, on_progress: Callable[[str], None] | None = None
+    ) -> ProjectResult:
+        """
+        Run the complete VDD process for a project.
+
+        Args:
+            canonical_spec: The canonical specification content
+            on_progress: Optional callback for progress messages
+
+        Returns:
+            ProjectResult with status, metrics, and findings
+        """
+        self._on_progress = on_progress
+
+        def log(msg: str) -> None:
+            if self._on_progress:
+                self._on_progress(msg)
+
+        self._log = log  # Store for use in other methods
+        self._phase = "planning"
+        self.metrics.started_at = datetime.now()
+
+        try:
+            # Phase 1: Planning
+            log("Starting planning phase...")
+            plan_result = await self._run_planning(canonical_spec)
+            self.build_plan = plan_result.build_plan
+            self.metrics.total_steps = len(self.build_plan.steps)
+
+            log(f"Planning complete: {len(self.build_plan.steps)} steps created")
+            for step in self.build_plan.steps:
+                deps = f" (depends on: {', '.join(step.dependencies)})" if step.dependencies else ""
+                log(f"  - {step.step_id}: {step.description[:50]}...{deps}")
+
+            # Phase 1.5: Plan Review
+            self._phase = "plan_review"
+            log("Reviewing plan...")
+            plan_result = await self._review_plan(plan_result, canonical_spec)
+            # Plan may have been revised — update build plan and scheduler
+            if plan_result.build_plan is not self.build_plan:
+                self.build_plan = plan_result.build_plan
+                self.metrics.total_steps = len(self.build_plan.steps)
+                # Re-save and re-initialize scheduler with revised plan
+                build_plan_path = self._get_project_dir() / "build_plan.json"
+                self.build_plan.save(build_plan_path)
+                self.scheduler = WorkScheduler(
+                    self.build_plan,
+                    self.config.batching,
+                )
+                self.context_mgr.save_builder_spec(plan_result.builder_spec)
+                log(f"Plan revised: now {len(self.build_plan.steps)} steps")
+
+            # Phase 2: Build Loop
+            self._phase = "building"
+            log("Entering build loop...")
+            tick_count = 0
+            if self.scheduler is None:
+                raise OrchestratorError("Scheduler not initialized")
+            while not self.scheduler.all_complete():
+                if self._paused:
+                    self._phase = "paused"
+                    await asyncio.sleep(1)
+                    continue
+
+                tick_count += 1
+                # Log every 300 ticks (~30 seconds since tick sleeps 0.1s)
+                if tick_count % 300 == 1:
+                    progress = self.scheduler.get_progress()
+                    log(f"Progress: {progress['reviewed']}/{progress['total']} steps complete")
+
+                await self._tick()
+
+            # Complete
+            self._phase = "complete"
+            self.metrics.completed_at = datetime.now()
+
+            return ProjectResult(
+                status="complete",
+                metrics=self.metrics,
+                history=self.history_mgr.export_dag(),
+                findings=self._collect_all_findings(),
+            )
+
+        except Exception as e:
+            self._phase = "failed"
+            raise OrchestratorError(f"Orchestration failed: {e}")
+
+    def _record_agent_metrics(self, metrics: AgentMetrics, step_id: str | None = None) -> None:
+        """Record agent metrics to the tracking database."""
+        self.metrics_tracker.record(
+            agent_type=metrics.agent_type,
+            model=metrics.model,
+            input_tokens=metrics.input_tokens,
+            output_tokens=metrics.output_tokens,
+            duration_seconds=metrics.duration_seconds,
+            step_id=step_id,
+        )
+
+    async def _run_planning(self, canonical_spec: str) -> PlanningResult:
+        """Run the Planning Agent to create the build plan."""
+        # Save canonical spec
+        self.context_mgr.save_canonical_spec(canonical_spec)
+
+        # Prepare formula parameters if configured
+        formula_name = self.config.formula.name if self.config.formula else None
+        formula_variables = self.config.formula.variables if self.config.formula else None
+
+        # Run planning (with optional formula template)
+        plan_result = await self.planning_agent.create_plan(
+            canonical_spec,
+            project_context={"project_id": self.project_id},
+            formula_name=formula_name,
+            formula_variables=formula_variables,
+            quacking_dir=self.quacking_data_dir,
+        )
+
+        # Record metrics to database
+        self._record_agent_metrics(plan_result.metrics)
+
+        # Save builder spec
+        self.context_mgr.save_builder_spec(plan_result.builder_spec)
+
+        # Save build plan for recovery
+        build_plan_path = self._get_project_dir() / "build_plan.json"
+        plan_result.build_plan.save(build_plan_path)
+
+        # Initialize scheduler
+        self.scheduler = WorkScheduler(
+            plan_result.build_plan,
+            self.config.batching,
+        )
+
+        # Record in history
+        self.history_mgr.record_plan_created(
+            {"steps": len(plan_result.build_plan.steps)},
+            self.context_mgr.get_canonical_spec_hash(),
+        )
+
+        # Update in-memory metrics
+        self.metrics.total_tokens += (
+            plan_result.metrics.input_tokens + plan_result.metrics.output_tokens
+        )
+
+        return plan_result
+
+    async def _review_plan(
+        self, plan_result: PlanningResult, canonical_spec: str
+    ) -> PlanningResult:
+        """
+        Review the build plan with the code reviewer before building.
+
+        The reviewer evaluates the plan for quality issues (too many steps,
+        missing dependencies, scope mismatch, etc.). If issues are found,
+        the planner revises and the review loops (max 3 rounds).
+
+        Returns:
+            Possibly revised PlanningResult
+        """
+        import json as json_module
+
+        log = getattr(self, "_log", lambda x: None)
+        max_rounds = 3
+
+        for round_num in range(max_rounds):
+            # Build review prompt with plan JSON, builder spec, and canonical spec
+            plan_json = json_module.dumps(plan_result.build_plan.to_dict(), indent=2)
+            review_prompt = (
+                "Review this build plan for a VDD project. Evaluate:\n"
+                "1. Are the number of steps appropriate for the spec complexity?\n"
+                "2. Are dependencies correctly ordered?\n"
+                "3. Does each step map to requirements in the spec?\n"
+                "4. Are there redundant or overly granular steps?\n"
+                "5. Is the scope correct (not too broad, not too narrow)?\n\n"
+                f"## Canonical Specification\n\n{canonical_spec}\n\n"
+                f"## Builder Specification\n\n{plan_result.builder_spec}\n\n"
+                f"## Build Plan\n\n```json\n{plan_json}\n```\n\n"
+                'Respond with JSON: {"verdict": "approve" or "revise", '
+                '"issues": ["issue1", ...], "summary": "brief assessment"}'
+            )
+
+            # Use code reviewer (Opus) for plan review
+            reviewer = self.code_reviewer
+            reviewer.set_step_context(None, phase="plan_review")
+            response_text, review_metrics = await reviewer.invoke(review_prompt)
+            reviewer.clear_step_context()
+
+            # Record metrics
+            self._record_agent_metrics(review_metrics)
+            try:
+                # Extract JSON from response (may be wrapped in markdown)
+                json_start = response_text.find("{")
+                json_end = response_text.rfind("}") + 1
+                if json_start >= 0 and json_end > json_start:
+                    review_data = json_module.loads(response_text[json_start:json_end])
+                else:
+                    review_data = {"verdict": "approve", "summary": "Could not parse review"}
+            except (json_module.JSONDecodeError, ValueError):
+                review_data = {"verdict": "approve", "summary": "Could not parse review"}
+
+            verdict = review_data.get("verdict", "approve")
+            issues = review_data.get("issues", [])
+            summary = review_data.get("summary", "")
+
+            # Record in history
+            from quacking.core.models import HistoryNodeType
+
+            self.history_mgr.record(
+                HistoryNodeType.PLAN_REVIEWED,
+                {
+                    "round": round_num + 1,
+                    "verdict": verdict,
+                    "issues": issues,
+                    "summary": summary,
+                },
+            )
+
+            if verdict == "approve":
+                log(f"Plan approved by reviewer: {summary}")
+                return plan_result
+
+            # Revise the plan
+            log(f"Plan review round {round_num + 1}: revision needed - {summary}")
+            for issue in issues:
+                log(f"  - {issue}")
+
+            plan_result = await self.planning_agent.revise_plan(plan_result, issues, canonical_spec)
+
+            # Update build plan and scheduler
+            self.build_plan = plan_result.build_plan
+            build_plan_path = self._get_project_dir() / "build_plan.json"
+            self.build_plan.save(build_plan_path)
+            self.scheduler = WorkScheduler(self.build_plan, self.config.batching)
+            self.context_mgr.save_builder_spec(plan_result.builder_spec)
+
+            self._record_agent_metrics(plan_result.metrics)
+
+        # Max rounds exceeded — proceed with warning
+        log(f"Plan review: max {max_rounds} rounds reached, proceeding with current plan")
+        return plan_result
+
+    def _get_project_dir(self) -> Path:
+        """Get the project's .quacking data directory."""
+        self.quacking_data_dir.mkdir(parents=True, exist_ok=True)
+        return self.quacking_data_dir
+
+    async def _tick(self) -> None:
+        """Single iteration of the orchestration loop."""
+        log = getattr(self, "_log", lambda x: None)
+
+        # Check for pending escalations
+        if self.escalation_handler.has_blocking_escalations():
+            self._phase = "paused"
+            # Poll for resolution
+            self.escalation_handler.poll_for_responses()
+            await asyncio.sleep(1)
+            return
+
+        # Scheduler should always be initialized before _tick is called
+        if self.scheduler is None or self.build_plan is None:
+            raise OrchestratorError("Scheduler or build plan not initialized")
+
+        self._phase = "building"
+
+        # Check if Builder can take new work
+        if not self.scheduler.builder_busy:
+            next_step = self.scheduler.get_eligible_step()
+            if next_step:
+                log(f"Assigning step to builder: {next_step.step_id}")
+                await self._assign_to_builder(next_step)
+
+        # Process review queue
+        review_item = self.scheduler.get_next_review()
+        if review_item:
+            self._phase = "reviewing"
+            subtask_label = f"/{review_item.subtask_id}" if review_item.subtask_id else ""
+            log(f"Running review for: {review_item.step_id}{subtask_label}")
+            await self._run_review(
+                review_item.step_id, review_item.commit_hash, review_item.subtask_id
+            )
+
+        # Check for batch timeout
+        batch = self.scheduler.check_batch_timeout()
+        if batch:
+            log(f"Processing batch: {batch.batch_id}")
+            await self._process_batch(batch)
+
+        # Small delay to prevent tight loop
+        await asyncio.sleep(0.1)
+
+    async def _assign_to_builder(self, item: BuildQueueItem) -> None:
+        """Assign a step to the Builder Agent."""
+        log = getattr(self, "_log", lambda x: None)
+
+        # These should be initialized before _assign_to_builder is called
+        if self.scheduler is None or self.build_plan is None:
+            raise OrchestratorError("Scheduler or build plan not initialized")
+
+        step_id = item.step_id
+        step = self.build_plan.get_step(step_id)
+
+        if step is None:
+            raise OrchestratorError(f"Step not found: {step_id}")
+
+        log(f"Builder starting step: {step_id} - {step.description[:60]}...")
+
+        # Update activity tracking for GUI
+        self.current_step_id = step_id
+        self.current_activity = "Preparing to build..."
+        self.current_sub_tasks = [
+            {"description": "Analyze step requirements", "status": "pending"},
+            {"description": "Implement code changes", "status": "pending"},
+            {"description": "Create/update tests", "status": "pending"},
+            {"description": "Commit changes", "status": "pending"},
+        ]
+        self._persist_activity()  # Persist for crash recovery
+
+        # Mark as assigned
+        self.scheduler.assign_to_builder(step_id)
+
+        # Record in history
+        self.history_mgr.record_step_assigned(
+            step_id,
+            self.context_mgr.get_builder_spec_snapshot(),
+        )
+
+        # Get context
+        context = self.context_mgr.get_builder_context(step)
+
+        # WAL: Log operation start for crash recovery
+        wal_op_id = self.persistence.begin_builder_step(
+            step_id=step_id,
+            context={"step_description": step.description, "requirements": step.requirements},
+            conversation=self.builder_agent.get_conversation_history(),
+        )
+        self._logger.debug("wal_builder_step_start", step_id=step_id, wal_op_id=wal_op_id)
+
+        # Set step context on builder for batch recovery tracking
+        self.builder_agent.set_step_context(step_id, phase="analyze", project_id=self.project_id)
+
+        # Phase 1: Builder analyzes the step
+        self.current_activity = "Analyzing step requirements..."
+        self.current_sub_tasks[0]["status"] = "in_progress"
+        log("Phase 1: Builder analyzing step...")
+        analysis = await self.builder_agent.analyze_step(context)
+        proposed_files = analysis.get("proposed_files", [])
+        complexity = analysis.get("complexity", "medium")
+        log(f"Analysis: {len(proposed_files)} files, complexity={complexity}")
+
+        # Record analysis metrics
+        if "metrics" in analysis:
+            self._record_agent_metrics(
+                AgentMetrics(
+                    agent_type="builder",
+                    model=self.config.models.builder,
+                    input_tokens=analysis["metrics"].get("input_tokens", 0),
+                    output_tokens=analysis["metrics"].get("output_tokens", 0),
+                    success=True,
+                ),
+                step_id,
+            )
+
+        # Mark analysis complete
+        self.current_sub_tasks[0]["status"] = "done"
+
+        # Phase 2: Planner creates sub-tasks if needed
+        sub_tasks: list[dict[str, Any]] = []
+        if len(proposed_files) > 3 or complexity == "high":
+            self.current_activity = "Planning sub-tasks for complex step..."
+            self.planning_agent.set_step_context(
+                step_id, phase="plan_subtasks", project_id=self.project_id
+            )
+            log("Phase 2: Planner creating sub-tasks...")
+            sub_tasks, planner_metrics = await self.planning_agent.create_sub_tasks(
+                step, analysis, max_files_per_task=3
+            )
+            self.planning_agent.clear_step_context()
+            self._record_agent_metrics(planner_metrics, step_id)
+            if sub_tasks:
+                log(f"Created {len(sub_tasks)} sub-tasks")
+                # Update sub-tasks list with actual sub-tasks from planner
+                self.current_sub_tasks = (
+                    [
+                        {"description": "Analyze step requirements", "status": "done"},
+                    ]
+                    + [
+                        {
+                            "description": st.get("description", f"Sub-task {i + 1}")[:50],
+                            "status": "pending",
+                        }
+                        for i, st in enumerate(sub_tasks)
+                    ]
+                    + [
+                        {"description": "Create/update tests", "status": "pending"},
+                        {"description": "Commit changes", "status": "pending"},
+                    ]
+                )
+                self._persist_activity()  # Persist updated sub-tasks
+
+        # Phase 3: Builder executes
+        self.builder_agent.set_step_context(step_id, phase="execute", project_id=self.project_id)
+
+        if sub_tasks:
+            # Per-subtask execution: commit and queue review after each subtask
+            log(f"Phase 3: Builder executing {len(sub_tasks)} sub-tasks (per-subtask commits)...")
+            all_modified_files: list[str] = []
+            last_commit_hash: str | None = None
+            step_failed = False
+
+            for i, sub_task in enumerate(sub_tasks):
+                subtask_id = sub_task.get("id", f"sub-{i + 1}")
+                is_last = i == len(sub_tasks) - 1
+
+                # Update activity tracking (+1 offset for analysis entry at index 0)
+                self.current_activity = (
+                    f"Building subtask {i + 1}/{len(sub_tasks)}: "
+                    f"{sub_task.get('description', '')[:40]}..."
+                )
+                self.current_sub_tasks[i + 1]["status"] = "in_progress"
+                self._persist_activity()
+
+                # Set subtask context for transcript routing
+                self.builder_agent.set_step_context(
+                    step_id,
+                    phase="execute",
+                    project_id=self.project_id,
+                    subtask_id=subtask_id,
+                )
+
+                # Execute single subtask
+                subtask_result = await self.builder_agent.execute_subtask(
+                    context, sub_task, i, len(sub_tasks)
+                )
+                self._record_agent_metrics(subtask_result.metrics, step_id)
+
+                if not subtask_result.success:
+                    log(f"Subtask {subtask_id} failed: {subtask_result.error}")
+                    step_failed = True
+                    break
+
+                log(f"Subtask {subtask_id}: {len(subtask_result.file_changes)} file changes")
+
+                # Apply files to disk
+                modified_files = self.builder_agent.apply_file_changes(
+                    subtask_result.file_changes, self.proj_repo
+                )
+
+                if not modified_files:
+                    log(f"Subtask {subtask_id}: no files produced, skipping commit")
+                    self.current_sub_tasks[i + 1]["status"] = "done"
+                    continue
+
+                all_modified_files.extend(modified_files)
+
+                # Commit this subtask
+                commit_msg = (
+                    f"{step_id}/{subtask_id}: {sub_task.get('description', 'subtask')[:60]}"
+                )
+                commit_hash = self.git_mgr.create_commit(commit_msg, modified_files)
+                last_commit_hash = commit_hash
+                log(f"Subtask {subtask_id} committed: {commit_hash[:8]}")
+
+                if is_last:
+                    self.scheduler.on_step_committed(step_id, commit_hash)
+                else:
+                    self.scheduler.on_subtask_committed(step_id, subtask_id, commit_hash)
+
+                # Run CI on this subtask's commit
+                ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+
+                # Pass spec_changes to review queue (evaluated during review)
+                subtask_spec_changes = getattr(subtask_result, "spec_changes", None)
+                if is_last:
+                    self.scheduler.on_ci_complete(
+                        step_id, ci_results, spec_changes=subtask_spec_changes
+                    )
+                else:
+                    self.scheduler.on_subtask_ci_complete(
+                        step_id, subtask_id, ci_results, spec_changes=subtask_spec_changes
+                    )
+
+                self.current_sub_tasks[i + 1]["status"] = "done"
+
+            # Clear step context
+            self.builder_agent.clear_step_context()
+
+            if step_failed or not last_commit_hash:
+                error_msg = "Subtask execution failed" if step_failed else "No files produced"
+                self.persistence.wal.fail_operation(wal_op_id, error_msg)
+                if not step_failed:
+                    self.scheduler.on_ci_failed(step_id, error_msg)
+                self._clear_activity()
+                return
+
+            # Record in history
+            self.history_mgr.record_step_committed(step_id, last_commit_hash, all_modified_files, 0)
+
+            # WAL: Mark step as complete
+            self.persistence.complete_builder_step(wal_op_id, all_modified_files, last_commit_hash)
+            self._logger.debug(
+                "wal_builder_step_complete",
+                step_id=step_id,
+                wal_op_id=wal_op_id,
+                commit_hash=last_commit_hash,
+            )
+
+            # Clear activity tracking - step is now in review queue
+            self._clear_activity()
+
+        else:
+            # Simple step execution (no sub-tasks) -- existing flow
+            self.current_activity = f"Implementing code changes ({len(proposed_files)} files)..."
+            self.current_sub_tasks[1]["status"] = "in_progress"
+            self._persist_activity()
+            log("Phase 3: Builder executing directly...")
+            result = await self.builder_agent.execute_step(context)
+
+            # Clear step context
+            self.builder_agent.clear_step_context()
+
+            # Record builder metrics
+            self._record_agent_metrics(result.metrics, step_id)
+
+            log(
+                f"Execution result: success={result.success}, "
+                f"files={len(result.file_changes)}, error={result.error}"
+            )
+
+            if result.success:
+                self.current_sub_tasks[1]["status"] = "done"
+                self.current_activity = "Applying file changes..."
+
+                modified_files = self.builder_agent.apply_file_changes(
+                    result.file_changes, self.proj_repo
+                )
+
+                log(f"Files to commit: {modified_files}")
+                log(f"Commit message: {result.commit_message[:100]}...")
+
+                if not modified_files:
+                    log("WARNING: No files to commit - builder produced no file changes")
+                    self.persistence.wal.fail_operation(
+                        wal_op_id, "No files produced - response may have been truncated"
+                    )
+                    self.scheduler.on_ci_failed(
+                        step_id, "No files produced - response may have been truncated"
+                    )
+                    self._clear_activity()
+                    return
+
+                self.current_sub_tasks[2]["status"] = "done"
+                self.current_activity = f"Committing {len(modified_files)} files..."
+                self.current_sub_tasks[3]["status"] = "in_progress"
+
+                commit_hash = self.git_mgr.create_commit(result.commit_message, modified_files)
+                self.scheduler.on_step_committed(step_id, commit_hash)
+
+                self.current_sub_tasks[3]["status"] = "done"
+                self.current_activity = "Running CI checks..."
+
+                ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+                # Pass spec_changes to review queue (evaluated during review, not here)
+                self.scheduler.on_ci_complete(
+                    step_id, ci_results, spec_changes=result.output.spec_changes or None
+                )
+
+                self.history_mgr.record_step_committed(
+                    step_id,
+                    commit_hash,
+                    modified_files,
+                    len(result.output.spec_changes),
+                )
+
+                self.persistence.complete_builder_step(wal_op_id, modified_files, commit_hash)
+                self._logger.debug(
+                    "wal_builder_step_complete",
+                    step_id=step_id,
+                    wal_op_id=wal_op_id,
+                    commit_hash=commit_hash,
+                )
+
+                self._clear_activity()
+
+            else:
+                log(f"Builder failed: {result.error}")
+                self.persistence.wal.fail_operation(wal_op_id, result.error or "Unknown error")
+                self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
+                self._clear_activity()
+
+    async def _run_review(
+        self, step_id: str, commit_hash: str, subtask_id: str | None = None
+    ) -> None:
+        """Run reviewer evaluation on a committed step or subtask."""
+        if self.scheduler is None:
+            raise OrchestratorError("Scheduler not initialized")
+
+        # WAL: Log review start for crash recovery
+        wal_op_id = self.persistence.begin_review(step_id, commit_hash)
+        self._logger.debug(
+            "wal_review_start",
+            step_id=step_id,
+            subtask_id=subtask_id,
+            commit_hash=commit_hash,
+            wal_op_id=wal_op_id,
+        )
+
+        # Get CI results -- for subtask reviews, look up from subtask_commits
+        build_item = self.scheduler.get_build_item(step_id)
+        ci_results = None
+        if subtask_id and build_item.subtask_commits:
+            for sc in build_item.subtask_commits:
+                if sc["subtask_id"] == subtask_id:
+                    ci_results = sc.get("ci_results")
+                    break
+        if ci_results is None:
+            ci_results = build_item.ci_results or CIResults(
+                commit_hash=commit_hash, timestamp=datetime.now()
+            )
+
+        # Get review queue item (contains spec_changes from builder)
+        review_item = self.scheduler.get_review_item(step_id, subtask_id)
+        spec_changes = review_item.spec_changes
+
+        # Get context and attach spec changes for code reviewer
+        context = self.context_mgr.get_code_reviewer_context(commit_hash, ci_results, step_id)
+        context.spec_changes = spec_changes
+
+        # Run Code Reviewer (set context for transcript routing)
+        self.code_reviewer.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+        review_result = await self.code_reviewer.evaluate(context)
+        self.code_reviewer.clear_step_context()
+
+        # Record code reviewer metrics
+        self._record_agent_metrics(review_result.metrics, step_id)
+
+        # Record in history
+        self.history_mgr.record_code_evaluation(
+            step_id,
+            len(review_result.output.findings),
+            sum(1 for f in review_result.output.findings if f.blocking),
+            review_result.output.verdict,
+        )
+
+        # Evaluate spec changes alongside the code review (if any were proposed)
+        spec_eval = None
+        if spec_changes:
+            spec_context = self.context_mgr.get_spec_reviewer_context(spec_changes, step_id)
+            self.spec_reviewer.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+            spec_result = await self.spec_reviewer.evaluate(spec_context)
+            self.spec_reviewer.clear_step_context()
+            spec_eval = spec_result.output
+
+            # Record spec reviewer metrics
+            self._record_agent_metrics(spec_result.metrics, step_id)
+
+            # Record in history
+            decisions_for_history: list[tuple[str, str, str | None]] = [
+                (change_id, decision.value, reason)
+                for change_id, decision, reason in spec_eval.decisions
+            ]
+            self.history_mgr.record_spec_evaluation(
+                step_id,
+                decisions_for_history,
+                len(spec_eval.escalations),
+            )
+
+            # Handle escalations from spec review
+            for escalation in spec_eval.escalations:
+                self.escalation_handler._escalations[escalation.id] = escalation
+                self.escalation_handler._persist_escalation(escalation)
+                if self.on_escalation:
+                    self.on_escalation(escalation)
+
+        # Run Spec Manager (set context for transcript routing)
+        self.spec_manager.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+        spec_mgr_context = self.context_mgr.get_spec_manager_context(
+            spec_eval, review_result.output, step_id
+        )
+        feedback_result = await self.spec_manager.process(spec_mgr_context)
+        self.spec_manager.clear_step_context()
+
+        # Record spec manager metrics
+        self._record_agent_metrics(feedback_result.metrics, step_id)
+
+        # Save feedback document
+        self.context_mgr.save_feedback_doc(feedback_result.feedback_document)
+
+        # Record in history
+        self.history_mgr.record_feedback_generated(
+            step_id,
+            feedback_result.output.verdict,
+            feedback_result.output.proceed_to,
+        )
+
+        # Update scheduler
+        self.scheduler.on_review_complete(
+            step_id,
+            review_result.output.findings,
+            feedback_result.output.verdict,
+            subtask_id=subtask_id,
+        )
+
+        # Update metrics (only count step as completed when build item is REVIEWED)
+        build_item_updated = self.scheduler.get_build_item(step_id)
+        if build_item_updated.status == StepStatus.REVIEWED:
+            self.metrics.completed_steps += 1
+        self.metrics.total_findings += len(review_result.output.findings)
+
+        # Callback
+        if self.on_step_complete:
+            self.on_step_complete(step_id, feedback_result.output.verdict)
+
+        # WAL: Mark review as complete
+        self.persistence.complete_review(
+            wal_op_id,
+            findings_count=len(review_result.output.findings),
+            verdict=feedback_result.output.verdict,
+        )
+        self._logger.debug(
+            "wal_review_complete",
+            step_id=step_id,
+            wal_op_id=wal_op_id,
+            verdict=feedback_result.output.verdict,
+        )
+
+    async def _process_batch(self, batch: Any) -> None:
+        """Process a batch of reviews."""
+        if self.scheduler is None:
+            raise OrchestratorError("Scheduler not initialized")
+
+        contexts = []
+        for step_id in batch.step_ids:
+            build_item = self.scheduler.get_build_item(step_id)
+            commit_hash = build_item.commit_hash or ""
+            ci_results = build_item.ci_results or CIResults(
+                commit_hash=commit_hash, timestamp=datetime.now()
+            )
+            context = self.context_mgr.get_code_reviewer_context(commit_hash, ci_results, step_id)
+            contexts.append(context)
+
+        # Batch review
+        results = await self.code_reviewer.evaluate_batch(contexts)
+
+        # Process each result
+        findings_by_step = {}
+        for step_id, result in results.items():
+            findings_by_step[step_id] = result.output.findings
+
+            # Record code reviewer metrics for batch item
+            self._record_agent_metrics(result.metrics, step_id)
+
+            # Record in history
+            self.history_mgr.record_code_evaluation(
+                step_id,
+                len(result.output.findings),
+                sum(1 for f in result.output.findings if f.blocking),
+                result.output.verdict,
+                batch_id=batch.batch_id,
+            )
+
+        # Update scheduler
+        self.scheduler.on_batch_complete(batch.batch_id, findings_by_step)
+
+    # =========================================================================
+    # CONTROL
+    # =========================================================================
+
+    def pause(self) -> None:
+        """Pause the orchestration."""
+        self._paused = True
+
+    def resume(self) -> None:
+        """Resume the orchestration."""
+        self._paused = False
+
+    def get_state(self) -> OrchestratorState:
+        """Get the current orchestrator state."""
+        return OrchestratorState(
+            phase=self._phase,
+            current_step=self.scheduler.current_step_id if self.scheduler else None,
+            steps_completed=self.metrics.completed_steps,
+            steps_total=self.metrics.total_steps,
+            pending_escalations=len(self.escalation_handler.get_pending_escalations()),
+            builder_busy=self.scheduler.builder_busy if self.scheduler else False,
+        )
+
+    def get_progress(self) -> dict[str, Any]:
+        """Get progress summary."""
+        if self.scheduler is None:
+            return {"phase": self._phase}
+
+        progress: dict[str, Any] = dict(self.scheduler.get_progress())
+        progress["phase"] = self._phase
+        return progress
+
+    def get_persisted_metrics(self) -> dict[str, Any]:
+        """Get metrics from the persistent database."""
+        summary = self.metrics_tracker.get_summary()
+        result = {
+            "project_name": self.project_name,
+            "total_input_tokens": summary.total_input_tokens,
+            "total_output_tokens": summary.total_output_tokens,
+            "total_tokens": summary.total_tokens,
+            "total_cost": summary.total_cost,
+            "total_invocations": summary.total_invocations,
+            "by_agent": {
+                agent_type: {
+                    "input_tokens": agent.total_input_tokens,
+                    "output_tokens": agent.total_output_tokens,
+                    "total_tokens": agent.total_tokens,
+                    "cost": agent.total_cost,
+                    "invocations": agent.invocation_count,
+                }
+                for agent_type, agent in summary.by_agent.items()
+            },
+        }
+
+        # Add cache metrics if available
+        cache_metrics = self.context_mgr.get_cache_metrics()
+        if cache_metrics:
+            result["cache"] = cache_metrics
+
+        return result
+
+    # =========================================================================
+    # RECOVERY
+    # =========================================================================
+
+    def can_recover(self) -> bool:
+        """Check if this project has a saved build plan that can be recovered."""
+        build_plan_path = self._get_project_dir() / "build_plan.json"
+        return build_plan_path.exists()
+
+    def load_build_plan(self) -> BuildPlan | None:
+        """Load a previously saved build plan."""
+        build_plan_path = self._get_project_dir() / "build_plan.json"
+        if build_plan_path.exists():
+            return BuildPlan.load(build_plan_path)
+        return None
+
+    def get_recovery_state(self) -> dict[str, Any]:
+        """Get the state needed for recovery UI."""
+        project_dir = self._get_project_dir()
+        state_file = project_dir / "state.json"
+        build_plan_path = project_dir / "build_plan.json"
+
+        state = {
+            "project_id": self.project_id,
+            "project_name": self.project_name,
+            "has_build_plan": build_plan_path.exists(),
+            "phase": "unknown",
+            "error": None,
+            "steps_total": 0,
+            "steps_completed": 0,
+        }
+
+        # Load state file if it exists
+        if state_file.exists():
+            import json
+
+            try:
+                saved_state = json.loads(state_file.read_text())
+                state["phase"] = saved_state.get("phase", "unknown")
+                state["error"] = saved_state.get("error")
+                state["steps_completed"] = saved_state.get("steps_completed", 0)
+                state["steps_total"] = saved_state.get("steps_total", 0)
+            except json.JSONDecodeError:
+                pass
+
+        # Get step count from build plan if available
+        if state["has_build_plan"]:
+            try:
+                build_plan = BuildPlan.load(build_plan_path)
+                state["steps_total"] = len(build_plan.steps)
+            except Exception:
+                pass
+
+        return state
+
+    async def _recover_pending_batches(self, log: Callable[[str], None]) -> None:
+        """
+        Check for and recover any pending batches from a previous run.
+
+        This is called during resume to handle batches that were submitted
+        but not completed before the daemon stopped.
+        """
+        if not self._batch_client:
+            return
+
+        pending_batches = self._batch_client.get_pending_batches()
+        if not pending_batches:
+            return
+
+        log(f"Found {len(pending_batches)} pending batch(es) from previous run")
+
+        for pending in pending_batches:
+            log(
+                f"  Checking batch {pending.api_batch_id} for step {pending.step_id} ({pending.phase})..."
+            )
+
+            try:
+                # Try to recover results from Anthropic
+                results = await self._batch_client.recover_batch(pending.api_batch_id)
+
+                if results is None:
+                    # Still processing - log and leave pending
+                    log("    Batch still processing on Anthropic's servers")
+                    log(f"    Will continue waiting (submitted {pending.submitted_at})")
+                else:
+                    # Batch completed! Log the recovery
+                    result = results.get(pending.custom_id)
+                    if result and result.success:
+                        log(f"    ✓ Batch completed! Recovered result for {pending.custom_id}")
+                        log(f"      Tokens: {result.input_tokens} in / {result.output_tokens} out")
+
+                        # Cache the recovered result so the step can use it
+                        self._batch_client.cache_recovered_result(
+                            pending.step_id,
+                            pending.phase,
+                            result,
+                        )
+                        log(
+                            f"    Cached result for {pending.step_id}/{pending.phase} - will be used when step runs"
+                        )
+
+                        # Clear the pending batch since we recovered it
+                        self._batch_client.clear_pending_batch(pending.api_batch_id)
+                    else:
+                        error = result.error if result else "No result found"
+                        log(f"    ✗ Batch failed: {error}")
+                        self._batch_client.clear_pending_batch(pending.api_batch_id)
+
+            except Exception as e:
+                log(f"    ✗ Could not recover batch: {e}")
+                # Clear the pending batch to avoid repeated failures
+                self._batch_client.clear_pending_batch(pending.api_batch_id)
+
+    def _restore_step_statuses_from_wal(self, log: Callable[[str], None]) -> int:
+        """
+        Restore scheduler step statuses from completed WAL operations.
+
+        Scans the WAL for completed builder_step_start and review_start operations
+        and updates the scheduler's step statuses accordingly.
+
+        Args:
+            log: Progress logging callback
+
+        Returns:
+            Number of steps restored
+        """
+        if self.scheduler is None:
+            return 0
+
+        # Read WAL entries to find completed steps
+        entries = self.persistence.wal.list_entries(limit=1000)
+
+        # Build a map of step_id -> completion info
+        # We need to track the latest status for each step
+        step_completions: dict[str, dict[str, Any]] = {}
+
+        for entry in entries:
+            if entry.operation == "builder_step_start" and entry.status == "complete":
+                step_id = entry.data.get("step_id")
+                if step_id and entry.result:
+                    step_completions[step_id] = {
+                        "commit_hash": entry.result.get("commit_hash"),
+                        "files_changed": entry.result.get("files_changed", []),
+                        "reviewed": False,
+                    }
+
+            elif entry.operation == "review_start" and entry.status == "complete":
+                step_id = entry.data.get("step_id")
+                if step_id and step_id in step_completions:
+                    step_completions[step_id]["reviewed"] = True
+                    if entry.result:
+                        step_completions[step_id]["verdict"] = entry.result.get("verdict")
+
+        # Apply to scheduler
+        restored_count = 0
+        for step_id, completion in step_completions.items():
+            try:
+                item = self.scheduler.get_build_item(step_id)
+
+                # Update the step status based on what was completed
+                if completion.get("reviewed"):
+                    item.status = StepStatus.REVIEWED
+                    log(f"  Restored {step_id}: REVIEWED")
+                elif completion.get("commit_hash"):
+                    # Step was committed but not yet reviewed
+                    item.status = StepStatus.CI_PASSED
+                    log(f"  Restored {step_id}: CI_PASSED (pending review)")
+
+                # Restore commit hash
+                if completion.get("commit_hash"):
+                    item.commit_hash = completion["commit_hash"]
+
+                restored_count += 1
+
+            except SchedulerError:
+                # Step not in current plan (might have been removed)
+                pass
+
+        return restored_count
+
+    async def resume_from_plan(
+        self, on_progress: Callable[[str], None] | None = None
+    ) -> ProjectResult:
+        """
+        Resume orchestration from a saved build plan.
+
+        This loads the build plan and continues from where it left off.
+        """
+        self._on_progress = on_progress
+
+        def log(msg: str) -> None:
+            if self._on_progress:
+                self._on_progress(msg)
+
+        self._log = log
+
+        # Load the build plan
+        build_plan = self.load_build_plan()
+        if not build_plan:
+            raise OrchestratorError("No build plan found for recovery")
+
+        self.build_plan = build_plan
+        self.metrics.total_steps = len(build_plan.steps)
+
+        log(f"Resuming project with {len(build_plan.steps)} steps")
+
+        # Initialize scheduler with the loaded plan
+        self.scheduler = WorkScheduler(
+            build_plan,
+            self.config.batching,
+        )
+
+        # Check for pending batches from previous run
+        if self._batch_client:
+            await self._recover_pending_batches(log)
+
+        # Restore activity tracking from previous run (for GUI display)
+        self._restore_activity()
+        if self.current_step_id:
+            log(f"Restored activity: {self.current_activity} (step {self.current_step_id})")
+
+        # Restore step statuses from WAL (completed steps, reviewed steps)
+        restored_count = self._restore_step_statuses_from_wal(log)
+        if restored_count > 0:
+            log(f"Restored {restored_count} step status(es) from previous run")
+            # Update metrics to reflect restored progress
+            self.metrics.completed_steps = sum(
+                1 for item in self.scheduler.build_queue if item.status == StepStatus.REVIEWED
+            )
+
+        self._phase = "building"
+        log("Entering build loop...")
+
+        try:
+            tick_count = 0
+            while not self.scheduler.all_complete():
+                if self._paused:
+                    self._phase = "paused"
+                    await asyncio.sleep(1)
+                    continue
+
+                tick_count += 1
+                # Log every 300 ticks (~30 seconds)
+                if tick_count % 300 == 1:
+                    progress = self.scheduler.get_progress()
+                    log(f"Progress: {progress['reviewed']}/{progress['total']} steps complete")
+
+                await self._tick()
+
+            self._phase = "complete"
+            self.metrics.completed_at = datetime.now()
+
+            return ProjectResult(
+                status="complete",
+                metrics=self.metrics,
+                history=self.history_mgr.export_dag(),
+                findings=self._collect_all_findings(),
+            )
+
+        except Exception as e:
+            self._phase = "failed"
+            raise OrchestratorError(f"Orchestration failed: {e}")
+
+    @classmethod
+    def get_recoverable_projects(cls, projects_parent: Path) -> list[dict[str, Any]]:
+        """
+        Get list of projects that can be recovered.
+
+        Scans for project directories that have a .quacking/build_plan.json file.
+
+        Args:
+            projects_parent: Parent directory containing project folders
+
+        Returns:
+            List of project info dicts with recovery state
+        """
+        projects: list[dict[str, Any]] = []
+
+        if not projects_parent.exists():
+            return projects
+
+        # Scan for directories with .quacking/build_plan.json
+        for project_dir in projects_parent.iterdir():
+            if not project_dir.is_dir():
+                continue
+
+            quacking_data_dir = project_dir / ".quacking"
+            build_plan_path = quacking_data_dir / "build_plan.json"
+            state_file = quacking_data_dir / "state.json"
+
+            if not build_plan_path.exists():
+                continue  # No build plan, can't recover
+
+            project_info = {
+                "project_id": project_dir.name,
+                "project_path": str(project_dir),
+                "has_build_plan": True,
+                "phase": "unknown",
+                "error": None,
+            }
+
+            if state_file.exists():
+                import json
+
+                try:
+                    state = json.loads(state_file.read_text())
+                    project_info["phase"] = state.get("phase", "unknown")
+                    project_info["error"] = state.get("error")
+                    project_info["steps_completed"] = state.get("steps_completed", 0)
+                    project_info["steps_total"] = state.get("steps_total", 0)
+                except json.JSONDecodeError:
+                    pass
+
+            projects.append(project_info)
+
+        return projects
+
+    # =========================================================================
+    # HELPERS
+    # =========================================================================
+
+    def _collect_all_findings(self) -> list[Finding]:
+        """Collect all findings from the review queue."""
+        findings = []
+        if self.scheduler:
+            for item in self.scheduler.review_queue:
+                if item.findings:
+                    findings.extend(item.findings)
+        return findings

@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from feud.core.batch_api import (
+from quacking.core.batch_api import (
     Batch,
     BatchAPIClient,
     BatchResult,
@@ -34,8 +34,8 @@ def batch_storage_dir():
 def mock_anthropic_batches():
     """Mock Anthropic batch API at the client level."""
     with (
-        patch("feud.core.batch_api.anthropic.Anthropic") as mock_sync_cls,
-        patch("feud.core.batch_api.anthropic.AsyncAnthropic") as mock_async_cls,
+        patch("quacking.core.batch_api.anthropic.Anthropic") as mock_sync_cls,
+        patch("quacking.core.batch_api.anthropic.AsyncAnthropic") as mock_async_cls,
     ):
         # Setup sync client mock
         mock_sync_client = MagicMock()

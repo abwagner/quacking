@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.git_manager import (
+from quacking.core.git_manager import (
     GitError,
     GitManager,
     hash_spec_content,

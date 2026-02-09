@@ -1,12 +1,12 @@
-"""Tests for Feud tracking module."""
+"""Tests for Quacking tracking module."""
 
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from feud.tracking.database import TrackingDatabase
-from feud.tracking.metrics import MetricsTracker
+from quacking.tracking.database import TrackingDatabase
+from quacking.tracking.metrics import MetricsTracker
 
 
 class TestTrackingDatabase:

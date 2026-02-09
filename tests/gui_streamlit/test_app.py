@@ -1,5 +1,5 @@
 """
-Tests for feud/gui/app.py - Streamlit GUI application.
+Tests for quacking/gui/app.py - Streamlit GUI application.
 
 Testing Streamlit apps is challenging due to their internal state management.
 These tests focus on the open_folder_dialog() function which can be tested
@@ -23,7 +23,7 @@ import pytest
 @pytest.fixture
 def app_module(install_mocks):
     """Import the app module after mocks are installed."""
-    from feud.gui import app
+    from quacking.gui import app
 
     return app
 
@@ -226,11 +226,11 @@ class TestGetClient:
     def test_creates_new_client_when_not_in_session(self, app_module, conftest_mocks):
         """Should create new client when not in session state."""
         conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState()
-        conftest_mocks.mock_client_module.FeudDaemonClient.reset_mock()
+        conftest_mocks.mock_client_module.QuackingDaemonClient.reset_mock()
 
         result = app_module.get_client()
 
-        conftest_mocks.mock_client_module.FeudDaemonClient.assert_called_once_with(
+        conftest_mocks.mock_client_module.QuackingDaemonClient.assert_called_once_with(
             "ws://localhost:8765"
         )
 
@@ -250,11 +250,11 @@ class TestGetClient:
         conftest_mocks.mock_st.session_state = conftest_mocks.MockSessionState(
             {"daemon_url": "ws://custom:9999"}
         )
-        conftest_mocks.mock_client_module.FeudDaemonClient.reset_mock()
+        conftest_mocks.mock_client_module.QuackingDaemonClient.reset_mock()
 
         result = app_module.get_client()
 
-        conftest_mocks.mock_client_module.FeudDaemonClient.assert_called_once_with(
+        conftest_mocks.mock_client_module.QuackingDaemonClient.assert_called_once_with(
             "ws://custom:9999"
         )
 

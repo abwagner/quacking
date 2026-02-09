@@ -1,10 +1,10 @@
-"""Tests for Feud utilities."""
+"""Tests for Quacking utilities."""
 
 import tempfile
 from pathlib import Path
 
-from feud.utils.hashing import compute_content_hash, compute_file_hash, compute_hash
-from feud.utils.tokens import (
+from quacking.utils.hashing import compute_content_hash, compute_file_hash, compute_hash
+from quacking.utils.tokens import (
     estimate_message_tokens,
     estimate_tokens,
     fits_in_context,

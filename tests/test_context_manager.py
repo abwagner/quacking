@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.context_manager import (
+from quacking.core.context_manager import (
     CacheMetrics,
     ContextCache,
     ContextHealth,
@@ -16,7 +16,7 @@ from feud.core.context_manager import (
     ContextStatus,
     IsolationError,
 )
-from feud.core.models import (
+from quacking.core.models import (
     BuildStep,
     CodeReviewerOutput,
     SpecChangeProposal,

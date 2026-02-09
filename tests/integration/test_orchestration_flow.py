@@ -12,13 +12,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from feud.agents.base import AgentMetrics
-from feud.agents.builder import BuilderStepResult, FileChange
-from feud.agents.code_reviewer import CodeReviewResult
-from feud.agents.planning import PlanningResult
-from feud.agents.spec_manager import FeedbackGenerationResult
-from feud.core.config import FeudConfig, ModelConfig
-from feud.core.models import (
+from quacking.agents.base import AgentMetrics
+from quacking.agents.builder import BuilderStepResult, FileChange
+from quacking.agents.code_reviewer import CodeReviewResult
+from quacking.agents.planning import PlanningResult
+from quacking.agents.spec_manager import FeedbackGenerationResult
+from quacking.core.config import ModelConfig, QuackingConfig
+from quacking.core.models import (
     BuildPlan,
     BuildStep,
     CIConfig,
@@ -29,7 +29,7 @@ from feud.core.models import (
     EscalationUrgency,
     SuiteResults,
 )
-from feud.core.orchestrator import VDDOrchestrator
+from quacking.core.orchestrator import VDDOrchestrator
 
 # =============================================================================
 # Fixtures
@@ -76,7 +76,7 @@ def config(temp_dirs):
     """Create test configuration."""
     orch_path, proj_path = temp_dirs
 
-    return FeudConfig(
+    return QuackingConfig(
         project_id="test-project",
         project_name="Test Project",
         orchestrator_repo=orch_path,
@@ -317,7 +317,7 @@ class TestOrchestrationFlow:
         async def mock_execute_step(context, sub_tasks=None):
             step_id = context.current_step.step_id
             data = create_mock_builder_response(step_id)
-            from feud.agents.builder import BuilderOutput
+            from quacking.agents.builder import BuilderOutput
 
             return BuilderStepResult(
                 step_id=step_id,
@@ -376,7 +376,7 @@ class TestOrchestrationFlow:
         mock_spec_mgr = MagicMock()
 
         async def mock_spec_process(context):
-            from feud.core.models import SpecManagerOutput
+            from quacking.core.models import SpecManagerOutput
 
             return FeedbackGenerationResult(
                 output=SpecManagerOutput(
@@ -405,7 +405,7 @@ class TestOrchestrationFlow:
         code_adv_mock = MagicMock()
 
         async def mock_code_eval(context):
-            from feud.core.models import CodeReviewerOutput
+            from quacking.core.models import CodeReviewerOutput
 
             return CodeReviewResult(
                 output=CodeReviewerOutput(
@@ -517,7 +517,7 @@ class TestOrchestrationFlow:
 
         # Setup builder mock
         mock_builder = MagicMock()
-        from feud.agents.builder import BuilderOutput
+        from quacking.agents.builder import BuilderOutput
 
         mock_builder.execute_step = AsyncMock(
             return_value=BuilderStepResult(
@@ -589,7 +589,7 @@ class TestOrchestrationFlow:
             # Step should be marked for retry (CI failed)
             build_item = orchestrator.scheduler.get_build_item("step-001")
             # Check status instead of ci_passed (attribute doesn't exist)
-            from feud.core.models import StepStatus
+            from quacking.core.models import StepStatus
 
             assert build_item.status == StepStatus.CI_FAILED
 
@@ -730,7 +730,7 @@ class TestErrorRecovery:
 
         # Setup builder mock that fails
         mock_builder = MagicMock()
-        from feud.agents.builder import BuilderOutput
+        from quacking.agents.builder import BuilderOutput
 
         mock_builder.execute_step = AsyncMock(
             return_value=BuilderStepResult(
@@ -774,7 +774,7 @@ class TestErrorRecovery:
         # Item should be marked for retry or failed
         assert build_item is not None
         # Builder failure causes CI_FAILED status
-        from feud.core.models import StepStatus
+        from quacking.core.models import StepStatus
 
         assert build_item.status == StepStatus.CI_FAILED
 

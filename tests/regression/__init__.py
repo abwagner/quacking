@@ -1,1 +1,1 @@
-"""Regression tests for Feud."""
+"""Regression tests for Quacking."""

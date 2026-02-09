@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.ci_manager import (
+from quacking.core.ci_manager import (
     CIError,
     CIManager,
     RunResult,
 )
-from feud.core.models import (
+from quacking.core.models import (
     CIConfig,
     CoverageRequirements,
     HookConfig,
@@ -388,7 +388,7 @@ class TestCoverageRequirements:
         # Create mock results
         from datetime import datetime
 
-        from feud.core.models import CIResults
+        from quacking.core.models import CIResults
 
         results = CIResults(commit_hash="abc", timestamp=datetime.now())
         results.coverage_overall = 85.0
@@ -411,7 +411,7 @@ class TestCoverageRequirements:
 
         from datetime import datetime
 
-        from feud.core.models import CIResults
+        from quacking.core.models import CIResults
 
         results = CIResults(commit_hash="abc", timestamp=datetime.now())
         results.coverage_overall = 70.0
@@ -441,7 +441,7 @@ class TestGitHookInstallation:
         assert hook_path.exists()
 
         content = hook_path.read_text()
-        assert "Feud pre-commit hook" in content
+        assert "Quacking pre-commit hook" in content
 
     def test_uninstall_git_hooks(self, git_project):
         """Test uninstalling git hooks."""
@@ -454,15 +454,15 @@ class TestGitHookInstallation:
         manager.uninstall_git_hooks()
         assert not hook_path.exists()
 
-    def test_uninstall_preserves_non_feud_hooks(self, git_project):
-        """Test that non-Feud hooks are not removed."""
+    def test_uninstall_preserves_non_quacking_hooks(self, git_project):
+        """Test that non-Quacking hooks are not removed."""
         hook_path = git_project / ".git" / "hooks" / "pre-commit"
         hook_path.write_text("#!/bin/sh\necho 'custom hook'")
 
         manager = CIManager(git_project)
         manager.uninstall_git_hooks()
 
-        # Should still exist since it's not a Feud hook
+        # Should still exist since it's not a Quacking hook
         assert hook_path.exists()
 
 

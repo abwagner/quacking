@@ -1,7 +1,7 @@
 """Tests for AppState reactive state management."""
 
-from feud.gui_next.client import DaemonStatus, Escalation, Metrics, StepProgress
-from feud.gui_next.state import AppState, reset_state
+from quacking.gui_next.client import DaemonStatus, Escalation, Metrics, StepProgress
+from quacking.gui_next.state import AppState, reset_state
 
 
 class TestAppState:
@@ -132,7 +132,7 @@ class TestResetState:
     """Tests for global state reset."""
 
     def test_reset_preserves_daemon_url(self):
-        import feud.gui_next.state as state_module
+        import quacking.gui_next.state as state_module
 
         state_module.state.daemon_url = "ws://custom:9999"
         state_module.state.project_name = "some-project"
@@ -146,7 +146,7 @@ class TestResetState:
         state_module.state = AppState()
 
     def test_reset_clears_data(self):
-        import feud.gui_next.state as state_module
+        import quacking.gui_next.state as state_module
 
         state_module.state.project_name = "test"
         state_module.state.phase = "building"

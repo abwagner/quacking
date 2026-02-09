@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from feud.agents.base import AgentError, AgentMetrics
-from feud.agents.planning import (
+from quacking.agents.base import AgentError, AgentMetrics
+from quacking.agents.planning import (
     PlanningAgent,
     PlanningResult,
 )
-from feud.core.models import (
+from quacking.core.models import (
     BuildPlan,
     BuildStep,
     CIConfig,
@@ -53,7 +53,7 @@ class TestPlanningAgent:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     def test_agent_type(self, agent):
@@ -74,7 +74,7 @@ class TestPlanningCreatePlan:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     @pytest.mark.asyncio
@@ -192,7 +192,7 @@ class TestPlanningResultParsing:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     def test_parse_complete_data(self, agent):
@@ -326,7 +326,7 @@ class TestDeriveBuilderSpec:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     @pytest.fixture
@@ -442,7 +442,7 @@ class TestCreateSubTasks:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     @pytest.fixture
@@ -577,7 +577,7 @@ class TestBuildSubTaskPrompt:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     @pytest.fixture
@@ -652,7 +652,7 @@ class TestSimpleChunkFiles:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     def test_chunks_files_correctly(self, agent):
@@ -717,14 +717,14 @@ class TestSuggestFormulas:
         return PlanningAgent(model="test-model", api_key="test-key")
 
     @pytest.fixture
-    def feud_dir(self, tmp_path):
-        """Create a temp feud dir with formula paths."""
-        feud_dir = tmp_path / ".feud"
-        feud_dir.mkdir()
-        (feud_dir / "formulas").mkdir()
-        return feud_dir
+    def quacking_dir(self, tmp_path):
+        """Create a temp quacking dir with formula paths."""
+        quacking_dir = tmp_path / ".quacking"
+        quacking_dir.mkdir()
+        (quacking_dir / "formulas").mkdir()
+        return quacking_dir
 
-    def test_suggest_python_formula(self, agent, feud_dir):
+    def test_suggest_python_formula(self, agent, quacking_dir):
         """Spec mentioning Python keywords should suggest python-ci."""
         spec = """
         # My Python Project
@@ -733,13 +733,13 @@ class TestSuggestFormulas:
         We use ruff for linting and mypy for type checking.
         """
 
-        suggestions = agent.suggest_formulas(spec, feud_dir)
+        suggestions = agent.suggest_formulas(spec, quacking_dir)
 
         assert len(suggestions) > 0
         assert suggestions[0].name == "python-ci"
         assert suggestions[0].score > 0.3
 
-    def test_suggest_node_formula(self, agent, feud_dir):
+    def test_suggest_node_formula(self, agent, quacking_dir):
         """Spec mentioning Node keywords should suggest node-ci."""
         spec = """
         # My Node.js Project
@@ -748,13 +748,13 @@ class TestSuggestFormulas:
         We use jest for testing and eslint for linting.
         """
 
-        suggestions = agent.suggest_formulas(spec, feud_dir)
+        suggestions = agent.suggest_formulas(spec, quacking_dir)
 
         assert len(suggestions) > 0
         assert suggestions[0].name == "node-ci"
         assert suggestions[0].score > 0.3
 
-    def test_suggest_auth_formula(self, agent, feud_dir):
+    def test_suggest_auth_formula(self, agent, quacking_dir):
         """Spec mentioning auth keywords should suggest auth-jwt."""
         spec = """
         # Authentication Service
@@ -764,7 +764,7 @@ class TestSuggestFormulas:
         Tokens are issued and validated.
         """
 
-        suggestions = agent.suggest_formulas(spec, feud_dir)
+        suggestions = agent.suggest_formulas(spec, quacking_dir)
 
         assert len(suggestions) > 0
         # auth-jwt should be in top suggestions
@@ -772,7 +772,7 @@ class TestSuggestFormulas:
         assert len(auth_suggestions) > 0
         assert auth_suggestions[0].score > 0.3
 
-    def test_suggest_rest_api_formula(self, agent, feud_dir):
+    def test_suggest_rest_api_formula(self, agent, quacking_dir):
         """Spec mentioning REST API keywords should suggest rest-api."""
         spec = """
         # REST API Service
@@ -786,7 +786,7 @@ class TestSuggestFormulas:
         All endpoints return JSON responses.
         """
 
-        suggestions = agent.suggest_formulas(spec, feud_dir)
+        suggestions = agent.suggest_formulas(spec, quacking_dir)
 
         assert len(suggestions) > 0
         # rest-api should be in top suggestions
@@ -794,7 +794,7 @@ class TestSuggestFormulas:
         assert len(rest_suggestions) > 0
         assert rest_suggestions[0].score > 0.3
 
-    def test_suggest_no_matches(self, agent, feud_dir):
+    def test_suggest_no_matches(self, agent, quacking_dir):
         """Spec with no relevant keywords should return empty suggestions."""
         spec = """
         # Abstract Document
@@ -803,13 +803,13 @@ class TestSuggestFormulas:
         No technical content here.
         """
 
-        suggestions = agent.suggest_formulas(spec, feud_dir)
+        suggestions = agent.suggest_formulas(spec, quacking_dir)
 
         # Should have no high-confidence suggestions
         high_confidence = [s for s in suggestions if s.score >= 0.3]
         assert len(high_confidence) == 0
 
-    def test_auto_select_high_confidence(self, agent, feud_dir):
+    def test_auto_select_high_confidence(self, agent, quacking_dir):
         """High confidence suggestions should auto-select."""
         spec = """
         # Python API
@@ -819,13 +819,13 @@ class TestSuggestFormulas:
         Pydantic models for validation.
         """
 
-        formula, suggestions = agent._get_auto_formula(spec, feud_dir, confidence_threshold=0.3)
+        formula, suggestions = agent._get_auto_formula(spec, quacking_dir, confidence_threshold=0.3)
 
         assert formula is not None
         assert formula.name == "python-ci"
         assert len(suggestions) > 0
 
-    def test_no_auto_select_low_confidence(self, agent, feud_dir):
+    def test_no_auto_select_low_confidence(self, agent, quacking_dir):
         """Low confidence should not auto-select."""
         spec = """
         # Generic Project
@@ -833,7 +833,7 @@ class TestSuggestFormulas:
         This is a simple project with basic functionality.
         """
 
-        formula, suggestions = agent._get_auto_formula(spec, feud_dir, confidence_threshold=0.5)
+        formula, suggestions = agent._get_auto_formula(spec, quacking_dir, confidence_threshold=0.5)
 
         # Should not auto-select due to low confidence
         assert formula is None
@@ -844,7 +844,7 @@ class TestRevisePlan:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield PlanningAgent(model="test-model")
 
     @pytest.fixture

@@ -5,11 +5,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from feud.gui.client import (
+from quacking.gui.client import (
     DaemonStatus,
     Escalation,
-    FeudDaemonClient,
     Metrics,
+    QuackingDaemonClient,
     StepProgress,
 )
 
@@ -98,32 +98,32 @@ class TestMetrics:
         assert metrics.total_cost == 0.05
 
 
-class TestFeudDaemonClientInit:
-    """Tests for FeudDaemonClient initialization."""
+class TestQuackingDaemonClientInit:
+    """Tests for QuackingDaemonClient initialization."""
 
     def test_default_url(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         assert client.url == "ws://localhost:8765"
 
     def test_custom_url(self):
-        client = FeudDaemonClient(url="ws://localhost:9999")
+        client = QuackingDaemonClient(url="ws://localhost:9999")
         assert client.url == "ws://localhost:9999"
 
     def test_initial_state(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         assert client._ws is None
         assert client._request_id == 0
         assert not client.is_connected()
 
 
-class TestFeudDaemonClientConnection:
+class TestQuackingDaemonClientConnection:
     """Tests for connection lifecycle."""
 
     def test_connect_success(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
 
-        with patch("feud.gui.client.ws_connect", return_value=mock_ws):
+        with patch("quacking.gui.client.ws_connect", return_value=mock_ws):
             result = client.connect()
 
         assert result is True
@@ -131,9 +131,9 @@ class TestFeudDaemonClientConnection:
         assert client.is_connected()
 
     def test_connect_failure(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
 
-        with patch("feud.gui.client.ws_connect", side_effect=Exception("Connection refused")):
+        with patch("quacking.gui.client.ws_connect", side_effect=Exception("Connection refused")):
             result = client.connect()
 
         assert result is False
@@ -141,7 +141,7 @@ class TestFeudDaemonClientConnection:
         assert not client.is_connected()
 
     def test_disconnect(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -151,7 +151,7 @@ class TestFeudDaemonClientConnection:
         assert client._ws is None
 
     def test_disconnect_handles_exception(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         mock_ws.close.side_effect = Exception("Error")
         client._ws = mock_ws
@@ -161,11 +161,11 @@ class TestFeudDaemonClientConnection:
         assert client._ws is None
 
 
-class TestFeudDaemonClientSendRequest:
+class TestQuackingDaemonClientSendRequest:
     """Tests for _send_request method."""
 
     def test_send_request_success(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -178,13 +178,13 @@ class TestFeudDaemonClientSendRequest:
         mock_ws.send.assert_called_once()
 
     def test_send_request_not_connected(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
 
         with pytest.raises(ConnectionError, match="Not connected"):
             client._send_request("status")
 
     def test_send_request_timeout(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
         mock_ws.recv.side_effect = TimeoutError("timeout")
@@ -193,7 +193,7 @@ class TestFeudDaemonClientSendRequest:
             client._send_request("status", timeout=1.0)
 
     def test_send_request_error_response(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -204,7 +204,7 @@ class TestFeudDaemonClientSendRequest:
             client._send_request("action")
 
     def test_send_request_queues_events(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -222,11 +222,11 @@ class TestFeudDaemonClientSendRequest:
         assert client._event_queue.qsize() == 1
 
 
-class TestFeudDaemonClientStatus:
+class TestQuackingDaemonClientStatus:
     """Tests for get_status method."""
 
     def test_get_status_connected(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -253,29 +253,29 @@ class TestFeudDaemonClientStatus:
         assert status.builder_busy is True
 
     def test_get_status_reconnects(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
 
         response_data = {"type": "status", "request_id": "req-1", "data": {"phase": "idle"}}
         mock_ws.recv.return_value = json.dumps(response_data)
 
-        with patch("feud.gui.client.ws_connect", return_value=mock_ws):
+        with patch("quacking.gui.client.ws_connect", return_value=mock_ws):
             status = client.get_status()
 
         assert status.connected is True
         assert status.phase == "idle"
 
     def test_get_status_connection_failed(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
 
-        with patch("feud.gui.client.ws_connect", side_effect=Exception("refused")):
+        with patch("quacking.gui.client.ws_connect", side_effect=Exception("refused")):
             status = client.get_status()
 
         assert status.connected is False
         assert "Cannot connect" in status.error
 
     def test_get_status_disconnects_on_error(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
         mock_ws.recv.side_effect = Exception("Network error")
@@ -286,11 +286,11 @@ class TestFeudDaemonClientStatus:
         assert client._ws is None
 
 
-class TestFeudDaemonClientProgress:
+class TestQuackingDaemonClientProgress:
     """Tests for get_progress method."""
 
     def test_get_progress(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -314,7 +314,7 @@ class TestFeudDaemonClientProgress:
         assert progress[1].status == "in_progress"
 
     def test_get_progress_error(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
         mock_ws.recv.side_effect = Exception("error")
@@ -324,11 +324,11 @@ class TestFeudDaemonClientProgress:
         assert progress == []
 
 
-class TestFeudDaemonClientEscalations:
+class TestQuackingDaemonClientEscalations:
     """Tests for escalation methods."""
 
     def test_get_escalations(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -355,7 +355,7 @@ class TestFeudDaemonClientEscalations:
         assert escalations[0].urgency == "high"
 
     def test_resolve_escalation(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -373,11 +373,11 @@ class TestFeudDaemonClientEscalations:
         assert sent["rationale"] == "Good choice"
 
 
-class TestFeudDaemonClientMetrics:
+class TestQuackingDaemonClientMetrics:
     """Tests for get_metrics method."""
 
     def test_get_metrics(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -401,7 +401,7 @@ class TestFeudDaemonClientMetrics:
         assert "builder" in metrics.by_agent
 
     def test_get_metrics_error(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
         mock_ws.recv.side_effect = Exception("error")
@@ -411,11 +411,11 @@ class TestFeudDaemonClientMetrics:
         assert metrics.total_input_tokens == 0
 
 
-class TestFeudDaemonClientHistory:
+class TestQuackingDaemonClientHistory:
     """Tests for get_history method."""
 
     def test_get_history(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -435,11 +435,11 @@ class TestFeudDaemonClientHistory:
         assert len(history["edges"]) == 1
 
 
-class TestFeudDaemonClientPauseResume:
+class TestQuackingDaemonClientPauseResume:
     """Tests for pause/resume methods."""
 
     def test_pause(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -451,7 +451,7 @@ class TestFeudDaemonClientPauseResume:
         assert result is True
 
     def test_resume(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -463,11 +463,11 @@ class TestFeudDaemonClientPauseResume:
         assert result is True
 
 
-class TestFeudDaemonClientStart:
+class TestQuackingDaemonClientStart:
     """Tests for start method."""
 
     def test_start_with_spec_content(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -484,7 +484,7 @@ class TestFeudDaemonClientStart:
         assert sent["project_name"] == "test"
 
     def test_start_with_spec_path(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -498,7 +498,7 @@ class TestFeudDaemonClientStart:
         assert sent["spec_path"] == "/path/to/spec.md"
 
     def test_start_error(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -511,11 +511,11 @@ class TestFeudDaemonClientStart:
         assert "No spec" in error
 
 
-class TestFeudDaemonClientConfig:
+class TestQuackingDaemonClientConfig:
     """Tests for get_config method."""
 
     def test_get_config(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -535,11 +535,11 @@ class TestFeudDaemonClientConfig:
         assert "models" in config
 
 
-class TestFeudDaemonClientRecovery:
+class TestQuackingDaemonClientRecovery:
     """Tests for recovery methods."""
 
     def test_get_recoverable_projects(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -556,7 +556,7 @@ class TestFeudDaemonClientRecovery:
         assert projects[0]["id"] == "proj-1"
 
     def test_resume_project(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -569,7 +569,7 @@ class TestFeudDaemonClientRecovery:
         assert error is None
 
     def test_load_project(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -584,11 +584,11 @@ class TestFeudDaemonClientRecovery:
         assert sent["project_path"] == "/path/to/project"
 
 
-class TestFeudDaemonClientPlanning:
+class TestQuackingDaemonClientPlanning:
     """Tests for planning methods."""
 
     def test_start_planning(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -600,7 +600,7 @@ class TestFeudDaemonClientPlanning:
         assert success is True
 
     def test_get_project_info(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         mock_ws = MagicMock()
         client._ws = mock_ws
 
@@ -623,18 +623,18 @@ class TestFeudDaemonClientPlanning:
         assert info["has_spec"] is True
 
 
-class TestFeudDaemonClientEvents:
+class TestQuackingDaemonClientEvents:
     """Tests for event handling."""
 
     def test_pop_events_empty(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
 
         events = client.pop_events()
 
         assert events == []
 
     def test_pop_events_returns_queued(self):
-        client = FeudDaemonClient()
+        client = QuackingDaemonClient()
         client._event_queue.put({"type": "event", "event": "step.complete"})
         client._event_queue.put({"type": "event", "event": "escalation.new"})
 

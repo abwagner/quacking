@@ -1,6 +1,6 @@
 # Code Review Skill
 
-Use this skill when performing manual code review of code against a Canonical Specification, or when understanding how Feud's review agents work.
+Use this skill when performing manual code review of code against a Canonical Specification, or when understanding how Quacking's review agents work.
 
 ## Purpose
 
@@ -159,7 +159,7 @@ Security review formula provides structured verification:
 
 ```bash
 # Run security-focused review
-feud formula cook security-review --var scope=src/auth/
+quacking formula cook security-review --var scope=src/auth/
 ```
 
 This generates a checklist covering:

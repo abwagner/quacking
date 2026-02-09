@@ -1,4 +1,4 @@
-# Feud Troubleshooting Guide
+# Quacking Troubleshooting Guide
 
 **Version:** 0.1
 **Last Updated:** January 19, 2026
@@ -22,7 +22,7 @@
 Run the built-in diagnostic tool to check your setup:
 
 ```bash
-feud doctor
+quacking doctor
 ```
 
 This checks:
@@ -37,26 +37,26 @@ This checks:
 
 ## Installation Issues
 
-### "Command not found: feud"
+### "Command not found: quacking"
 
-**Cause:** Feud is not installed or not in your PATH.
+**Cause:** Quacking is not installed or not in your PATH.
 
 **Solution:**
 
 ```bash
 # Install with uv
-uv pip install feud
+uv pip install quacking
 
 # Or install from source
-cd feud
+cd quacking
 uv sync
 ```
 
 Ensure your Python bin directory is in PATH:
 
 ```bash
-# Check where feud is installed
-uv run which feud
+# Check where quacking is installed
+uv run which quacking
 
 # Add to PATH if needed
 export PATH="$HOME/.local/bin:$PATH"
@@ -99,7 +99,7 @@ uv sync
 
    ```bash
    # Start daemon in a terminal
-   uv run feud daemon
+   uv run quacking daemon
 
    # Check port is listening
    lsof -i :8765
@@ -109,8 +109,8 @@ uv sync
 
    ```bash
    # Use a different port
-   uv run feud daemon --port 8766
-   uv run feud gui --daemon-url ws://localhost:8766
+   uv run quacking daemon --port 8766
+   uv run quacking gui --daemon-url ws://localhost:8766
    ```
 
 3. **Firewall issues:**
@@ -126,7 +126,7 @@ uv sync
 1. Initialize a project:
 
    ```bash
-   feud init my-project
+   quacking init my-project
    ```
 
 2. Create and start a project via GUI:
@@ -145,7 +145,7 @@ uv sync
    ```bash
    # Stop with Ctrl+C
    # Restart
-   uv run feud daemon
+   uv run quacking daemon
    ```
 
 2. **Check daemon logs:** Look for error messages in the terminal running the daemon.
@@ -180,7 +180,7 @@ uv sync
 
    ```bash
    # Stop with Ctrl+C
-   uv run feud gui
+   uv run quacking gui
    ```
 
 ### "TypeError: cannot unpack non-iterable bool object"
@@ -233,7 +233,7 @@ uv sync
 1. **Check API key validity:**
 
    ```bash
-   feud doctor
+   quacking doctor
    ```
 
 2. **Check spec format:** Ensure canonical spec is valid markdown.
@@ -251,7 +251,7 @@ uv sync
 git pull
 
 # Restart daemon
-uv run feud daemon
+uv run quacking daemon
 ```
 
 The daemon should show "orchestration.started" event when a project begins.
@@ -265,20 +265,20 @@ The daemon should show "orchestration.started" event when a project begins.
 1. **Check state file:**
 
    ```bash
-   cat .feud/projects/<project-id>/state.json
+   cat .quacking/projects/<project-id>/state.json
    ```
 
 2. **Check history:**
 
    ```bash
-   feud history --format table
+   quacking history --format table
    ```
 
 3. **Enable verbose logging:** Set environment variable:
 
    ```bash
-   export FEUD_DEBUG=1
-   uv run feud daemon
+   export QUACKING_DEBUG=1
+   uv run quacking daemon
    ```
 
 ### "Escalation not resolving"
@@ -290,13 +290,13 @@ The daemon should show "orchestration.started" event when a project begins.
 1. **Check escalation exists:**
 
    ```bash
-   feud escalations
+   quacking escalations
    ```
 
 2. **Resolve via CLI:**
 
    ```bash
-   feud escalations --resolve <id> --decision 0 --rationale "Approved"
+   quacking escalations --resolve <id> --decision 0 --rationale "Approved"
    ```
 
 ---
@@ -394,10 +394,10 @@ Get an API key from <https://console.anthropic.com/settings/keys>
 
 If issues persist:
 
-1. **Check existing issues:** <https://github.com/anthropics/feud/issues>
+1. **Check existing issues:** <https://github.com/anthropics/quacking/issues>
 
 2. **Report new issues** with:
-   - `feud doctor` output
+   - `quacking doctor` output
    - Daemon logs
    - Steps to reproduce
    - Error messages
@@ -405,8 +405,8 @@ If issues persist:
 3. **Debug mode:** Run with verbose logging:
 
    ```bash
-   export FEUD_DEBUG=1
-   uv run feud daemon
+   export QUACKING_DEBUG=1
+   uv run quacking daemon
    ```
 
 ---
@@ -415,10 +415,10 @@ If issues persist:
 
 | Error | Cause | Quick Fix |
 |-------|-------|-----------|
-| `Not connected to daemon` | Daemon not running | `uv run feud daemon` |
+| `Not connected to daemon` | Daemon not running | `uv run quacking daemon` |
 | `Timeout waiting for response` | Daemon overloaded | Restart daemon |
-| `No Feud project found` | Not in project directory | `cd` to project or `feud init` |
+| `No Quacking project found` | Not in project directory | `cd` to project or `quacking init` |
 | `ANTHROPIC_API_KEY not set` | Missing auth | `export ANTHROPIC_API_KEY=...` |
-| `Config file not found` | No config | `feud init` |
+| `Config file not found` | No config | `quacking init` |
 | `websockets package not installed` | Missing dependency | `uv sync` |
 | `Streamlit not installed` | Missing GUI deps | `uv sync --extra gui` |

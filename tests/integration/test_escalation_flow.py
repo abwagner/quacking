@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.escalation_handler import EscalationError, EscalationHandler
-from feud.core.models import (
+from quacking.core.escalation_handler import EscalationError, EscalationHandler
+from quacking.core.models import (
     Escalation,
     EscalationOption,
     EscalationType,

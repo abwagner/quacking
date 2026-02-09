@@ -85,4 +85,4 @@ CMD ["run"]
 # - Easy service composition (SQLite → PostgreSQL, etc.)
 # - Volume mounts for persistence
 #
-# For local development, use uv/venv instead (see Feud_TDD.md section 4.12)
+# For local development, use uv/venv instead (see Quacking_TDD.md section 4.12)

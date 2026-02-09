@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from feud.agents.base import AgentMetrics
-from feud.agents.builder import (
+from quacking.agents.base import AgentMetrics
+from quacking.agents.builder import (
     BuilderAgent,
     BuilderStepResult,
     FileChange,
 )
-from feud.core.models import (
+from quacking.core.models import (
     BuilderContext,
     BuilderOutput,
     BuildStep,
@@ -100,7 +100,7 @@ class TestBuilderAgent:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_agent_type(self, builder):
@@ -118,7 +118,7 @@ class TestBuilderAgentPromptBuilding:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     @pytest.fixture
@@ -188,7 +188,7 @@ class TestBuilderAgentSpecExtraction:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_extract_relevant_spec_with_requirements(self, builder):
@@ -229,7 +229,7 @@ class TestBuilderAgentResponseParsing:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_parse_step_response_success(self, builder):
@@ -299,7 +299,7 @@ class TestBuilderAgentFileContentParsing:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_parse_file_content_response_with_code_block(self, builder):
@@ -345,7 +345,7 @@ class TestBuilderAgentManifestParsing:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_parse_manifest_response_success(self, builder):
@@ -382,7 +382,7 @@ class TestBuilderAgentTruncatedJsonRecovery:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_recover_truncated_json_complete_files(self, builder):
@@ -427,7 +427,7 @@ class TestBuilderAgentChunkedResult:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_build_chunked_result(self, builder):
@@ -473,7 +473,7 @@ class TestBuilderAgentFileChanges:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     def test_apply_file_changes_create(self, builder):
@@ -551,7 +551,7 @@ class TestBuilderAgentExecution:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             agent = BuilderAgent(model="test-model")
             yield agent
 
@@ -672,7 +672,7 @@ class TestBuilderAgentFeedback:
 
     @pytest.fixture
     def builder(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield BuilderAgent(model="test-model")
 
     @pytest.mark.asyncio

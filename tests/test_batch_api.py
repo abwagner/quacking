@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from feud.core.batch_api import (
+from quacking.core.batch_api import (
     Batch,
     BatchAPIClient,
     BatchRequest,
@@ -92,8 +92,8 @@ class TestBatchAPIClient:
     def client(self, storage_dir):
         """Create a BatchAPIClient with mocked Anthropic client."""
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic"),
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic"),
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             client = BatchAPIClient(
                 api_key="test-key",
@@ -175,8 +175,8 @@ class TestBatchSubmission:
     @pytest.fixture
     def client(self, storage_dir):
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic") as mock_anthropic,
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic") as mock_anthropic,
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             client = BatchAPIClient(
                 api_key="test-key",
@@ -257,8 +257,8 @@ class TestBatchPersistence:
     def test_save_and_load_batch(self, storage_dir):
         """Test saving and loading batch state."""
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic"),
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic"),
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             # Create client and save a batch
             client1 = BatchAPIClient(api_key="test-key", storage_dir=storage_dir)
@@ -294,8 +294,8 @@ class TestBatchPersistence:
     def test_save_and_load_pending_batches(self, storage_dir):
         """Test saving and loading pending batch info."""
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic"),
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic"),
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             # Create client and save pending batch
             client1 = BatchAPIClient(api_key="test-key", storage_dir=storage_dir)
@@ -332,8 +332,8 @@ class TestPendingBatchManagement:
     @pytest.fixture
     def client(self, storage_dir):
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic"),
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic"),
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             yield BatchAPIClient(api_key="test-key", storage_dir=storage_dir)
 
@@ -405,8 +405,8 @@ class TestRecoveredResultCache:
     @pytest.fixture
     def client(self):
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic"),
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic"),
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             yield BatchAPIClient(api_key="test-key")
 
@@ -466,8 +466,8 @@ class TestBatchStatusPolling:
     @pytest.fixture
     def client(self, storage_dir):
         with (
-            patch("feud.core.batch_api.anthropic.Anthropic") as mock_anthropic,
-            patch("feud.core.batch_api.anthropic.AsyncAnthropic"),
+            patch("quacking.core.batch_api.anthropic.Anthropic") as mock_anthropic,
+            patch("quacking.core.batch_api.anthropic.AsyncAnthropic"),
         ):
             client = BatchAPIClient(api_key="test-key", storage_dir=storage_dir)
             yield client

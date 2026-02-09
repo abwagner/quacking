@@ -1,0 +1,577 @@
+"""
+CI/CD Manager for Quacking VDD Framework.
+
+Manages pre-commit hooks and post-commit runners for the build process.
+Pre-commit hooks are blocking (fast checks that reject commits).
+Post-commit runners provide results for reviewer context.
+"""
+
+import asyncio
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from quacking.core.config import CISettings
+
+from quacking.core.models import (
+    CIConfig,
+    CIResults,
+    CoverageRequirements,
+    HookConfig,
+    PreCommitResults,
+    RunnerConfig,
+    SecurityScanResults,
+    SuiteResults,
+    TestResult,
+)
+
+
+class CIError(Exception):
+    """Raised when a CI operation fails."""
+
+    pass
+
+
+@dataclass
+class RunResult:
+    """Result of running a command."""
+
+    success: bool
+    exit_code: int
+    stdout: str
+    stderr: str
+    duration_seconds: float
+    timed_out: bool = False
+
+
+class CIManager:
+    """
+    Manages CI/CD hooks and runners for the build process.
+
+    Pre-commit hooks run BEFORE the commit is accepted:
+    - Must be fast (<30 seconds total)
+    - Focus on syntax, formatting, obvious errors
+    - Blocking hooks prevent commit if they fail
+
+    Post-commit runners execute after commit is recorded:
+    - Can take longer (tests, security scans)
+    - Results are captured for the orchestrator
+    - Blocking runners prevent step from being marked "ready for review"
+    """
+
+    # Default timeout values
+    DEFAULT_HOOK_TIMEOUT = 30
+    DEFAULT_RUNNER_TIMEOUT = 300
+
+    def __init__(self, project_path: Path, config: CIConfig | None = None):
+        """
+        Initialize the CI manager.
+
+        Args:
+            project_path: Path to the project repository
+            config: CI configuration (or use defaults)
+        """
+        self.project_path = project_path
+        self.config = config or self._default_config()
+
+    def _default_config(self) -> CIConfig:
+        """Create a default CI configuration."""
+        return CIConfig(
+            pre_commit_hooks=[
+                HookConfig("ruff-check", "ruff check .", blocking=True, timeout_seconds=10),
+                HookConfig(
+                    "ruff-format", "ruff format --check .", blocking=True, timeout_seconds=10
+                ),
+            ],
+            post_commit_runners=[
+                RunnerConfig(
+                    "pytest",
+                    "pytest --tb=short -q",
+                    blocking=True,
+                    timeout_seconds=300,
+                    produces_coverage=True,
+                ),
+            ],
+            coverage_requirements=CoverageRequirements(
+                minimum_overall=80.0,
+                minimum_new_code=90.0,
+                fail_on_decrease=True,
+            ),
+        )
+
+    async def _run_command(
+        self,
+        command: str,
+        timeout_seconds: int,
+        cwd: Path | None = None,
+    ) -> RunResult:
+        """
+        Run a shell command asynchronously.
+
+        Args:
+            command: Command to run
+            timeout_seconds: Timeout in seconds
+            cwd: Working directory
+
+        Returns:
+            RunResult with command output
+        """
+        start_time = datetime.now()
+        cwd = cwd or self.project_path
+
+        try:
+            process = await asyncio.create_subprocess_shell(
+                command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=cwd,
+            )
+
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    process.communicate(),
+                    timeout=timeout_seconds,
+                )
+                duration = (datetime.now() - start_time).total_seconds()
+
+                return RunResult(
+                    success=process.returncode == 0,
+                    exit_code=process.returncode or 0,
+                    stdout=stdout.decode("utf-8", errors="replace"),
+                    stderr=stderr.decode("utf-8", errors="replace"),
+                    duration_seconds=duration,
+                )
+
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+                duration = (datetime.now() - start_time).total_seconds()
+
+                return RunResult(
+                    success=False,
+                    exit_code=-1,
+                    stdout="",
+                    stderr=f"Command timed out after {timeout_seconds} seconds",
+                    duration_seconds=duration,
+                    timed_out=True,
+                )
+
+        except Exception as e:
+            duration = (datetime.now() - start_time).total_seconds()
+            return RunResult(
+                success=False,
+                exit_code=-1,
+                stdout="",
+                stderr=str(e),
+                duration_seconds=duration,
+            )
+
+    # =========================================================================
+    # PRE-COMMIT HOOKS
+    # =========================================================================
+
+    async def run_pre_commit_hooks(self, commit_hash: str | None = None) -> PreCommitResults:
+        """
+        Run all pre-commit hooks.
+
+        These run BEFORE the commit is accepted. If any blocking hook fails,
+        the commit should be rejected.
+
+        Args:
+            commit_hash: The commit being validated (optional, for context)
+
+        Returns:
+            PreCommitResults with pass/fail status
+        """
+        results: dict[str, bool] = {}
+        errors: dict[str, str] = {}
+
+        for hook in self.config.pre_commit_hooks:
+            result = await self._run_command(
+                hook.command,
+                hook.timeout_seconds or self.DEFAULT_HOOK_TIMEOUT,
+            )
+
+            results[hook.name] = result.success
+            if not result.success:
+                errors[hook.name] = result.stderr or result.stdout
+
+                # If blocking hook failed, return immediately
+                if hook.blocking:
+                    return PreCommitResults(
+                        passed=False,
+                        blocking_failure=hook.name,
+                        results=results,
+                        errors=errors,
+                    )
+
+        return PreCommitResults(
+            passed=True,
+            blocking_failure=None,
+            results=results,
+            errors=errors,
+        )
+
+    async def run_single_hook(self, hook_name: str) -> RunResult:
+        """Run a single pre-commit hook by name."""
+        for hook in self.config.pre_commit_hooks:
+            if hook.name == hook_name:
+                return await self._run_command(
+                    hook.command,
+                    hook.timeout_seconds or self.DEFAULT_HOOK_TIMEOUT,
+                )
+        raise CIError(f"Hook not found: {hook_name}")
+
+    # =========================================================================
+    # POST-COMMIT RUNNERS
+    # =========================================================================
+
+    async def run_post_commit_runners(self, commit_hash: str) -> CIResults:
+        """
+        Run all post-commit runners and collect results.
+
+        These run AFTER the commit is recorded. Results inform the
+        review process.
+
+        Args:
+            commit_hash: The commit being tested
+
+        Returns:
+            CIResults with all test and scan results
+        """
+        results = CIResults(
+            commit_hash=commit_hash,
+            timestamp=datetime.now(),
+        )
+
+        # Run all runners (could parallelize independent ones)
+        for runner in self.config.post_commit_runners:
+            try:
+                run_result = await self._run_command(
+                    runner.command,
+                    runner.timeout_seconds or self.DEFAULT_RUNNER_TIMEOUT,
+                )
+
+                # Parse results based on runner type
+                self._parse_runner_output(results, runner, run_result)
+
+                # Check if blocking runner failed
+                if runner.blocking and not run_result.success:
+                    results.all_blocking_passed = False
+
+            except Exception:
+                # Record error but continue
+                if runner.blocking:
+                    results.all_blocking_passed = False
+
+        # Check coverage requirements
+        if self.config.coverage_requirements:
+            results.all_blocking_passed &= self._check_coverage(results)
+
+        return results
+
+    def _parse_runner_output(
+        self,
+        results: CIResults,
+        runner: RunnerConfig,
+        run_result: RunResult,
+    ) -> None:
+        """
+        Parse runner output and populate results.
+
+        This method attempts to parse common output formats.
+        """
+        name = runner.name.lower()
+        output = run_result.stdout + run_result.stderr
+
+        # Parse pytest output
+        if "pytest" in name or "test" in name:
+            test_results = self._parse_pytest_output(output)
+            if "unit" in name:
+                results.unit_tests = test_results
+            elif "integration" in name:
+                results.integration_tests = test_results
+            else:
+                results.unit_tests = test_results
+
+            # Extract coverage if available
+            if runner.produces_coverage:
+                coverage = self._extract_coverage(output)
+                if coverage is not None:
+                    results.coverage_overall = coverage
+
+        # Parse linter output
+        elif any(x in name for x in ["ruff", "lint", "flake8", "pylint"]):
+            results.lint_passed = run_result.success
+            if not run_result.success:
+                results.pre_commit_errors.append(output[:500])
+
+        # Parse type checker output
+        elif any(x in name for x in ["mypy", "type"]):
+            results.type_check_passed = run_result.success
+            if not run_result.success:
+                results.pre_commit_errors.append(output[:500])
+
+        # Parse formatter output
+        elif any(x in name for x in ["format", "black", "prettier"]):
+            results.format_passed = run_result.success
+
+        # Parse security scanner output
+        elif any(x in name for x in ["bandit", "safety", "security"]):
+            results.security_scan = self._parse_security_output(name, output)
+
+    def _parse_pytest_output(self, output: str) -> SuiteResults:
+        """Parse pytest output to extract test results."""
+        # Look for summary line like "10 passed, 2 failed, 1 skipped"
+        passed = failed = skipped = 0
+        duration = 0.0
+
+        # Match pytest summary
+        if match := re.search(r"(\d+) passed", output):
+            passed = int(match.group(1))
+        if match := re.search(r"(\d+) failed", output):
+            failed = int(match.group(1))
+        if match := re.search(r"(\d+) skipped", output):
+            skipped = int(match.group(1))
+        if match := re.search(r"in ([\d.]+)s", output):
+            duration = float(match.group(1))
+
+        total = passed + failed + skipped
+
+        # Extract individual failures
+        failures = []
+        for match in re.finditer(r"FAILED ([^\s]+)", output):
+            failures.append(
+                TestResult(
+                    name=match.group(1),
+                    passed=False,
+                    duration_seconds=0,
+                    error_message="Test failed (see output for details)",
+                )
+            )
+
+        return SuiteResults(
+            total=total,
+            passed=passed,
+            failed=failed,
+            skipped=skipped,
+            duration_seconds=duration,
+            results=failures,
+        )
+
+    def _extract_coverage(self, output: str) -> float | None:
+        """Extract coverage percentage from output."""
+        # Look for coverage summary like "TOTAL ... 85%"
+        if match := re.search(r"TOTAL\s+\d+\s+\d+\s+(\d+)%", output):
+            return float(match.group(1))
+        if match := re.search(r"coverage:\s*(\d+(?:\.\d+)?)%", output, re.IGNORECASE):
+            return float(match.group(1))
+        return None
+
+    def _parse_security_output(self, scanner: str, output: str) -> SecurityScanResults:
+        """Parse security scanner output."""
+        findings: list[dict[str, Any]] = []
+        severity_counts: dict[str, int] = {}
+
+        # Simple parsing - count severity keywords
+        for severity in ["critical", "high", "medium", "low"]:
+            count = len(re.findall(rf"\b{severity}\b", output, re.IGNORECASE))
+            if count > 0:
+                severity_counts[severity] = count
+
+        return SecurityScanResults(
+            scanner=scanner,
+            findings=findings,
+            severity_counts=severity_counts,
+        )
+
+    def _check_coverage(self, results: CIResults) -> bool:
+        """Check if coverage meets requirements."""
+        req = self.config.coverage_requirements
+        if req is None:
+            return True
+
+        # Check overall coverage
+        if results.coverage_overall < req.minimum_overall:
+            return False
+
+        # Check new code coverage (if available)
+        if results.coverage_new_code > 0 and results.coverage_new_code < req.minimum_new_code:
+            return False
+
+        # Check for coverage decrease
+        if req.fail_on_decrease and results.coverage_diff < 0:
+            return False
+
+        return True
+
+    # =========================================================================
+    # CONFIGURATION MANAGEMENT
+    # =========================================================================
+
+    @classmethod
+    def from_config_file(cls, project_path: Path) -> "CIManager":
+        """
+        Create CIManager from a project's configuration file.
+
+        Looks for .quacking/ci.json or quacking.toml in the project.
+        """
+        config = None
+
+        # Try JSON config
+        ci_json = project_path / ".quacking" / "ci.json"
+        if ci_json.exists():
+            with open(ci_json) as f:
+                data = json.load(f)
+            config = cls._parse_json_config(data)
+
+        return cls(project_path, config)
+
+    @classmethod
+    def from_quacking_config(cls, project_path: Path, ci_settings: "CISettings") -> "CIManager":
+        """
+        Create CIManager from QuackingConfig's CISettings.
+
+        Args:
+            project_path: Path to project repository
+            ci_settings: CISettings from QuackingConfig
+
+        Returns:
+            Configured CIManager instance
+        """
+        # Convert CISettings hooks/runners to CIConfig
+        hooks = []
+        for h in ci_settings.pre_commit_hooks:
+            hooks.append(
+                HookConfig(
+                    name=h.name,
+                    command=h.command,
+                    blocking=h.blocking,
+                    timeout_seconds=h.timeout_seconds,
+                )
+            )
+
+        runners = []
+        for r in ci_settings.post_commit_runners:
+            runners.append(
+                RunnerConfig(
+                    name=r.name,
+                    command=r.command,
+                    blocking=r.blocking,
+                    timeout_seconds=r.timeout_seconds,
+                    produces_coverage=r.produces_coverage,
+                )
+            )
+
+        coverage = CoverageRequirements(
+            minimum_overall=ci_settings.coverage.minimum_overall,
+            minimum_new_code=ci_settings.coverage.minimum_new_code,
+            fail_on_decrease=ci_settings.coverage.fail_on_decrease,
+        )
+
+        config = CIConfig(
+            pre_commit_hooks=hooks,
+            post_commit_runners=runners,
+            coverage_requirements=coverage,
+        )
+
+        return cls(project_path, config)
+
+    @classmethod
+    def _parse_json_config(cls, data: dict[str, Any]) -> CIConfig:
+        """Parse CI configuration from JSON data."""
+        hooks = [
+            HookConfig(
+                name=h.get("name", ""),
+                command=h.get("command", ""),
+                blocking=h.get("blocking", True),
+                timeout_seconds=h.get("timeout", 30),
+            )
+            for h in data.get("pre_commit_hooks", [])
+        ]
+
+        runners = [
+            RunnerConfig(
+                name=r.get("name", ""),
+                command=r.get("command", ""),
+                blocking=r.get("blocking", False),
+                timeout_seconds=r.get("timeout", 300),
+                produces_coverage=r.get("produces_coverage", False),
+            )
+            for r in data.get("post_commit_runners", [])
+        ]
+
+        coverage_data = data.get("coverage", {})
+        coverage = CoverageRequirements(
+            minimum_overall=coverage_data.get("minimum_overall", 80.0),
+            minimum_new_code=coverage_data.get("minimum_new_code", 90.0),
+            fail_on_decrease=coverage_data.get("fail_on_decrease", True),
+        )
+
+        return CIConfig(
+            pre_commit_hooks=hooks,
+            post_commit_runners=runners,
+            coverage_requirements=coverage,
+        )
+
+    def generate_config_template(self) -> dict[str, Any]:
+        """Generate a template CI configuration."""
+        return {
+            "pre_commit_hooks": [
+                {"name": "ruff-check", "command": "ruff check .", "blocking": True, "timeout": 10},
+                {
+                    "name": "ruff-format",
+                    "command": "ruff format --check .",
+                    "blocking": True,
+                    "timeout": 10,
+                },
+                {"name": "mypy", "command": "mypy src/", "blocking": True, "timeout": 30},
+            ],
+            "post_commit_runners": [
+                {
+                    "name": "pytest",
+                    "command": "pytest --cov=src --cov-report=term",
+                    "blocking": True,
+                    "timeout": 300,
+                    "produces_coverage": True,
+                },
+                {"name": "bandit", "command": "bandit -r src/", "blocking": False, "timeout": 60},
+            ],
+            "coverage": {
+                "minimum_overall": 80.0,
+                "minimum_new_code": 90.0,
+                "fail_on_decrease": True,
+            },
+        }
+
+    # =========================================================================
+    # HOOK MANAGEMENT
+    # =========================================================================
+
+    def install_git_hooks(self) -> None:
+        """Install git pre-commit hook that runs Quacking hooks."""
+        hooks_dir = self.project_path / ".git" / "hooks"
+        hooks_dir.mkdir(exist_ok=True)
+
+        pre_commit_hook = hooks_dir / "pre-commit"
+        hook_script = """#!/bin/sh
+# Quacking pre-commit hook
+# Runs configured pre-commit hooks via quacking
+
+quacking ci pre-commit
+exit $?
+"""
+        pre_commit_hook.write_text(hook_script)
+        pre_commit_hook.chmod(0o755)
+
+    def uninstall_git_hooks(self) -> None:
+        """Remove Quacking git hooks."""
+        pre_commit_hook = self.project_path / ".git" / "hooks" / "pre-commit"
+        if pre_commit_hook.exists():
+            content = pre_commit_hook.read_text()
+            if "Quacking pre-commit hook" in content:
+                pre_commit_hook.unlink()

@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from feud.agents.base import AgentError, AgentMetrics
-from feud.agents.spec_reviewer import (
+from quacking.agents.base import AgentError, AgentMetrics
+from quacking.agents.spec_reviewer import (
     SpecEvaluationResult,
     SpecReviewerAgent,
 )
-from feud.core.models import (
+from quacking.core.models import (
     EscalationType,
     EscalationUrgency,
     SpecChangeDecision,
@@ -43,7 +43,7 @@ class TestSpecReviewerAgent:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecReviewerAgent(model="test-model")
 
     def test_agent_type(self, agent):
@@ -63,7 +63,7 @@ class TestSpecReviewerPromptBuilding:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecReviewerAgent(model="test-model")
 
     @pytest.fixture
@@ -122,7 +122,7 @@ class TestSpecReviewerEvaluation:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecReviewerAgent(model="test-model")
 
     @pytest.fixture
@@ -279,7 +279,7 @@ class TestSpecReviewerResultParsing:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecReviewerAgent(model="test-model")
 
     @pytest.fixture
@@ -452,7 +452,7 @@ class TestSpecReviewerMultipleChanges:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecReviewerAgent(model="test-model")
 
     @pytest.fixture

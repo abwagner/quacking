@@ -9,15 +9,15 @@ from datetime import datetime
 
 import pytest
 
-from feud.core.config import BatchingConfig
-from feud.core.models import (
+from quacking.core.config import BatchingConfig
+from quacking.core.models import (
     BuildPlan,
     BuildStep,
     CIResults,
     StepStatus,
     SuiteResults,
 )
-from feud.core.work_scheduler import WorkScheduler
+from quacking.core.work_scheduler import WorkScheduler
 
 # =============================================================================
 # Fixtures

@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from feud.gui_next.client import (
-    AsyncFeudDaemonClient,
+from quacking.gui_next.client import (
+    AsyncQuackingDaemonClient,
     DaemonStatus,
     StepProgress,
 )
@@ -19,8 +19,8 @@ class TestAsyncClientConnection:
     async def test_connect_success(self):
         mock_ws = AsyncMock()
         mock_connect = AsyncMock(return_value=mock_ws)
-        with patch("feud.gui_next.client.ws_connect", mock_connect):
-            client = AsyncFeudDaemonClient("ws://localhost:8765")
+        with patch("quacking.gui_next.client.ws_connect", mock_connect):
+            client = AsyncQuackingDaemonClient("ws://localhost:8765")
             result = await client.connect()
 
             assert result is True
@@ -39,10 +39,10 @@ class TestAsyncClientConnection:
 
     async def test_connect_failure(self):
         with patch(
-            "feud.gui_next.client.ws_connect",
+            "quacking.gui_next.client.ws_connect",
             AsyncMock(side_effect=Exception("Connection refused")),
         ):
-            client = AsyncFeudDaemonClient("ws://localhost:9999")
+            client = AsyncQuackingDaemonClient("ws://localhost:9999")
             result = await client.connect()
 
             assert result is False
@@ -57,7 +57,7 @@ class TestAsyncClientConnection:
         assert mock_client._ws is None
 
     async def test_disconnect_when_not_connected(self):
-        client = AsyncFeudDaemonClient("ws://localhost:8765")
+        client = AsyncQuackingDaemonClient("ws://localhost:8765")
         # Should not raise
         await client.disconnect()
         assert not client.is_connected()
@@ -166,7 +166,7 @@ class TestAsyncClientEvents:
     """Tests for event dispatch."""
 
     async def test_event_dispatch(self):
-        client = AsyncFeudDaemonClient()
+        client = AsyncQuackingDaemonClient()
         received = []
 
         def handler(event):
@@ -181,7 +181,7 @@ class TestAsyncClientEvents:
         assert received[0]["event"] == "step.complete"
 
     async def test_async_event_handler(self):
-        client = AsyncFeudDaemonClient()
+        client = AsyncQuackingDaemonClient()
         received = []
 
         async def handler(event):
@@ -195,7 +195,7 @@ class TestAsyncClientEvents:
         assert len(received) == 1
 
     async def test_off_event(self):
-        client = AsyncFeudDaemonClient()
+        client = AsyncQuackingDaemonClient()
         received = []
 
         def handler(event):
@@ -208,7 +208,7 @@ class TestAsyncClientEvents:
         assert len(received) == 0
 
     async def test_handler_error_does_not_crash(self):
-        client = AsyncFeudDaemonClient()
+        client = AsyncQuackingDaemonClient()
         ok_received = []
 
         def bad_handler(event):
@@ -226,7 +226,7 @@ class TestAsyncClientEvents:
 
     async def test_rate_limit_event_dispatch(self):
         """Test that rate_limit.hit events are dispatched to handlers."""
-        client = AsyncFeudDaemonClient()
+        client = AsyncQuackingDaemonClient()
         received = []
 
         def handler(event):

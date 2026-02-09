@@ -1,12 +1,12 @@
-# Feud Documentation
+# Quacking Documentation
 
-Feud is a Verification-Driven Development (VDD) Framework - a multi-agent orchestration system for high-integrity software engineering.
+Quacking is a Verification-Driven Development (VDD) Framework - a multi-agent orchestration system for high-integrity software engineering.
 
 ## Documentation Index
 
 ### Getting Started
 
-- [Installation](installation.md) - How to install and configure Feud
+- [Installation](installation.md) - How to install and configure Quacking
 - [Quick Start](quickstart.md) - Get started with your first VDD project
 
 ### Configuration
@@ -26,16 +26,16 @@ Feud is a Verification-Driven Development (VDD) Framework - a multi-agent orches
 
 ### GUI
 
-- [GUI Design](Feud_GUI_Design.md) - Dashboard and interface design
+- [GUI Design](Quacking_GUI_Design.md) - Dashboard and interface design
 - [Troubleshooting](Troubleshooting.md) - Common issues and solutions
 
 ### Integrations
 
-- [GitHub Projects](Feud_GitHub_Projects_Integration.md) - Optional GitHub Projects integration
+- [GitHub Projects](Quacking_GitHub_Projects_Integration.md) - Optional GitHub Projects integration
 
 ### Development
 
-- [Contributing](contributing.md) - How to contribute to Feud
+- [Contributing](contributing.md) - How to contribute to Quacking
 - [Testing](testing.md) - Running and writing tests
 
 ## Quick Links
@@ -44,49 +44,49 @@ Feud is a Verification-Driven Development (VDD) Framework - a multi-agent orches
 
 ```bash
 # Initialize a new project
-feud init [project-name] --spec path/to/spec.md
+quacking init [project-name] --spec path/to/spec.md
 
 # Run orchestration
-feud run --spec path/to/canonical.md
+quacking run --spec path/to/canonical.md
 
 # Check status
-feud status
+quacking status
 
 # Pause/Resume
-feud pause
-feud resume
+quacking pause
+quacking resume
 
 # View escalations
-feud escalations
+quacking escalations
 
 # Resolve escalation
-feud escalations --resolve ESC-001 --decision 0
+quacking escalations --resolve ESC-001 --decision 0
 
 # Run CI hooks
-feud ci pre-commit
-feud ci post-commit <commit-hash>
+quacking ci pre-commit
+quacking ci post-commit <commit-hash>
 
 # Start daemon mode
-feud daemon --port 8765
+quacking daemon --port 8765
 
 # Launch GUI dashboard
-feud gui
+quacking gui
 
 # System check
-feud doctor
+quacking doctor
 ```
 
 ### Configuration Example
 
 ```toml
-# feud.toml
+# quacking.toml
 
 [project]
 id = "my-project"
 name = "My Project"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 
 [models]

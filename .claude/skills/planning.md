@@ -1,6 +1,6 @@
 # Planning Skill
 
-Use this skill when planning new features, components, or significant changes to the Feud codebase.
+Use this skill when planning new features, components, or significant changes to the Quacking codebase.
 
 ## Principles
 
@@ -9,7 +9,7 @@ Use this skill when planning new features, components, or significant changes to
 - Write all code and pseudocode to separate, dedicated files
 - Configuration should have its own files, not be embedded in documentation
 - Pseudocode goes in `docs/pseudocode/` before implementation
-- Implementation goes in `src/feud/` with appropriate module structure
+- Implementation goes in `src/quacking/` with appropriate module structure
 
 ### 2. Comprehensive Test Scoping
 
@@ -66,9 +66,9 @@ docs/
 ├── pseudocode/           # Pre-implementation sketches
 │   └── {component}.py
 ├── {Feature}_Design.md   # Feature-specific design docs
-└── Feud_TDD.md          # Main technical design document
+└── Quacking_TDD.md          # Main technical design document
 
-src/feud/
+src/quacking/
 ├── core/                 # Core orchestration logic
 ├── agents/               # Agent implementations
 ├── skills/               # Interactive skill workflows

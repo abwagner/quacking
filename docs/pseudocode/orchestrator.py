@@ -217,7 +217,7 @@ class VDDOrchestrator:
 
     def _save_feedback_doc(self, feedback: str):
         """Save feedback document to project repo"""
-        path = self.proj_repo / ".feud" / "feedback.md"
+        path = self.proj_repo / ".quacking" / "feedback.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(feedback)
 

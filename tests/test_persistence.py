@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.persistence import (
+from quacking.core.persistence import (
     PersistentOrchestrator,
     WALEntry,
     WriteAheadLog,
@@ -257,24 +257,24 @@ class TestPersistentOrchestrator:
     """Tests for PersistentOrchestrator class."""
 
     @pytest.fixture
-    def feud_dir(self):
-        """Create a temporary .feud directory."""
+    def quacking_data_dir(self):
+        """Create a temporary .quacking directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            feud_dir = Path(tmpdir) / ".feud"
-            feud_dir.mkdir()
-            yield feud_dir
+            quacking_data_dir = Path(tmpdir) / ".quacking"
+            quacking_data_dir.mkdir()
+            yield quacking_data_dir
 
     @pytest.fixture
-    def persistence(self, feud_dir):
+    def persistence(self, quacking_data_dir):
         """Create a PersistentOrchestrator instance."""
-        return PersistentOrchestrator(feud_dir)
+        return PersistentOrchestrator(quacking_data_dir)
 
-    def test_init_creates_wal(self, feud_dir):
+    def test_init_creates_wal(self, quacking_data_dir):
         """Test that WAL is created on init."""
-        persistence = PersistentOrchestrator(feud_dir)
+        persistence = PersistentOrchestrator(quacking_data_dir)
 
         assert persistence.wal is not None
-        assert (feud_dir / "wal.jsonl").exists()
+        assert (quacking_data_dir / "wal.jsonl").exists()
 
     def test_begin_builder_step(self, persistence):
         """Test logging start of a builder step."""
@@ -413,16 +413,16 @@ class TestWALRecoveryScenarios:
     """Integration tests for WAL recovery scenarios."""
 
     @pytest.fixture
-    def feud_dir(self):
+    def quacking_data_dir(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            feud_dir = Path(tmpdir) / ".feud"
-            feud_dir.mkdir()
-            yield feud_dir
+            quacking_data_dir = Path(tmpdir) / ".quacking"
+            quacking_data_dir.mkdir()
+            yield quacking_data_dir
 
-    def test_recovery_after_crash_during_builder_step(self, feud_dir):
+    def test_recovery_after_crash_during_builder_step(self, quacking_data_dir):
         """Simulate crash during builder step and recovery."""
         # Session 1: Start builder step, then "crash"
-        persistence1 = PersistentOrchestrator(feud_dir)
+        persistence1 = PersistentOrchestrator(quacking_data_dir)
         op_id = persistence1.begin_builder_step(
             step_id="step-crash",
             context={"important": "data"},
@@ -433,7 +433,7 @@ class TestWALRecoveryScenarios:
         del persistence1
 
         # Session 2: Recover
-        persistence2 = PersistentOrchestrator(feud_dir)
+        persistence2 = PersistentOrchestrator(quacking_data_dir)
 
         assert persistence2.should_recover() is True
 
@@ -446,9 +446,9 @@ class TestWALRecoveryScenarios:
         assert state is not None
         assert state["conversation"][0]["content"] == "Critical work"
 
-    def test_recovery_multiple_pending_operations(self, feud_dir):
+    def test_recovery_multiple_pending_operations(self, quacking_data_dir):
         """Test recovering multiple pending operations."""
-        persistence1 = PersistentOrchestrator(feud_dir)
+        persistence1 = PersistentOrchestrator(quacking_data_dir)
 
         # Start multiple operations without completing
         persistence1.begin_builder_step("step-1", {}, [])
@@ -458,7 +458,7 @@ class TestWALRecoveryScenarios:
         del persistence1
 
         # Recover
-        persistence2 = PersistentOrchestrator(feud_dir)
+        persistence2 = PersistentOrchestrator(quacking_data_dir)
 
         pending = persistence2.get_recovery_operations()
         operations = [p.operation for p in pending]

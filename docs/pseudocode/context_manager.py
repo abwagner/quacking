@@ -117,7 +117,7 @@ class ContextManager:
         return (self.proj_repo / "docs" / "builder-spec.md").read_text()
 
     def _read_feedback_doc(self) -> str:
-        feedback_path = self.proj_repo / ".feud" / "feedback.md"
+        feedback_path = self.proj_repo / ".quacking" / "feedback.md"
         if feedback_path.exists():
             return feedback_path.read_text()
         return ""

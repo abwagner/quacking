@@ -1,0 +1,1153 @@
+"""
+Builder Agent for Quacking VDD Framework.
+
+The Builder Agent is a persistent agent that implements features step by step.
+It has access ONLY to the Project Repository and Builder Specification.
+"""
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from quacking.agents.base import AgentError, AgentMetrics, PersistentAgent
+from quacking.core.logging import get_logger
+from quacking.core.models import (
+    BuilderContext,
+    BuilderOutput,
+    SpecChangeProposal,
+)
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class FileChange:
+    """A file change produced by the Builder."""
+
+    path: str
+    action: str  # "create", "modify", "delete"
+    content: str | None = None
+
+
+@dataclass
+class SubtaskResult:
+    """Result of a single subtask execution."""
+
+    subtask_id: str
+    file_changes: list[FileChange]
+    metrics: AgentMetrics
+    success: bool
+    error: str | None = None
+    spec_changes: list[Any] | None = None  # list[SpecChangeProposal] from models
+
+
+@dataclass
+class BuilderStepResult:
+    """Result of a build step execution."""
+
+    step_id: str
+    output: BuilderOutput
+    file_changes: list[FileChange]
+    commit_message: str
+    metrics: AgentMetrics
+    success: bool
+    error: str | None = None
+
+
+class BuilderAgent(PersistentAgent):
+    """
+    Builder Agent that implements features step by step.
+
+    This is a persistent agent that maintains conversation context
+    across all build steps. It has access to:
+    - Builder Specification (read/write via spec change proposals)
+    - Feedback Document (read-only)
+    - Project source code (read/write)
+
+    It does NOT have access to:
+    - Canonical Specification
+    - Orchestrator Repository
+    - Raw reviewer findings
+    """
+
+    @property
+    def agent_type(self) -> str:
+        return "builder"
+
+    def _default_system_prompt(self) -> str:
+        return """You are the Builder Agent in a Verification-Driven Development system. Your role is to implement features step by step according to the specification.
+
+## Your Access
+
+You have access to:
+- **Builder Specification**: Your authoritative source of requirements
+- **Feedback Document**: Guidance from the review process
+- **Project Codebase**: Full read/write access to implement features
+
+You do NOT have access to:
+- The Canonical Specification (you work from the Builder Spec)
+- The Orchestrator Repository
+- Raw review findings
+
+## Your Responsibilities
+
+For each step:
+1. Read and understand the requirements for this step
+2. Implement the required functionality
+3. Write comprehensive tests
+4. If you discover spec gaps or ambiguities, propose spec changes
+5. Commit your work with a clear commit message
+
+## Output Format
+
+For each step, respond with JSON containing:
+- `files`: Array of file changes with path, action (create/modify/delete), content
+- `tests`: Array of test files created
+- `spec_changes`: Array of proposed spec changes (if any)
+- `commit_message`: Commit message describing your work
+- `notes`: Any notes or observations
+
+## Guidelines
+
+- Write clean, well-documented code
+- Follow the project's coding conventions
+- Write tests that verify all acceptance criteria
+- If requirements are unclear, propose a spec clarification
+- Be thorough - the reviewer will try to find issues
+
+## Feedback Response
+
+When you receive feedback:
+- Address ALL required corrections
+- Don't repeat previous mistakes
+- If feedback mentions "consider" or "research", investigate thoroughly
+- Use feedback as hints to improve your implementation"""
+
+    async def execute_step(
+        self,
+        context: BuilderContext,
+        sub_tasks: list[dict[str, Any]] | None = None,
+    ) -> BuilderStepResult:
+        """
+        Execute a build step, optionally with pre-planned sub-tasks.
+
+        If sub_tasks is provided (from Planner), executes each sub-task.
+        Otherwise, executes the step directly (for simple steps).
+
+        Args:
+            context: The builder context with spec, feedback, and step info
+            sub_tasks: Optional list of sub-tasks from Planner
+
+        Returns:
+            BuilderStepResult with file changes and outputs
+        """
+        step = context.current_step
+
+        try:
+            if sub_tasks:
+                # Execute pre-planned sub-tasks from Planner
+                return await self._execute_sub_tasks(context, sub_tasks)
+            else:
+                # Simple execution for steps without sub-tasks
+                return await self._execute_simple_step(context)
+
+        except Exception as e:
+            logger.error(
+                "builder_execution_error", error=str(e), step_id=step.step_id, exc_info=True
+            )
+            return BuilderStepResult(
+                step_id=step.step_id,
+                output=BuilderOutput(
+                    step_id=step.step_id,
+                    files_created=[],
+                    files_modified=[],
+                    tests_created=[],
+                    commit_message="",
+                ),
+                file_changes=[],
+                commit_message="",
+                metrics=AgentMetrics(
+                    agent_type="builder", model=self.model, success=False, error=str(e)
+                ),
+                success=False,
+                error=str(e),
+            )
+
+    async def execute_subtask(
+        self,
+        context: BuilderContext,
+        sub_task: dict[str, Any],
+        subtask_index: int,
+        total_subtasks: int,
+    ) -> SubtaskResult:
+        """
+        Execute a single subtask and return its file changes.
+
+        Unlike execute_step() which runs all subtasks and accumulates results,
+        this method runs one subtask at a time so the orchestrator can commit
+        and queue reviews per-subtask.
+
+        Conversation context is preserved across calls (same agent instance).
+
+        Args:
+            context: The builder context with spec, feedback, and step info
+            sub_task: Single subtask dict with id, files, description
+            subtask_index: 0-based index of this subtask
+            total_subtasks: Total number of subtasks in this step
+
+        Returns:
+            SubtaskResult with this subtask's file changes and metrics
+        """
+        step = context.current_step
+        sub_task_id = sub_task.get("id", f"sub-{subtask_index + 1}")
+        files = sub_task.get("files", [])
+        description = sub_task.get("description", "")
+
+        # Normalize files to list of dicts
+        normalized_files = []
+        for f in files:
+            if isinstance(f, str):
+                normalized_files.append({"path": f, "description": "", "action": "create"})
+            elif isinstance(f, dict):
+                normalized_files.append(
+                    {
+                        "path": f.get("path", ""),
+                        "description": f.get("description", ""),
+                        "action": f.get("action", "create"),
+                    }
+                )
+            else:
+                normalized_files.append({"path": str(f), "description": "", "action": "create"})
+
+        file_paths = [f["path"] for f in normalized_files]
+
+        logger.info(
+            "builder_executing_subtask",
+            subtask_num=subtask_index + 1,
+            total_subtasks=total_subtasks,
+            subtask_id=sub_task_id,
+            files=file_paths,
+            batch_mode=self.use_batch_api,
+        )
+
+        file_changes: list[FileChange] = []
+        metrics = AgentMetrics(agent_type="builder", model=self.model, success=True)
+
+        try:
+            if self.use_batch_api and self.batch_client and len(normalized_files) > 1:
+                # Parallel batch execution
+                batch_requests = []
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context,
+                        file_info["path"],
+                        file_info["description"],
+                        {"files": files, "sub_task": description},
+                    )
+                    batch_requests.append((file_info["path"], prompt))
+
+                results = await self.invoke_batch_parallel(
+                    batch_requests,
+                    step_id=step.step_id,
+                    phase=f"subtask_{sub_task_id}",
+                )
+
+                for file_info in normalized_files:
+                    file_path = file_info["path"]
+                    if file_path in results:
+                        response, m = results[file_path]
+                        metrics.input_tokens += m.input_tokens
+                        metrics.output_tokens += m.output_tokens
+                        metrics.duration_seconds += m.duration_seconds
+                        metrics.cost += m.cost
+
+                        if m.success:
+                            content = self._parse_file_content_response(response, file_path)
+                            if content:
+                                file_changes.append(
+                                    FileChange(
+                                        path=file_path,
+                                        action=file_info["action"],
+                                        content=content,
+                                    )
+                                )
+                        else:
+                            logger.warning(
+                                "builder_file_generation_failed",
+                                file_path=file_path,
+                                error=m.error,
+                            )
+            else:
+                # Sequential execution
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context,
+                        file_info["path"],
+                        file_info["description"],
+                        {"files": files, "sub_task": description},
+                    )
+                    response, m = await self.invoke(prompt)
+                    metrics.input_tokens += m.input_tokens
+                    metrics.output_tokens += m.output_tokens
+                    metrics.duration_seconds += m.duration_seconds
+                    metrics.cost += m.cost
+
+                    content = self._parse_file_content_response(response, file_info["path"])
+                    if content:
+                        file_changes.append(
+                            FileChange(
+                                path=file_info["path"],
+                                action=file_info["action"],
+                                content=content,
+                            )
+                        )
+
+            return SubtaskResult(
+                subtask_id=sub_task_id,
+                file_changes=file_changes,
+                metrics=metrics,
+                success=True,
+            )
+
+        except Exception as e:
+            logger.error(
+                "builder_subtask_error",
+                error=str(e),
+                subtask_id=sub_task_id,
+                step_id=step.step_id,
+                exc_info=True,
+            )
+            metrics.success = False
+            metrics.error = str(e)
+            return SubtaskResult(
+                subtask_id=sub_task_id,
+                file_changes=file_changes,
+                metrics=metrics,
+                success=False,
+                error=str(e),
+            )
+
+    async def analyze_step(self, context: BuilderContext) -> dict[str, Any]:
+        """
+        Analyze a step and propose an implementation approach.
+
+        This is Phase 1 of the chunked workflow. The Builder examines the step
+        and outputs its understanding and proposed approach, which the Planner
+        then uses to create sub-tasks.
+
+        Args:
+            context: The builder context
+
+        Returns:
+            Analysis dict with proposed_files, components, dependencies, complexity
+        """
+        step = context.current_step
+        logger.info("builder_analyzing_step", step_id=step.step_id)
+
+        # Clear conversation history for fresh analysis
+        # (analysis is separate from execution)
+        self.reset_conversation()
+
+        prompt = self._build_analysis_prompt(context)
+        response, metrics = await self.invoke(prompt)
+
+        # Clear again so execution starts fresh
+        self.reset_conversation()
+
+        try:
+            analysis = self._parse_json_response(response)
+        except AgentError:
+            # Fallback to basic analysis
+            analysis = {
+                "understanding": response[:500],
+                "proposed_files": [],
+                "components": [],
+                "complexity": "medium",
+            }
+
+        analysis["metrics"] = {
+            "input_tokens": metrics.input_tokens,
+            "output_tokens": metrics.output_tokens,
+        }
+
+        logger.info(
+            "builder_analysis_complete",
+            step_id=step.step_id,
+            proposed_files=len(analysis.get("proposed_files", [])),
+            complexity=analysis.get("complexity", "unknown"),
+        )
+
+        return analysis
+
+    async def _execute_sub_tasks(
+        self,
+        context: BuilderContext,
+        sub_tasks: list[dict[str, Any]],
+    ) -> BuilderStepResult:
+        """
+        Execute a list of sub-tasks created by the Planner.
+
+        Uses parallel batching when batch mode is enabled and there are
+        multiple files to generate, providing significant cost savings.
+        """
+        step = context.current_step
+        all_file_changes = []
+        total_metrics = AgentMetrics(
+            agent_type="builder",
+            model=self.model,
+            success=True,
+        )
+
+        for i, sub_task in enumerate(sub_tasks):
+            sub_task_id = sub_task.get("id", f"sub-{i + 1}")
+            files = sub_task.get("files", [])
+            description = sub_task.get("description", "")
+
+            # Normalize files to list of dicts for consistent processing
+            normalized_files = []
+            for f in files:
+                if isinstance(f, str):
+                    normalized_files.append({"path": f, "description": "", "action": "create"})
+                elif isinstance(f, dict):
+                    normalized_files.append(
+                        {
+                            "path": f.get("path", ""),
+                            "description": f.get("description", ""),
+                            "action": f.get("action", "create"),
+                        }
+                    )
+                else:
+                    normalized_files.append({"path": str(f), "description": "", "action": "create"})
+
+            file_paths = [f["path"] for f in normalized_files]
+
+            logger.info(
+                "builder_executing_subtask",
+                subtask_num=i + 1,
+                total_subtasks=len(sub_tasks),
+                subtask_id=sub_task_id,
+                files=file_paths,
+                batch_mode=self.use_batch_api,
+            )
+
+            # Use parallel batching if batch mode is enabled and multiple files
+            if self.use_batch_api and self.batch_client and len(normalized_files) > 1:
+                # Build prompts for all files in this sub-task
+                batch_requests = []
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context,
+                        file_info["path"],
+                        file_info["description"],
+                        {"files": files, "sub_task": description},
+                    )
+                    batch_requests.append((file_info["path"], prompt))
+
+                logger.info(
+                    "builder_batch_parallel_files",
+                    file_count=len(batch_requests),
+                    step_id=step.step_id,
+                    subtask_id=sub_task_id,
+                )
+
+                # Execute in parallel
+                results = await self.invoke_batch_parallel(
+                    batch_requests,
+                    step_id=step.step_id,
+                    phase=f"subtask_{sub_task_id}",
+                )
+
+                # Process results
+                for file_info in normalized_files:
+                    file_path = file_info["path"]
+                    if file_path in results:
+                        response, metrics = results[file_path]
+
+                        # Accumulate metrics
+                        total_metrics.input_tokens += metrics.input_tokens
+                        total_metrics.output_tokens += metrics.output_tokens
+                        total_metrics.duration_seconds += metrics.duration_seconds
+                        total_metrics.cost += metrics.cost
+
+                        if metrics.success:
+                            content = self._parse_file_content_response(response, file_path)
+                            if content:
+                                all_file_changes.append(
+                                    FileChange(
+                                        path=file_path,
+                                        action=file_info["action"],
+                                        content=content,
+                                    )
+                                )
+                                logger.debug(
+                                    "builder_generated_file",
+                                    file_path=file_path,
+                                    content_length=len(content),
+                                )
+                        else:
+                            logger.warning(
+                                "builder_file_generation_failed",
+                                file_path=file_path,
+                                error=metrics.error,
+                            )
+            else:
+                # Sequential execution (original behavior)
+                for file_info in normalized_files:
+                    prompt = self._build_file_content_prompt(
+                        context,
+                        file_info["path"],
+                        file_info["description"],
+                        {"files": files, "sub_task": description},
+                    )
+                    response, metrics = await self.invoke(prompt)
+
+                    # Accumulate metrics
+                    total_metrics.input_tokens += metrics.input_tokens
+                    total_metrics.output_tokens += metrics.output_tokens
+                    total_metrics.duration_seconds += metrics.duration_seconds
+                    total_metrics.cost += metrics.cost
+
+                    content = self._parse_file_content_response(response, file_info["path"])
+                    if content:
+                        all_file_changes.append(
+                            FileChange(
+                                path=file_info["path"],
+                                action=file_info["action"],
+                                content=content,
+                            )
+                        )
+                        logger.debug(
+                            "builder_generated_file",
+                            file_path=file_info["path"],
+                            content_length=len(content),
+                        )
+
+        return self._build_chunked_result(
+            step.step_id,
+            all_file_changes,
+            {"commit_message": f"Implement {step.step_id}", "spec_changes": []},
+            total_metrics,
+        )
+
+    async def _execute_simple_step(self, context: BuilderContext) -> BuilderStepResult:
+        """Execute a simple step without sub-task chunking."""
+        step = context.current_step
+
+        prompt = self._build_step_prompt(context)
+
+        logger.info("builder_invoking_api", step_id=step.step_id)
+        response, metrics = await self.invoke(prompt)
+        logger.info(
+            "builder_api_response",
+            step_id=step.step_id,
+            response_length=len(response),
+            input_tokens=metrics.input_tokens,
+            output_tokens=metrics.output_tokens,
+        )
+
+        result = self._parse_step_response(step.step_id, response, metrics)
+        return result
+
+    def _build_analysis_prompt(self, context: BuilderContext) -> str:
+        """Build prompt for step analysis (before Planner creates sub-tasks)."""
+        step = context.current_step
+
+        prompt_parts = [
+            f"# Analyze Build Step: {step.step_id}",
+            "",
+            "## Step Description",
+            step.description,
+            "",
+            "## Requirements",
+            f"This step addresses: {', '.join(step.requirements)}",
+            "",
+        ]
+
+        if step.dependencies:
+            prompt_parts.extend(
+                [
+                    "## Completed Dependencies",
+                    f"Steps already done: {', '.join(step.dependencies)}",
+                    "",
+                ]
+            )
+
+        prompt_parts.extend(
+            [
+                "## Specification",
+                self._extract_relevant_spec(context.specification, step.requirements),
+                "",
+                "## Instructions",
+                "Analyze this step and propose an implementation approach.",
+                "Respond with JSON containing:",
+                "",
+                "- `understanding`: Your understanding of what needs to be built (2-3 sentences)",
+                "- `proposed_files`: Array of files to create/modify:",
+                "  - `path`: File path (e.g., 'backend/src/models/user.py')",
+                "  - `action`: 'create' or 'modify'",
+                "  - `description`: What this file will contain",
+                "  - `estimated_lines`: Rough estimate of lines of code",
+                "- `components`: Logical components/modules being built",
+                "- `dependencies`: Which proposed files depend on others",
+                "- `complexity`: 'low', 'medium', or 'high'",
+                "- `notes`: Any concerns or clarifications needed",
+                "",
+                "DO NOT generate any code yet. Just analyze and plan.",
+                "Respond ONLY with the JSON object.",
+            ]
+        )
+
+        return "\n".join(prompt_parts)
+
+    def _build_step_prompt(self, context: BuilderContext) -> str:
+        """Build the prompt for a step."""
+        step = context.current_step
+
+        prompt_parts = [
+            f"# Build Step: {step.step_id}",
+            "",
+            "## Step Description",
+            step.description,
+            "",
+            "## Requirements to Implement",
+            f"This step addresses: {', '.join(step.requirements)}",
+            "",
+        ]
+
+        if step.dependencies:
+            prompt_parts.extend(
+                [
+                    "## Dependencies (already completed)",
+                    f"Steps: {', '.join(step.dependencies)}",
+                    "",
+                ]
+            )
+
+        # Add feedback if present
+        if context.feedback:
+            prompt_parts.extend(
+                [
+                    "## Current Feedback",
+                    "Address the following feedback from your previous work:",
+                    "",
+                    context.feedback,
+                    "",
+                ]
+            )
+
+        # Add relevant spec section
+        prompt_parts.extend(
+            [
+                "## Specification",
+                "Relevant sections from the Builder Specification:",
+                "",
+                self._extract_relevant_spec(context.specification, step.requirements),
+                "",
+            ]
+        )
+
+        # Add previous steps summary if available
+        if context.previous_steps_summary:
+            prompt_parts.extend(
+                [
+                    "## Previous Steps Summary",
+                    context.previous_steps_summary,
+                    "",
+                ]
+            )
+
+        prompt_parts.extend(
+            [
+                "## Instructions",
+                "Implement this step completely. Respond with JSON containing:",
+                "- `files`: Array of {path, action, content} for each file change",
+                "- `tests`: Array of test file paths created",
+                "- `spec_changes`: Array of {id, change_type, section, proposed_text, rationale} if proposing changes",
+                "- `commit_message`: Clear commit message",
+                "- `notes`: Any observations or concerns",
+                "",
+                "Respond ONLY with the JSON object.",
+            ]
+        )
+
+        return "\n".join(prompt_parts)
+
+    def _extract_relevant_spec(self, spec: str, requirements: list[str]) -> str:
+        """Extract spec sections relevant to the given requirements."""
+        if not requirements:
+            return spec
+
+        # Simple extraction - find sections containing requirement IDs
+        lines = spec.split("\n")
+        relevant_lines: list[str] = []
+        in_relevant_section = False
+        current_section_lines: list[str] = []
+
+        for line in lines:
+            # Check if this line references any of our requirements
+            is_relevant = any(req in line for req in requirements)
+
+            # Track section headers
+            if line.startswith("#"):
+                if in_relevant_section and current_section_lines:
+                    relevant_lines.extend(current_section_lines)
+                current_section_lines = [line]
+                in_relevant_section = is_relevant
+            else:
+                current_section_lines.append(line)
+                if is_relevant:
+                    in_relevant_section = True
+
+        # Don't forget the last section
+        if in_relevant_section and current_section_lines:
+            relevant_lines.extend(current_section_lines)
+
+        return "\n".join(relevant_lines) if relevant_lines else spec[:5000]
+
+    # =========================================================================
+    # CHUNKED GENERATION METHODS
+    # =========================================================================
+
+    def _build_manifest_prompt(self, context: BuilderContext) -> str:
+        """Build prompt to get the file manifest (Phase 1)."""
+        step = context.current_step
+
+        prompt_parts = [
+            f"# Build Step: {step.step_id} - File Planning",
+            "",
+            "## Step Description",
+            step.description,
+            "",
+            "## Requirements",
+            f"This step addresses: {', '.join(step.requirements)}",
+            "",
+        ]
+
+        if step.dependencies:
+            prompt_parts.extend(
+                [
+                    "## Dependencies (already completed)",
+                    f"Steps: {', '.join(step.dependencies)}",
+                    "",
+                ]
+            )
+
+        if context.feedback:
+            prompt_parts.extend(
+                [
+                    "## Current Feedback",
+                    context.feedback,
+                    "",
+                ]
+            )
+
+        prompt_parts.extend(
+            [
+                "## Specification",
+                self._extract_relevant_spec(context.specification, step.requirements),
+                "",
+                "## Instructions",
+                "Plan the files needed for this step. Respond with JSON containing:",
+                "- `files`: Array of {path, action, description} for each file",
+                "  - path: Full file path (e.g., 'backend/src/main.py')",
+                "  - action: 'create' or 'modify'",
+                "  - description: Brief description of what the file will contain",
+                "- `commit_message`: Commit message for this step",
+                "- `spec_changes`: Array of proposed spec changes (if any)",
+                "",
+                "DO NOT include file contents yet - just plan the files.",
+                "Respond ONLY with the JSON object.",
+            ]
+        )
+
+        return "\n".join(prompt_parts)
+
+    def _parse_manifest_response(self, response: str) -> dict[str, Any]:
+        """Parse the manifest response."""
+        try:
+            data = self._parse_json_response(response)
+            return {
+                "files": data.get("files", []),
+                "commit_message": data.get("commit_message", "Implement step"),
+                "spec_changes": data.get("spec_changes", []),
+            }
+        except AgentError:
+            # Try to extract file list from malformed response
+            import re
+
+            files = []
+            for match in re.finditer(r'"path"\s*:\s*"([^"]+)"', response):
+                files.append({"path": match.group(1), "action": "create", "description": ""})
+            return {
+                "files": files,
+                "commit_message": "Implement step",
+                "spec_changes": [],
+            }
+
+    def _build_file_content_prompt(
+        self,
+        context: BuilderContext,
+        file_path: str,
+        file_description: str,
+        manifest: dict[str, Any],
+    ) -> str:
+        """Build prompt to generate a single file's content (Phase 2)."""
+        step = context.current_step
+
+        # List other files being created for context
+        other_files = [f["path"] for f in manifest["files"] if f["path"] != file_path]
+
+        prompt_parts = [
+            f"# Generate File: {file_path}",
+            "",
+            "## Context",
+            f"Step: {step.step_id} - {step.description[:100]}",
+            "",
+        ]
+
+        if file_description:
+            prompt_parts.extend(
+                [
+                    "## File Purpose",
+                    file_description,
+                    "",
+                ]
+            )
+
+        if other_files:
+            prompt_parts.extend(
+                [
+                    "## Other Files in This Step",
+                    "\n".join(f"- {f}" for f in other_files[:10]),
+                    "",
+                ]
+            )
+
+        prompt_parts.extend(
+            [
+                "## Specification Reference",
+                self._extract_relevant_spec(context.specification, step.requirements)[:3000],
+                "",
+                "## Instructions",
+                f"Generate the complete content for `{file_path}`.",
+                "",
+                "Respond with the file content wrapped in a code block:",
+                "```",
+                "<file content here>",
+                "```",
+                "",
+                "Include ONLY the code block with the file content. No explanations.",
+            ]
+        )
+
+        return "\n".join(prompt_parts)
+
+    def _parse_file_content_response(self, response: str, file_path: str) -> str | None:
+        """Extract file content from response."""
+
+        # Try to find content in code block
+        # Match ```language or just ```
+        pattern = r"```(?:\w+)?\n(.*?)```"
+        match = re.search(pattern, response, re.DOTALL)
+
+        if match:
+            return match.group(1).strip()
+
+        # If no code block, try to use the whole response (minus any markdown)
+        text = response.strip()
+        if text.startswith("```"):
+            text = text[3:]
+            if "\n" in text:
+                text = text[text.index("\n") + 1 :]
+        if text.endswith("```"):
+            text = text[:-3]
+
+        return text.strip() if text.strip() else None
+
+    def _build_chunked_result(
+        self,
+        step_id: str,
+        file_changes: list[FileChange],
+        manifest: dict[str, Any],
+        metrics: AgentMetrics,
+    ) -> BuilderStepResult:
+        """Build the final result from chunked generation."""
+        files_created = [fc.path for fc in file_changes if fc.action == "create"]
+        files_modified = [fc.path for fc in file_changes if fc.action == "modify"]
+
+        # Parse spec changes from manifest
+        spec_changes: list[SpecChangeProposal] = []
+        for sc in manifest.get("spec_changes", []):
+            spec_changes.append(
+                SpecChangeProposal(
+                    id=sc.get("id", f"SC-{step_id}-{len(spec_changes) + 1}"),
+                    step_id=step_id,
+                    change_type=sc.get("change_type", "expansion"),
+                    section=sc.get("section", ""),
+                    proposed_text=sc.get("proposed_text", ""),
+                    rationale=sc.get("rationale"),
+                )
+            )
+
+        output = BuilderOutput(
+            step_id=step_id,
+            files_created=files_created,
+            files_modified=files_modified,
+            tests_created=[p for p in files_created if "test" in p.lower()],
+            commit_message=manifest.get("commit_message", f"Implement step {step_id}"),
+            spec_changes=spec_changes,
+            notes=f"Generated {len(file_changes)} files via chunked generation",
+        )
+
+        return BuilderStepResult(
+            step_id=step_id,
+            output=output,
+            file_changes=file_changes,
+            commit_message=output.commit_message,
+            metrics=metrics,
+            success=len(file_changes) > 0,
+            error=None if file_changes else "No files generated",
+        )
+
+    def _parse_step_response(
+        self,
+        step_id: str,
+        response: str,
+        metrics: AgentMetrics,
+    ) -> BuilderStepResult:
+        """Parse the response from a step execution."""
+        try:
+            data = self._parse_json_response(response)
+            logger.debug(
+                "builder_json_parsed", step_id=step_id, file_count=len(data.get("files", []))
+            )
+        except AgentError as e:
+            # Try to recover partial JSON from truncated response
+            logger.warning(
+                "builder_json_parse_failed",
+                step_id=step_id,
+                error=str(e),
+                response_preview=response[:500],
+            )
+            data = self._recover_truncated_json(response, step_id)
+            if data.get("files"):
+                logger.info(
+                    "builder_recovered_truncated_json",
+                    step_id=step_id,
+                    file_count=len(data["files"]),
+                )
+
+        # Parse file changes
+        file_changes = []
+        files_created = []
+        files_modified = []
+
+        for f in data.get("files", []):
+            path = f.get("path", "")
+            action = f.get("action", "create")
+            content = f.get("content", "")
+
+            file_changes.append(FileChange(path=path, action=action, content=content))
+
+            if action == "create":
+                files_created.append(path)
+            elif action == "modify":
+                files_modified.append(path)
+
+        # Parse spec changes
+        spec_changes: list[SpecChangeProposal] = []
+        for sc in data.get("spec_changes", []):
+            spec_changes.append(
+                SpecChangeProposal(
+                    id=sc.get("id", f"SC-{step_id}-{len(spec_changes) + 1}"),
+                    step_id=step_id,
+                    change_type=sc.get("change_type", "expansion"),
+                    section=sc.get("section", ""),
+                    proposed_text=sc.get("proposed_text", ""),
+                    rationale=sc.get("rationale"),
+                )
+            )
+
+        # Build output
+        output = BuilderOutput(
+            step_id=step_id,
+            files_created=files_created,
+            files_modified=files_modified,
+            tests_created=data.get("tests", []),
+            commit_message=data.get("commit_message", f"Implement step {step_id}"),
+            spec_changes=spec_changes,
+            notes=data.get("notes"),
+            input_tokens=metrics.input_tokens,
+            output_tokens=metrics.output_tokens,
+        )
+
+        return BuilderStepResult(
+            step_id=step_id,
+            output=output,
+            file_changes=file_changes,
+            commit_message=output.commit_message,
+            metrics=metrics,
+            success=True,
+        )
+
+    def _recover_truncated_json(self, response: str, step_id: str) -> dict[str, Any]:
+        """
+        Try to recover file data from a truncated JSON response.
+
+        When the response is cut off mid-JSON due to token limits,
+        this extracts any complete file objects we can find.
+        """
+
+        result = {
+            "files": [],
+            "tests": [],
+            "spec_changes": [],
+            "commit_message": f"Implement step {step_id} (partial)",
+            "notes": "Response was truncated - partial recovery",
+        }
+
+        # Strip markdown code blocks
+        text = response.strip()
+        if text.startswith("```json"):
+            text = text[7:]
+        elif text.startswith("```"):
+            text = text[3:]
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+
+        # Try to find complete file objects using regex
+        # Pattern matches {"path": "...", "action": "...", "content": "..."}
+        # We need to be careful with nested quotes in content
+
+        # First, try to find the files array
+        files_match = re.search(r'"files"\s*:\s*\[', text)
+        if not files_match:
+            return result
+
+        # Find each complete file object by tracking brace depth
+        start_idx = files_match.end()
+        files = []
+        i = start_idx
+
+        while i < len(text):
+            # Skip whitespace
+            while i < len(text) and text[i] in " \t\n\r,":
+                i += 1
+
+            if i >= len(text) or text[i] != "{":
+                break
+
+            # Found start of object, find matching close brace
+            obj_start = i
+            brace_depth = 0
+            in_string = False
+            escape_next = False
+
+            while i < len(text):
+                c = text[i]
+
+                if escape_next:
+                    escape_next = False
+                    i += 1
+                    continue
+
+                if c == "\\" and in_string:
+                    escape_next = True
+                    i += 1
+                    continue
+
+                if c == '"' and not escape_next:
+                    in_string = not in_string
+                elif not in_string:
+                    if c == "{":
+                        brace_depth += 1
+                    elif c == "}":
+                        brace_depth -= 1
+                        if brace_depth == 0:
+                            # Found complete object
+                            obj_str = text[obj_start : i + 1]
+                            try:
+                                obj = json.loads(obj_str)
+                                if "path" in obj and "content" in obj:
+                                    files.append(obj)
+                                    logger.debug(
+                                        "builder_recovered_file", file_path=obj.get("path")
+                                    )
+                            except json.JSONDecodeError:
+                                pass  # Incomplete object
+                            i += 1
+                            break
+
+                i += 1
+
+            if brace_depth != 0:
+                # Object was truncated, stop trying
+                break
+
+        result["files"] = files
+
+        # Try to find commit_message if present
+        commit_match = re.search(r'"commit_message"\s*:\s*"([^"]*)"', text)
+        if commit_match:
+            result["commit_message"] = commit_match.group(1)
+
+        return result
+
+    async def process_feedback(
+        self,
+        feedback: str,
+        step_id: str,
+    ) -> str:
+        """
+        Process feedback and acknowledge understanding.
+
+        This is used when the Builder receives feedback but isn't
+        immediately starting a new step.
+        """
+        prompt = f"""You've received feedback for step {step_id}:
+
+{feedback}
+
+Briefly acknowledge your understanding of the feedback and what you'll do differently.
+Keep your response under 200 words."""
+
+        response, _ = await self.invoke(prompt)
+        return response
+
+    def apply_file_changes(
+        self,
+        changes: list[FileChange],
+        project_path: Path,
+    ) -> list[str]:
+        """
+        Apply file changes to the project directory.
+
+        Args:
+            changes: List of file changes to apply
+            project_path: Path to the project root
+
+        Returns:
+            List of modified file paths
+        """
+        modified_files = []
+
+        for change in changes:
+            file_path = project_path / change.path
+
+            if change.action == "delete":
+                if file_path.exists():
+                    file_path.unlink()
+                    modified_files.append(change.path)
+            else:
+                # Create parent directories
+                file_path.parent.mkdir(parents=True, exist_ok=True)
+
+                # Write content
+                if change.content is not None:
+                    file_path.write_text(change.content)
+                    modified_files.append(change.path)
+
+        return modified_files

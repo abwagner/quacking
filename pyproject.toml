@@ -1,12 +1,12 @@
 [project]
-name = "feud"
+name = "quacking"
 version = "0.1.0"
 description = "Verification-Driven Development (VDD) Framework - A multi-agent orchestration system for high-integrity software engineering"
 readme = "README.md"
 requires-python = ">=3.13"
 license = { text = "MIT" }
 authors = [
-    { name = "Feud Contributors" }
+    { name = "Quacking Contributors" }
 ]
 keywords = ["vdd", "verification", "ai", "code-review", "review", "llm"]
 classifiers = [
@@ -56,7 +56,7 @@ gui-next = [
 ]
 
 [project.scripts]
-feud = "feud.cli:main"
+quacking = "quacking.cli:main"
 
 [project.urls]
 Repository = "https://github.com/abwagner/feud"
@@ -67,7 +67,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/feud"]
+packages = ["src/quacking"]
 
 [tool.ruff]
 line-length = 100
@@ -75,7 +75,7 @@ target-version = "py313"
 # Exclude non-source directories
 exclude = [
     "docs/pseudocode",  # Documentation pseudocode
-    ".feud",            # Generated project data
+    ".quacking",        # Generated project data
     "client",           # Frontend (if any)
 ]
 
@@ -100,16 +100,16 @@ ignore = [
 # Allow unused variables in tests (side effect testing)
 "tests/*" = ["F841"]
 # GUI code has some unused assignments for state tracking
-"src/feud/gui/*" = ["F841"]
-"src/feud/gui_next/*" = ["F841"]
+"src/quacking/gui/*" = ["F841"]
+"src/quacking/gui_next/*" = ["F841"]
 # CLI has incomplete code with undefined references (TODO: fix)
-"src/feud/cli.py" = ["F821", "F841", "F401"]
+"src/quacking/cli.py" = ["F821", "F841", "F401"]
 # Core modules have some unused vars to fix gradually
-"src/feud/core/*" = ["F841", "C401"]
+"src/quacking/core/*" = ["F841", "C401"]
 # Formula uses forward references
-"src/feud/core/formula.py" = ["F821"]
+"src/quacking/core/formula.py" = ["F821"]
 # Agents have some unused error handling vars
-"src/feud/agents/*" = ["F841"]
+"src/quacking/agents/*" = ["F841"]
 
 [tool.mypy]
 python_version = "3.13"

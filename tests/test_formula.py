@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from feud.core.formula import (
+from quacking.core.formula import (
     Formula,
     FormulaError,
     FormulaManager,
@@ -392,42 +392,42 @@ class TestFormulaManager:
     """Tests for FormulaManager class."""
 
     @pytest.fixture
-    def feud_dir(self):
-        """Create temporary .feud directory."""
+    def quacking_data_dir(self):
+        """Create temporary .quacking directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            feud_dir = Path(tmpdir) / ".feud"
-            feud_dir.mkdir()
-            yield feud_dir
+            quacking_data_dir = Path(tmpdir) / ".quacking"
+            quacking_data_dir.mkdir()
+            yield quacking_data_dir
 
     @pytest.fixture
     def user_dir(self):
-        """Create temporary user .feud directory."""
+        """Create temporary user .quacking directory."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            user_dir = Path(tmpdir) / ".feud"
+            user_dir = Path(tmpdir) / ".quacking"
             user_dir.mkdir()
             yield user_dir
 
-    def test_init_creates_formulas_dir(self, feud_dir):
+    def test_init_creates_formulas_dir(self, quacking_data_dir):
         """Test that init creates formulas directory."""
-        formulas_dir = feud_dir / "formulas"
+        formulas_dir = quacking_data_dir / "formulas"
         assert not formulas_dir.exists()
 
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
 
         assert formulas_dir.exists()
 
-    def test_list_formulas_includes_builtin(self, feud_dir):
+    def test_list_formulas_includes_builtin(self, quacking_data_dir):
         """Test that listing formulas includes builtin formulas."""
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
         formulas = manager.list_formulas()
 
         # Should have builtin formulas
         builtin_formulas = [f for f in formulas if f["source"] == "builtin"]
         assert len(builtin_formulas) > 0
 
-    def test_list_formulas_from_project(self, feud_dir):
+    def test_list_formulas_from_project(self, quacking_data_dir):
         """Test listing formulas from project directory."""
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
 
         # Create a formula
         formula_content = """
@@ -445,9 +445,9 @@ version = 1
         assert len(project_formulas) == 1
         assert project_formulas[0]["name"] == "project-formula"
 
-    def test_list_formulas_priority_project_over_user(self, feud_dir, user_dir):
+    def test_list_formulas_priority_project_over_user(self, quacking_data_dir, user_dir):
         """Test that project formulas take priority over user."""
-        manager = FormulaManager(feud_dir, user_dir=user_dir)
+        manager = FormulaManager(quacking_data_dir, user_dir=user_dir)
 
         # Create same-named formula in both places
         project_content = """
@@ -474,9 +474,9 @@ version = 1
         assert matching[0]["source"] == "project"
         assert matching[0]["description"] == "Project version"
 
-    def test_get_formula_success(self, feud_dir):
+    def test_get_formula_success(self, quacking_data_dir):
         """Test getting a formula by name."""
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
 
         formula_content = """
 formula = "get-test"
@@ -495,16 +495,16 @@ description = "Do something"
         assert formula.name == "get-test"
         assert len(formula.steps) == 1
 
-    def test_get_formula_not_found(self, feud_dir):
+    def test_get_formula_not_found(self, quacking_data_dir):
         """Test getting non-existent formula."""
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
 
         with pytest.raises(FormulaError, match="not found"):
             manager.get_formula("nonexistent")
 
-    def test_cook_validates_and_renders(self, feud_dir):
+    def test_cook_validates_and_renders(self, quacking_data_dir):
         """Test cook method validates and renders."""
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
 
         formula_content = """
 formula = "cook-test"
@@ -527,9 +527,9 @@ description = "Initialize"
         assert rendered.description == "MyApp app"
         assert rendered.steps[0].title == "Setup MyApp"
 
-    def test_cook_fails_on_missing_required(self, feud_dir):
+    def test_cook_fails_on_missing_required(self, quacking_data_dir):
         """Test cook fails when required variable missing."""
-        manager = FormulaManager(feud_dir)
+        manager = FormulaManager(quacking_data_dir)
 
         formula_content = """
 formula = "cook-fail"

@@ -1,4 +1,4 @@
-"""Tests for Feud CLI."""
+"""Tests for Quacking CLI."""
 
 import json
 import tempfile
@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from feud.cli import (
+from quacking.cli import (
     _handle_daemon_message,
     _handle_escalation,
     _handle_step_complete,
@@ -44,23 +44,23 @@ class TestInitCommand:
     def test_init_creates_directories(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            # Use --log-dir to avoid creating .feud during logging setup
-            result = runner.invoke(main, ["--log-dir", "/tmp/feud-test-logs", "init"])
+            # Use --log-dir to avoid creating .quacking during logging setup
+            result = runner.invoke(main, ["--log-dir", "/tmp/quacking-test-logs", "init"])
 
             assert result.exit_code == 0
-            assert Path(".feud").is_dir()
-            assert Path(".feud/projects").is_dir()
-            assert Path(".feud/specs").is_dir()
-            assert Path(".feud/history").is_dir()
-            assert Path(".feud/escalations").is_dir()
+            assert Path(".quacking").is_dir()
+            assert Path(".quacking/projects").is_dir()
+            assert Path(".quacking/specs").is_dir()
+            assert Path(".quacking/history").is_dir()
+            assert Path(".quacking/escalations").is_dir()
 
     def test_init_creates_config(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            result = runner.invoke(main, ["--log-dir", "/tmp/feud-test-logs", "init"])
+            result = runner.invoke(main, ["--log-dir", "/tmp/quacking-test-logs", "init"])
 
             assert result.exit_code == 0
-            config_path = Path(".feud/config.toml")
+            config_path = Path(".quacking/config.toml")
             assert config_path.exists()
 
             content = config_path.read_text()
@@ -73,7 +73,7 @@ class TestInitCommand:
             result = runner.invoke(main, ["init", "my-project"])
 
             assert result.exit_code == 0
-            assert Path("my-project/.feud").is_dir()
+            assert Path("my-project/.quacking").is_dir()
 
     def test_init_with_spec(self):
         runner = CliRunner()
@@ -82,17 +82,17 @@ class TestInitCommand:
             Path("spec.md").write_text("# My Spec\n\nREQ-001: Test")
 
             result = runner.invoke(
-                main, ["--log-dir", "/tmp/feud-test-logs", "init", "--spec", "spec.md"]
+                main, ["--log-dir", "/tmp/quacking-test-logs", "init", "--spec", "spec.md"]
             )
 
             assert result.exit_code == 0
-            assert Path(".feud/specs/canonical.md").exists()
-            assert "REQ-001" in Path(".feud/specs/canonical.md").read_text()
+            assert Path(".quacking/specs/canonical.md").exists()
+            assert "REQ-001" in Path(".quacking/specs/canonical.md").read_text()
 
     def test_init_warns_on_existing(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
+            Path(".quacking").mkdir()
 
             result = runner.invoke(main, ["init"], input="n\n")
 
@@ -115,22 +115,22 @@ class TestRunCommand:
         runner = CliRunner()
         with runner.isolated_filesystem():
             # Create minimal config
-            Path(".feud").mkdir()
-            Path(".feud/specs").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/specs").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             # Create a spec file so the API key check is reached
-            Path(".feud/specs/canonical.md").write_text("# Test Spec\n")
-            # Mock get_api_key to return None (ensures no API key from ~/.feud)
+            Path(".quacking/specs/canonical.md").write_text("# Test Spec\n")
+            # Mock get_api_key to return None (ensures no API key from ~/.quacking)
             # and ensure ANTHROPIC_API_KEY env var is empty
-            with patch("feud.core.auth.get_api_key", return_value=None):
+            with patch("quacking.core.auth.get_api_key", return_value=None):
                 with patch.dict("os.environ", {"ANTHROPIC_API_KEY": ""}, clear=False):
                     result = runner.invoke(main, ["run"])
 
@@ -141,14 +141,14 @@ project_repo = "."
         runner = CliRunner()
         with runner.isolated_filesystem():
             # Create config with fake API key
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -167,20 +167,20 @@ class TestStatusCommand:
             result = runner.invoke(main, ["status"])
 
             assert result.exit_code == 1
-            assert "No Feud project" in result.output
+            assert "No Quacking project" in result.output
 
     def test_status_no_orchestration(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
             # Create minimal config
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -193,18 +193,18 @@ project_repo = "."
         runner = CliRunner()
         with runner.isolated_filesystem():
             # Create config and state
-            Path(".feud").mkdir()
-            Path(".feud/projects/test").mkdir(parents=True)
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/projects/test").mkdir(parents=True)
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
-            Path(".feud/projects/test/state.json").write_text(
+            Path(".quacking/projects/test/state.json").write_text(
                 json.dumps(
                     {
                         "phase": "building",
@@ -225,18 +225,18 @@ project_repo = "."
     def test_status_json_output(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/projects/test").mkdir(parents=True)
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/projects/test").mkdir(parents=True)
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
-            Path(".feud/projects/test/state.json").write_text(
+            Path(".quacking/projects/test/state.json").write_text(
                 json.dumps(
                     {
                         "phase": "planning",
@@ -246,7 +246,7 @@ project_repo = "."
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(
-                    main, ["--log-dir", "/tmp/feud-test-logs", "status", "--json"]
+                    main, ["--log-dir", "/tmp/quacking-test-logs", "status", "--json"]
                 )
 
             assert result.exit_code == 0
@@ -261,56 +261,56 @@ class TestPauseResumeCommands:
     def test_pause_creates_signal_file(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(main, ["pause"])
 
             assert result.exit_code == 0
-            assert Path(".feud/projects/test/pause_signal").exists()
+            assert Path(".quacking/projects/test/pause_signal").exists()
 
     def test_resume_removes_signal_file(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/projects/test").mkdir(parents=True)
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/projects/test").mkdir(parents=True)
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             # Create pause signal
-            Path(".feud/projects/test/pause_signal").write_text("paused")
+            Path(".quacking/projects/test/pause_signal").write_text("paused")
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(main, ["resume"])
 
             assert result.exit_code == 0
-            assert not Path(".feud/projects/test/pause_signal").exists()
+            assert not Path(".quacking/projects/test/pause_signal").exists()
 
     def test_resume_not_paused(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -326,15 +326,15 @@ class TestEscalationsCommand:
     def test_escalations_no_pending(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/projects/test/escalations").mkdir(parents=True)
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/projects/test/escalations").mkdir(parents=True)
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -346,14 +346,14 @@ project_repo = "."
     def test_escalations_resolve_requires_decision(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -369,14 +369,14 @@ class TestDoctorCommand:
     def test_doctor_checks_python(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             result = runner.invoke(main, ["doctor"])
@@ -387,14 +387,14 @@ project_repo = "."
     def test_doctor_checks_git(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             result = runner.invoke(main, ["doctor"])
@@ -404,14 +404,14 @@ project_repo = "."
     def test_doctor_checks_api_key(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             result = runner.invoke(main, ["doctor"])
@@ -425,20 +425,22 @@ class TestHistoryCommand:
     def test_history_no_data(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
-                with patch("feud.core.history_manager.HistoryManager") as mock_mgr:
+                with patch("quacking.core.history_manager.HistoryManager") as mock_mgr:
                     mock_mgr.return_value.export_dag.return_value = {"nodes": [], "edges": []}
-                    result = runner.invoke(main, ["--log-dir", "/tmp/feud-test-logs", "history"])
+                    result = runner.invoke(
+                        main, ["--log-dir", "/tmp/quacking-test-logs", "history"]
+                    )
 
             assert result.exit_code == 0
             assert "No history" in result.output
@@ -446,14 +448,14 @@ project_repo = "."
     def test_history_json_format(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             mock_dag = {
@@ -468,10 +470,11 @@ project_repo = "."
                 "edges": [],
             }
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
-                with patch("feud.core.history_manager.HistoryManager") as mock_mgr:
+                with patch("quacking.core.history_manager.HistoryManager") as mock_mgr:
                     mock_mgr.return_value.export_dag.return_value = mock_dag
                     result = runner.invoke(
-                        main, ["--log-dir", "/tmp/feud-test-logs", "history", "--format", "json"]
+                        main,
+                        ["--log-dir", "/tmp/quacking-test-logs", "history", "--format", "json"],
                     )
 
             assert result.exit_code == 0
@@ -486,14 +489,14 @@ class TestMetricsCommand:
     def test_metrics_no_data(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -712,7 +715,7 @@ class TestDaemonMessageHandler:
 
     @pytest.mark.asyncio
     async def test_escalations_action(self, config, daemon_state):
-        with patch("feud.cli.EscalationHandler") as mock_handler:
+        with patch("quacking.cli.EscalationHandler") as mock_handler:
             mock_handler.return_value.get_pending_escalations.return_value = []
 
             response = await _handle_daemon_message(
@@ -775,14 +778,14 @@ class TestWalCommands:
     def test_wal_list_no_file(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path(".feud").mkdir()
-            Path(".feud/config.toml").write_text("""
+            Path(".quacking").mkdir()
+            Path(".quacking/config.toml").write_text("""
 [project]
 id = "test"
 name = "Test"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 """)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -801,7 +804,7 @@ class TestCICommands:
             result = runner.invoke(main, ["ci", "pre-commit"])
 
             assert result.exit_code == 1
-            assert "No Feud project" in result.output
+            assert "No Quacking project" in result.output
 
     def test_ci_post_commit_no_project(self):
         runner = CliRunner()
@@ -809,4 +812,4 @@ class TestCICommands:
             result = runner.invoke(main, ["ci", "post-commit", "abc123"])
 
             assert result.exit_code == 1
-            assert "No Feud project" in result.output
+            assert "No Quacking project" in result.output

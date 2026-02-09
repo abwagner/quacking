@@ -1,14 +1,14 @@
-# Feud
+# Quacking
 
 **Verification-Driven Development Framework**
 
-Feud is a multi-agent orchestration system for high-integrity software engineering. It uses review AI agents to ensure code implementations match their specifications through continuous verification loops.
+Quacking is a multi-agent orchestration system for high-integrity software engineering. It uses review AI agents to ensure code implementations match their specifications through continuous verification loops.
 
 ## Overview
 
-Feud implements a novel development methodology where:
+Quacking implements a novel development methodology where:
 
-1. **Planning Phase**: You work with the **Planning Agent** to create the **Canonical Specification**—the authoritative requirements document including traps and edge cases
+1. **Planning Phase**: You work with the **Planning Agent** to create the **Canonical Specification**---the authoritative requirements document including traps and edge cases
 2. The Planning Agent then creates a build plan and derives the **Builder Specification** (canonical spec with traps/secrets removed)
 3. **Build Loop**: A **Builder Agent** implements features step-by-step, with access only to the derived spec
 4. **Reviewer Agents** review implementations against the full canonical spec
@@ -29,8 +29,8 @@ This review approach imitates the separation of roles in mature development proc
 
 ```bash
 # Clone the repository
-git clone https://github.com/abwagner/feud.git
-cd feud
+git clone https://github.com/abwagner/quacking.git
+cd quacking
 
 # Install with uv (recommended)
 uv sync
@@ -59,19 +59,19 @@ OAuth credentials take precedence over the environment variable if both are avai
 
 ```bash
 # Initialize a new project
-feud init my-project --spec path/to/specification.md
+quacking init my-project --spec path/to/specification.md
 
 # Navigate to project
 cd my-project
 
 # Run the build process
-feud run
+quacking run
 
 # Check status
-feud status
+quacking status
 
 # View and resolve any escalations
-feud escalations
+quacking escalations
 ```
 
 ---
@@ -84,21 +84,21 @@ The CLI provides full control over the VDD process through simple commands.
 
 ```bash
 # Initialize in current directory
-feud init
+quacking init
 
 # Initialize with a project name (creates subdirectory)
-feud init my-project
+quacking init my-project
 
 # Initialize with a specification file
-feud init --spec path/to/canonical-spec.md
+quacking init --spec path/to/canonical-spec.md
 ```
 
 This creates:
 
 ```
 my-project/
-└── .feud/
-    ├── config.toml           # Feud configuration
+└── .quacking/
+    ├── config.toml           # Quacking configuration
     ├── projects/
     ├── specs/
     ├── history/
@@ -108,46 +108,46 @@ my-project/
 ### Run Orchestration
 
 ```bash
-# Run with default spec location (.feud/specs/canonical.md)
-feud run
+# Run with default spec location (.quacking/specs/canonical.md)
+quacking run
 
 # Run with specific spec file
-feud run --spec path/to/spec.md
+quacking run --spec path/to/spec.md
 
 # Resume from checkpoint
-feud run --resume
+quacking run --resume
 
 # Dry run (planning only, no execution)
-feud run --dry-run
+quacking run --dry-run
 ```
 
 ### Monitor Progress
 
 ```bash
 # Show current status
-feud status
+quacking status
 
 # Output as JSON (for scripting)
-feud status --json
+quacking status --json
 
 # View build history
-feud history
+quacking history
 
 # View history as table
-feud history --format table
+quacking history --format table
 
 # View history as JSON
-feud history --format json
+quacking history --format json
 ```
 
 ### Control Execution
 
 ```bash
 # Pause after current step
-feud pause
+quacking pause
 
 # Resume paused orchestration
-feud resume
+quacking resume
 ```
 
 ### Handle Escalations
@@ -156,30 +156,30 @@ Escalations are decisions that require human input.
 
 ```bash
 # List pending escalations
-feud escalations
+quacking escalations
 
 # Resolve an escalation
-feud escalations --resolve ESC-001 --decision 0
+quacking escalations --resolve ESC-001 --decision 0
 
 # Resolve with rationale
-feud escalations --resolve ESC-001 --decision 0 --rationale "Approved for MVP"
+quacking escalations --resolve ESC-001 --decision 0 --rationale "Approved for MVP"
 ```
 
 ### CI/CD Integration
 
 ```bash
 # Run pre-commit hooks
-feud ci pre-commit
+quacking ci pre-commit
 
 # Run post-commit CI suite
-feud ci post-commit abc123def
+quacking ci post-commit abc123def
 ```
 
 ### System Check
 
 ```bash
 # Verify all prerequisites
-feud doctor
+quacking doctor
 ```
 
 Output:
@@ -191,35 +191,35 @@ Output:
 │ Python >= 3.11         │ ✓      │ 3.11.5                       │
 │ Git installed          │ ✓      │ /usr/bin/git                 │
 │ Anthropic auth         │ ✓      │ OAuth (logged in)            │
-│ Config file exists     │ ✓      │ .feud/config.toml            │
-│ .feud directory        │ ✓      │ ./.feud                      │
+│ Config file exists     │ ✓      │ .quacking/config.toml        │
+│ .quacking directory    │ ✓      │ ./.quacking                  │
 │ pytest installed       │ ✓      │ /usr/bin/pytest              │
 │ ruff installed         │ ✓      │ /usr/bin/ruff                │
 └────────────────────────┴────────┴──────────────────────────────┘
 
-All checks passed! Ready to run Feud.
+All checks passed! Ready to run Quacking.
 ```
 
 ---
 
 ## GUI Mode (Daemon)
 
-Feud can run as a background daemon with a WebSocket API for IDE integrations and web-based monitoring interfaces.
+Quacking can run as a background daemon with a WebSocket API for IDE integrations and web-based monitoring interfaces.
 
 ### Start the Daemon
 
 ```bash
 # Start with defaults (localhost:8765)
-feud daemon
+quacking daemon
 
 # Specify host and port
-feud daemon --host 0.0.0.0 --port 9000
+quacking daemon --host 0.0.0.0 --port 9000
 ```
 
 Output:
 
 ```
-Starting Feud daemon on ws://localhost:8765
+Starting Quacking daemon on ws://localhost:8765
 Press Ctrl+C to stop
 Daemon running on ws://localhost:8765
 ```
@@ -321,7 +321,7 @@ import asyncio
 import json
 import websockets
 
-async def monitor_feud():
+async def monitor_quacking():
     async with websockets.connect("ws://localhost:8765") as ws:
         # Get initial status
         await ws.send(json.dumps({"action": "status"}))
@@ -334,7 +334,7 @@ async def monitor_feud():
             if event.get("type") == "event":
                 print(f"Event: {event['event']} - {event['data']}")
 
-asyncio.run(monitor_feud())
+asyncio.run(monitor_quacking())
 ```
 
 #### JavaScript
@@ -363,7 +363,7 @@ See [docs/websocket_protocol.md](docs/websocket_protocol.md) for the complete AP
 
 ## Configuration
 
-Feud is configured via `.feud/config.toml` in your project.
+Quacking is configured via `.quacking/config.toml` in your project.
 
 ### Basic Configuration
 
@@ -373,7 +373,7 @@ id = "my-project"
 name = "My Project"
 
 [paths]
-orchestrator_repo = ".feud"
+orchestrator_repo = ".quacking"
 project_repo = "."
 
 [models]
@@ -478,8 +478,8 @@ notify_on = ["escalation.created", "project.complete", "step.failed"]
 ## Project Structure
 
 ```
-.feud/
-├── config.toml                 # Feud configuration
+.quacking/
+├── config.toml                 # Quacking configuration
 ├── projects/
 │   └── {project-id}/
 │       ├── state.json          # Current orchestration state
@@ -506,7 +506,7 @@ src/
 pytest
 
 # Run with coverage
-pytest --cov=src/feud --cov-report=html
+pytest --cov=src/quacking --cov-report=html
 
 # Run specific test categories
 pytest tests/unit/
@@ -586,6 +586,6 @@ Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for gui
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/abwagner/feud/issues)
+- **Issues**: [GitHub Issues](https://github.com/abwagner/quacking/issues)
 - **Documentation**: [docs/](docs/)
 - **WebSocket API**: [docs/websocket_protocol.md](docs/websocket_protocol.md)

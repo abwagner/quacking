@@ -6,7 +6,7 @@ import pytest
 
 nicegui = pytest.importorskip("nicegui", reason="NiceGUI not installed")
 
-from feud.gui_next.client import DaemonStatus
+from quacking.gui_next.client import DaemonStatus
 
 
 class TestHandleDaemonEvent:
@@ -24,18 +24,18 @@ class TestHandleDaemonEvent:
         )
 
         with (
-            patch("feud.gui_next.state.client", self.mock_client),
-            patch("feud.gui_next.main.status_panel") as self.mock_status_panel,
-            patch("feud.gui_next.main.worktree_panel") as self.mock_worktree_panel,
-            patch("feud.gui_next.main.escalations_panel") as self.mock_escalations_panel,
-            patch("feud.gui_next.main.approvals_panel") as self.mock_approvals_panel,
-            patch("feud.gui_next.main.state") as self.mock_state,
-            patch("feud.gui_next.main.ui") as self.mock_ui,
+            patch("quacking.gui_next.state.client", self.mock_client),
+            patch("quacking.gui_next.main.status_panel") as self.mock_status_panel,
+            patch("quacking.gui_next.main.worktree_panel") as self.mock_worktree_panel,
+            patch("quacking.gui_next.main.escalations_panel") as self.mock_escalations_panel,
+            patch("quacking.gui_next.main.approvals_panel") as self.mock_approvals_panel,
+            patch("quacking.gui_next.main.state") as self.mock_state,
+            patch("quacking.gui_next.main.ui") as self.mock_ui,
         ):
             yield
 
     async def test_step_complete_event(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "step.complete", "data": {}})
 
@@ -45,7 +45,7 @@ class TestHandleDaemonEvent:
         self.mock_worktree_panel.refresh.assert_called_once()
 
     async def test_escalation_new_event(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "escalation.new", "data": {}})
 
@@ -55,7 +55,7 @@ class TestHandleDaemonEvent:
         self.mock_ui.notify.assert_called_once()
 
     async def test_approval_needed_event(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "approval.needed", "data": {}})
 
@@ -64,7 +64,7 @@ class TestHandleDaemonEvent:
         self.mock_approvals_panel.refresh.assert_called_once()
 
     async def test_orchestration_complete_event(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "orchestration.complete"})
 
@@ -75,7 +75,7 @@ class TestHandleDaemonEvent:
         self.mock_ui.notify.assert_called_once_with("Orchestration complete", type="positive")
 
     async def test_orchestration_failed_event(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "orchestration.failed"})
 
@@ -83,7 +83,7 @@ class TestHandleDaemonEvent:
         self.mock_ui.notify.assert_called_once_with("Orchestration failed", type="negative")
 
     async def test_unknown_event_ignored(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "foo.bar.unknown"})
 
@@ -94,7 +94,7 @@ class TestHandleDaemonEvent:
         self.mock_client.get_status.assert_not_awaited()
 
     async def test_phase_changed_event(self):
-        from feud.gui_next.main import handle_daemon_event
+        from quacking.gui_next.main import handle_daemon_event
 
         await handle_daemon_event({"type": "event", "event": "phase.changed"})
 

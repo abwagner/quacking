@@ -1,8 +1,8 @@
-"""Tests for Feud data models."""
+"""Tests for Quacking data models."""
 
 from datetime import datetime
 
-from feud.core.models import (
+from quacking.core.models import (
     BuildPlan,
     BuildStep,
     CIResults,

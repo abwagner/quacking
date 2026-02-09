@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from feud.agents.base import AgentMetrics
-from feud.agents.spec_manager import (
+from quacking.agents.base import AgentMetrics
+from quacking.agents.spec_manager import (
     FeedbackGenerationResult,
     SpecManagerAgent,
 )
-from feud.core.models import (
+from quacking.core.models import (
     CodeReviewerOutput,
     EscalationType,
     EscalationUrgency,
@@ -50,7 +50,7 @@ class TestSpecManagerAgent:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_agent_type(self, agent):
@@ -70,7 +70,7 @@ class TestSpecManagerProcess:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     @pytest.fixture
@@ -213,7 +213,7 @@ class TestBuildProcessPrompt:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_includes_step_id(self, agent):
@@ -303,7 +303,7 @@ class TestFormatFindingsForPrompt:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_empty_findings(self, agent):
@@ -341,7 +341,7 @@ class TestGenerateFeedbackDocument:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_pass_verdict(self, agent):
@@ -435,7 +435,7 @@ class TestTransformFindingToGuidance:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_spec_violation(self, agent):
@@ -516,7 +516,7 @@ class TestCreateDiscoveryHint:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_timing_hint(self, agent):
@@ -603,7 +603,7 @@ class TestParseProcessResult:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     @pytest.fixture
@@ -682,7 +682,7 @@ class TestCreateResultFromText:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield SpecManagerAgent(model="test-model")
 
     def test_no_blocking_findings_pass(self, agent):

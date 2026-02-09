@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from feud.agents.base import (
+from quacking.agents.base import (
     Agent,
     AgentError,
     AgentMetrics,
@@ -142,7 +142,7 @@ class TestAgentClass:
     @pytest.fixture
     def agent(self):
         """Create a test agent with mocked client."""
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             agent = ConcreteTestAgent(
                 model="claude-opus-4-5-20251101",
                 api_key="test-key",
@@ -163,7 +163,7 @@ class TestAgentClass:
 
     def test_init_with_custom_system_prompt(self):
         """Test init with custom system prompt."""
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             agent = ConcreteTestAgent(
                 model="test-model",
                 system_prompt="Custom prompt",
@@ -195,7 +195,7 @@ class TestAgentMessageHandling:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteTestAgent(model="test-model")
 
     def test_format_messages_empty(self, agent):
@@ -284,7 +284,7 @@ class TestAgentCostCalculation:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteTestAgent(model="claude-opus-4-5-20251101")
 
     def test_calculate_cost(self, agent):
@@ -311,7 +311,7 @@ class TestAgentMetricsSummary:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteTestAgent(model="claude-opus-4-5-20251101")
 
     def test_get_metrics_summary(self, agent):
@@ -337,7 +337,7 @@ class TestAgentAPICall:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic") as mock_anthropic:
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic") as mock_anthropic:
             agent = ConcreteTestAgent(model="test-model")
             yield agent, mock_anthropic
 
@@ -410,7 +410,7 @@ class TestAgentRateLimitCallback:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteTestAgent(model="test-model")
 
     def test_rate_limit_callback_default_none(self, agent):
@@ -429,7 +429,7 @@ class TestAgentJSONParsing:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteTestAgent(model="test-model")
 
     def test_parse_json_response_plain(self, agent):
@@ -474,7 +474,7 @@ class TestAgentCodeBlockExtraction:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteTestAgent(model="test-model")
 
     def test_extract_code_blocks_single(self, agent):
@@ -535,7 +535,7 @@ class TestAgentBatchHandling:
 
     @pytest.fixture
     def agent(self, batch_client):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             agent = ConcreteTestAgent(
                 model="test-model",
                 batch_client=batch_client,
@@ -557,7 +557,7 @@ class TestAgentBatchHandling:
 
     def test_queue_for_batch_no_client(self):
         """Test that queue_for_batch raises without batch client."""
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             agent = ConcreteTestAgent(model="test-model")  # No batch client
 
         with pytest.raises(AgentError, match="Batch client not configured"):
@@ -630,7 +630,7 @@ class TestEphemeralAgentClass:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcreteEphemeralAgent(model="test-model")
 
     @pytest.mark.asyncio
@@ -674,7 +674,7 @@ class TestPersistentAgentClass:
 
     @pytest.fixture
     def agent(self):
-        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
             yield ConcretePersistentAgent(model="test-model")
 
     def test_init_sets_step_count(self, agent):

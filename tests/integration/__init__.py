@@ -1,1 +1,1 @@
-"""Integration tests for Feud."""
+"""Integration tests for Quacking."""

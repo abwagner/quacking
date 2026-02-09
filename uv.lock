@@ -496,76 +496,6 @@ wheels = [
 ]
 
 [[package]]
-name = "feud"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "aiofiles" },
-    { name = "aiohttp" },
-    { name = "anthropic" },
-    { name = "click" },
-    { name = "pydantic" },
-    { name = "rich" },
-    { name = "structlog" },
-    { name = "toml" },
-    { name = "watchfiles" },
-    { name = "websockets" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "mypy" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "types-toml" },
-]
-github = [
-    { name = "pygithub" },
-]
-gui = [
-    { name = "streamlit" },
-    { name = "websockets" },
-]
-gui-next = [
-    { name = "networkx" },
-    { name = "nicegui" },
-    { name = "plotly" },
-    { name = "websockets" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiofiles", specifier = ">=23.0.0" },
-    { name = "aiohttp", specifier = ">=3.9.0" },
-    { name = "anthropic", specifier = ">=0.40.0" },
-    { name = "click", specifier = ">=8.1.0" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10.0" },
-    { name = "networkx", marker = "extra == 'gui-next'", specifier = ">=3.0" },
-    { name = "nicegui", marker = "extra == 'gui-next'", specifier = ">=2.0.0" },
-    { name = "plotly", marker = "extra == 'gui-next'", specifier = ">=5.0.0" },
-    { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0.0" },
-    { name = "pydantic", specifier = ">=2.0.0" },
-    { name = "pygithub", marker = "extra == 'github'", specifier = ">=2.0.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
-    { name = "rich", specifier = ">=13.0.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
-    { name = "streamlit", marker = "extra == 'gui'", specifier = ">=1.30.0" },
-    { name = "structlog", specifier = ">=24.0.0" },
-    { name = "toml", specifier = ">=0.10.0" },
-    { name = "types-toml", marker = "extra == 'dev'", specifier = ">=0.10.0" },
-    { name = "watchfiles", specifier = ">=0.21.0" },
-    { name = "websockets", specifier = ">=12.0" },
-    { name = "websockets", marker = "extra == 'gui'", specifier = ">=12.0" },
-    { name = "websockets", marker = "extra == 'gui-next'", specifier = ">=12.0" },
-]
-provides-extras = ["dev", "github", "gui", "gui-next"]
-
-[[package]]
 name = "filelock"
 version = "3.20.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1845,6 +1775,76 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f0/7a/1c7270340330e575b92f397352af856a8c06f230aa3e76f86b39d01b416a/pyyaml-6.0.3-cp314-cp314t-win_amd64.whl", hash = "sha256:4ad1906908f2f5ae4e5a8ddfce73c320c2a1429ec52eafd27138b7f1cbe341c9", size = 174062, upload-time = "2025-09-25T21:32:55.767Z" },
     { url = "https://files.pythonhosted.org/packages/f1/12/de94a39c2ef588c7e6455cfbe7343d3b2dc9d6b6b2f40c4c6565744c873d/pyyaml-6.0.3-cp314-cp314t-win_arm64.whl", hash = "sha256:ebc55a14a21cb14062aa4162f906cd962b28e2e9ea38f9b4391244cd8de4ae0b", size = 149341, upload-time = "2025-09-25T21:32:56.828Z" },
 ]
+
+[[package]]
+name = "quacking"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "aiofiles" },
+    { name = "aiohttp" },
+    { name = "anthropic" },
+    { name = "click" },
+    { name = "pydantic" },
+    { name = "rich" },
+    { name = "structlog" },
+    { name = "toml" },
+    { name = "watchfiles" },
+    { name = "websockets" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "types-toml" },
+]
+github = [
+    { name = "pygithub" },
+]
+gui = [
+    { name = "streamlit" },
+    { name = "websockets" },
+]
+gui-next = [
+    { name = "networkx" },
+    { name = "nicegui" },
+    { name = "plotly" },
+    { name = "websockets" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiofiles", specifier = ">=23.0.0" },
+    { name = "aiohttp", specifier = ">=3.9.0" },
+    { name = "anthropic", specifier = ">=0.40.0" },
+    { name = "click", specifier = ">=8.1.0" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10.0" },
+    { name = "networkx", marker = "extra == 'gui-next'", specifier = ">=3.0" },
+    { name = "nicegui", marker = "extra == 'gui-next'", specifier = ">=2.0.0" },
+    { name = "plotly", marker = "extra == 'gui-next'", specifier = ">=5.0.0" },
+    { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0.0" },
+    { name = "pydantic", specifier = ">=2.0.0" },
+    { name = "pygithub", marker = "extra == 'github'", specifier = ">=2.0.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
+    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
+    { name = "rich", specifier = ">=13.0.0" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
+    { name = "streamlit", marker = "extra == 'gui'", specifier = ">=1.30.0" },
+    { name = "structlog", specifier = ">=24.0.0" },
+    { name = "toml", specifier = ">=0.10.0" },
+    { name = "types-toml", marker = "extra == 'dev'", specifier = ">=0.10.0" },
+    { name = "watchfiles", specifier = ">=0.21.0" },
+    { name = "websockets", specifier = ">=12.0" },
+    { name = "websockets", marker = "extra == 'gui'", specifier = ">=12.0" },
+    { name = "websockets", marker = "extra == 'gui-next'", specifier = ">=12.0" },
+]
+provides-extras = ["dev", "github", "gui", "gui-next"]
 
 [[package]]
 name = "referencing"

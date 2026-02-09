@@ -123,7 +123,12 @@ def install_mocks():
     global _original_modules, _mocks_installed
 
     # Save original modules
-    for mod_name in ["streamlit", "feud.gui.client", "feud.skills.spec_writing", "feud.gui.app"]:
+    for mod_name in [
+        "streamlit",
+        "quacking.gui.client",
+        "quacking.skills.spec_writing",
+        "quacking.gui.app",
+    ]:
         if mod_name in sys.modules:
             _original_modules[mod_name] = sys.modules[mod_name]
 
@@ -132,7 +137,7 @@ def install_mocks():
     mock_client = create_mock_client()
 
     mock_client_module = MagicMock()
-    mock_client_module.FeudDaemonClient = MagicMock(return_value=mock_client)
+    mock_client_module.QuackingDaemonClient = MagicMock(return_value=mock_client)
     mock_client_module.DaemonStatus = MagicMock()
 
     mock_spec_writer = MagicMock()
@@ -147,12 +152,12 @@ def install_mocks():
 
     # Install mocks
     sys.modules["streamlit"] = mock_st
-    sys.modules["feud.gui.client"] = mock_client_module
-    sys.modules["feud.skills.spec_writing"] = mock_skills_module
+    sys.modules["quacking.gui.client"] = mock_client_module
+    sys.modules["quacking.skills.spec_writing"] = mock_skills_module
 
     # Remove cached app module so it reimports with mocks
-    if "feud.gui.app" in sys.modules:
-        del sys.modules["feud.gui.app"]
+    if "quacking.gui.app" in sys.modules:
+        del sys.modules["quacking.gui.app"]
 
     _mocks_installed = True
 
@@ -163,7 +168,12 @@ def install_mocks():
         sys.modules[mod_name] = original
 
     # Remove mocked modules that weren't originally there
-    for mod_name in ["streamlit", "feud.gui.client", "feud.skills.spec_writing", "feud.gui.app"]:
+    for mod_name in [
+        "streamlit",
+        "quacking.gui.client",
+        "quacking.skills.spec_writing",
+        "quacking.gui.app",
+    ]:
         if mod_name not in _original_modules and mod_name in sys.modules:
             del sys.modules[mod_name]
 

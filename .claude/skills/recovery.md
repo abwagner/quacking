@@ -1,10 +1,10 @@
 # Recovery Skill
 
-Use this skill when recovering from crashes, resuming interrupted work, or troubleshooting Feud orchestration issues.
+Use this skill when recovering from crashes, resuming interrupted work, or troubleshooting Quacking orchestration issues.
 
 ## Purpose
 
-Feud uses a Write-Ahead Log (WAL) for crash recovery. This skill covers:
+Quacking uses a Write-Ahead Log (WAL) for crash recovery. This skill covers:
 
 - Resuming interrupted operations
 - Diagnosing state issues
@@ -17,39 +17,39 @@ Feud uses a Write-Ahead Log (WAL) for crash recovery. This skill covers:
 
 ```bash
 # Check if recovery is needed
-feud status
+quacking status
 
 # Resume from last pending operation
-feud resume
+quacking resume
 
 # Resume from specific operation
-feud resume --from <op-id>
+quacking resume --from <op-id>
 ```
 
 ### Check WAL State
 
 ```bash
 # List recent WAL entries
-feud wal list
+quacking wal list
 
 # Show pending (incomplete) operations
-feud wal list --pending
+quacking wal list --pending
 
 # Compact old completed entries
-feud wal compact
+quacking wal compact
 ```
 
 ### Checkpoint Recovery
 
 ```bash
 # List available checkpoints
-feud checkpoint list
+quacking checkpoint list
 
 # Restore to specific checkpoint
-feud checkpoint restore <checkpoint-id>
+quacking checkpoint restore <checkpoint-id>
 
 # Create manual checkpoint
-feud checkpoint create --message "Before risky change"
+quacking checkpoint create --message "Before risky change"
 ```
 
 ## Understanding WAL Entries
@@ -79,57 +79,57 @@ feud checkpoint create --message "Before risky change"
 
 ```bash
 # 1. Check what was in progress
-feud wal list --pending
+quacking wal list --pending
 
 # Output:
 # abc123 | builder_step_start | pending | step-005 | 2026-01-20T10:30:00
 
 # 2. Resume (restores Builder conversation history)
-feud resume
+quacking resume
 
 # Or skip this step and continue
-feud step skip step-005 --reason "Will address in next step"
+quacking step skip step-005 --reason "Will address in next step"
 ```
 
 ### Scenario 2: Crash During Review
 
 ```bash
 # 1. Check pending
-feud wal list --pending
+quacking wal list --pending
 
 # Output:
 # def456 | review_start | pending | step-004 | 2026-01-20T11:00:00
 
 # 2. Resume review
-feud resume
+quacking resume
 
 # Or manually mark as reviewed
-feud step mark-reviewed step-004 --verdict pass
+quacking step mark-reviewed step-004 --verdict pass
 ```
 
 ### Scenario 3: Corrupt State
 
 ```bash
 # 1. Verify state integrity
-feud state verify
+quacking state verify
 
 # Output:
 # ✗ DAG integrity: Invalid parent reference in node xyz
 # ✗ Queue state: Orphaned item in review queue
 
 # 2. Attempt automatic repair
-feud state repair
+quacking state repair
 
 # Or restore from checkpoint
-feud checkpoint list
-feud checkpoint restore <last-good-checkpoint>
+quacking checkpoint list
+quacking checkpoint restore <last-good-checkpoint>
 ```
 
 ### Scenario 4: Need to Rollback
 
 ```bash
 # Rollback a specific step
-feud step rollback step-005
+quacking step rollback step-005
 
 # This will:
 # - Revert the git commit
@@ -137,7 +137,7 @@ feud step rollback step-005
 # - Re-queue for Builder
 
 # Rollback to checkpoint
-feud checkpoint restore chk-20260120-1030
+quacking checkpoint restore chk-20260120-1030
 ```
 
 ## Manual Intervention
@@ -146,52 +146,52 @@ feud checkpoint restore chk-20260120-1030
 
 ```bash
 # Clear build queue (careful!)
-feud queue clear --build --confirm
+quacking queue clear --build --confirm
 
 # Clear review queue
-feud queue clear --review --confirm
+quacking queue clear --review --confirm
 
 # Clear both
-feud queue clear --all --confirm
+quacking queue clear --all --confirm
 ```
 
 ### Forcing State Transitions
 
 ```bash
 # Force a step to complete status
-feud step force-complete step-005 --reason "Manual verification passed"
+quacking step force-complete step-005 --reason "Manual verification passed"
 
 # Force escalation resolution
-feud escalations resolve ESC-001 approve --force --rationale "Emergency override"
+quacking escalations resolve ESC-001 approve --force --rationale "Emergency override"
 ```
 
 ### Reprocessing Steps
 
 ```bash
 # Retry a failed step
-feud step retry step-005
+quacking step retry step-005
 
 # Rerun review for a step
-feud step rerun-review step-004
+quacking step rerun-review step-004
 
 # Regenerate feedback for a step
-feud step regenerate-feedback step-003
+quacking step regenerate-feedback step-003
 ```
 
 ## Diagnostic Commands
 
 ```bash
 # Full system status
-feud status --verbose
+quacking status --verbose
 
 # Check specific step
-feud step show step-005 --history
+quacking step show step-005 --history
 
 # View orchestration logs
-feud logs --follow
+quacking logs --follow
 
 # Export state for debugging
-feud state export > feud-state-debug.json
+quacking state export > quacking-state-debug.json
 ```
 
 ## WAL Maintenance
@@ -202,13 +202,13 @@ The WAL auto-compacts after 100 operations, but you can trigger manually:
 
 ```bash
 # Compact entries older than 24 hours (default)
-feud wal compact
+quacking wal compact
 
 # Compact entries older than 1 hour
-feud wal compact --max-age-hours 1
+quacking wal compact --max-age-hours 1
 
 # Compact all completed entries
-feud wal compact --all-completed
+quacking wal compact --all-completed
 ```
 
 ### WAL Corruption
@@ -217,13 +217,13 @@ If the WAL file is corrupted:
 
 ```bash
 # 1. Backup current WAL
-cp .feud/wal.jsonl .feud/wal.jsonl.backup
+cp .quacking/wal.jsonl .quacking/wal.jsonl.backup
 
 # 2. Try to repair
-feud wal repair
+quacking wal repair
 
 # 3. If repair fails, start fresh (loses pending operations)
-feud wal reset --confirm
+quacking wal reset --confirm
 ```
 
 ## Prevention
@@ -239,10 +239,10 @@ feud wal reset --confirm
 
 ```bash
 # Pause and wait for current operation
-feud pause --wait
+quacking pause --wait
 
 # Then stop
-feud stop
+quacking stop
 ```
 
 This ensures the current operation completes and is logged before shutdown.
