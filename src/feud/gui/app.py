@@ -1093,7 +1093,7 @@ def render_agent_activity_summary(status: DaemonStatus) -> None:
         elif status.phase == "building":
             active_agent = "builder"
         elif status.phase == "reviewing":
-            active_agent = "adversary"
+            active_agent = "reviewer"
 
         # Agent data from metrics
         agents: list[dict[str, str | None]] = [
@@ -1104,15 +1104,15 @@ def render_agent_activity_summary(status: DaemonStatus) -> None:
                 "task": status.current_step if active_agent == "builder" else None,
             },
             {
-                "name": "Code Adversary",
+                "name": "Code Reviewer",
                 "icon": "⚔️",
-                "key": "code_adversary",
-                "task": "Reviewing code" if active_agent == "adversary" else None,
+                "key": "code_reviewer",
+                "task": "Reviewing code" if active_agent == "reviewer" else None,
             },
             {
-                "name": "Spec Adversary",
+                "name": "Spec Reviewer",
                 "icon": "📋",
-                "key": "spec_adversary",
+                "key": "spec_reviewer",
                 "task": None,
             },
             {

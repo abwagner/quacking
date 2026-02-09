@@ -19,7 +19,7 @@
 
 | KPI | Formula | Target | Description |
 |-----|---------|--------|-------------|
-| **Finding Rate** | `steps_with_findings / total_steps` | TBD | Adversary catching issues |
+| **Finding Rate** | `steps_with_findings / total_steps` | TBD | Reviewer catching issues |
 | **Spec Approval Rate** | `approved / proposed` | TBD | Builder understanding spec |
 | **Test Coverage** | `covered_lines / total_lines` | TBD | Code quality |
 | **Security Finding Rate** | `security_findings / steps` | TBD | Security posture |
@@ -39,7 +39,7 @@
 
 - **First-Pass CI Rate**: Indicates Builder code quality. Low rates suggest the Builder needs better guidance or the CI checks are too strict.
 
-- **Batching Efficiency**: Measures cost savings from batching adversary reviews. Compare against latency impact.
+- **Batching Efficiency**: Measures cost savings from batching reviews. Compare against latency impact.
 
 - **Builder Utilization**: High utilization means the Builder spends most time building rather than waiting. Low values indicate scheduling inefficiencies or dependency bottlenecks.
 
@@ -47,12 +47,12 @@
 
 ### Effectiveness KPIs
 
-- **Finding Rate**: Too low suggests adversaries aren't catching issues; too high suggests Builder quality problems. Target range determined empirically.
+- **Finding Rate**: Too low suggests reviewers aren't catching issues; too high suggests Builder quality problems. Target range determined empirically.
 
-- **Spec Approval Rate**: Measures how well the Builder understands and works within the specification. Low rates may indicate unclear specs or overly strict adversaries.
+- **Spec Approval Rate**: Measures how well the Builder understands and works within the specification. Low rates may indicate unclear specs or overly strict reviewers.
 
 - **Test Coverage**: Standard code quality metric. VDD mandates high coverage.
 
 - **Security Finding Rate**: Should be low but non-zero. Zero may indicate inadequate security scanning.
 
-- **Escalation Rate**: Measures the automation boundary. High rates mean more human involvement needed; very low rates may indicate adversaries aren't being thorough enough.
+- **Escalation Rate**: Measures the automation boundary. High rates mean more human involvement needed; very low rates may indicate reviewers aren't being thorough enough.

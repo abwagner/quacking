@@ -1,7 +1,7 @@
 """
 Specification Manager for Feud VDD Framework.
 
-The Spec Manager processes adversary outputs, applies approved spec changes,
+The Spec Manager processes reviewer outputs, applies approved spec changes,
 generates feedback documents for the Builder, and handles escalations.
 """
 
@@ -33,11 +33,11 @@ class FeedbackGenerationResult:
 
 class SpecManagerAgent(Agent):
     """
-    Specification Manager that processes adversary outputs.
+    Specification Manager that processes reviewer outputs.
 
     The Spec Manager:
-    - Processes approved spec changes from the Specification Adversary
-    - Transforms adversary findings into actionable Builder feedback
+    - Processes approved spec changes from the Specification Reviewer
+    - Transforms reviewer findings into actionable Builder feedback
     - Maintains consistency between Canonical and Builder specifications
     - Presents escalations to the Human Developer with context
     """
@@ -52,13 +52,13 @@ class SpecManagerAgent(Agent):
 ## Your Responsibilities
 
 ### 1. Specification Synchronization
-When the Specification Adversary APPROVES a change:
+When the Specification Reviewer APPROVES a change:
 - Apply the change to the Builder Specification
 - Log the change with timestamp and rationale
 
 ### 2. Feedback Document Generation
-Transform adversary findings into structured feedback for the Builder:
-- Do NOT expose raw adversary output
+Transform reviewer findings into structured feedback for the Builder:
+- Do NOT expose raw reviewer output
 - Do NOT reveal canonical spec details not in Builder spec
 - Focus on actionable, specific guidance
 
@@ -92,7 +92,7 @@ Generate a feedback document in markdown format that:
         context: SpecManagerContext,
     ) -> FeedbackGenerationResult:
         """
-        Process adversary outputs and generate feedback.
+        Process reviewer outputs and generate feedback.
 
         Args:
             context: Context with spec evaluations and findings
@@ -123,19 +123,19 @@ Generate a feedback document in markdown format that:
         # Format code findings
         findings_text = self._format_findings_for_prompt(context.code_eval.findings)
 
-        return f"""Process the adversary evaluations and generate feedback for the Builder.
+        return f"""Process the review evaluations and generate feedback for the Builder.
 
 ## Step: {context.step_id}
 
-## Spec Adversary Decisions
+## Spec Reviewer Decisions
 
 {spec_eval_text}
 
-## Code Adversary Findings
+## Code Reviewer Findings
 
 {findings_text}
 
-## Code Adversary Verdict: {context.code_eval.verdict}
+## Code Reviewer Verdict: {context.code_eval.verdict}
 
 ## Instructions
 

@@ -154,7 +154,7 @@ Track resource usage:
 
 - **Total tokens**: Input and output tokens used
 - **Estimated cost**: Based on Anthropic pricing
-- **Per-agent breakdown**: Usage by Builder, Code Adversary, Spec Adversary, Spec Manager
+- **Per-agent breakdown**: Usage by Builder, Code Reviewer, Spec Reviewer, Spec Manager
 
 ### History
 

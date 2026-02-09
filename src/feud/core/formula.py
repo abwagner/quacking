@@ -44,7 +44,7 @@ class FormulaStep:
     title: str
     description: str
     needs: list[str] = field(default_factory=list)
-    adversary_focus: str | None = None
+    review_focus: str | None = None
     timeout_seconds: int | None = None
 
 
@@ -142,7 +142,7 @@ class Formula:
                     title=step_data.get("title", step_data["id"]),
                     description=step_data.get("description", ""),
                     needs=step_data.get("needs", []),
-                    adversary_focus=step_data.get("adversary_focus"),
+                    review_focus=step_data.get("review_focus") or step_data.get("adversary_focus"),
                     timeout_seconds=step_data.get("timeout_seconds"),
                 )
             )
@@ -253,7 +253,7 @@ class Formula:
                     title=substitute(step.title),
                     description=substitute(step.description),
                     needs=step.needs,
-                    adversary_focus=step.adversary_focus,
+                    review_focus=step.review_focus,
                     timeout_seconds=step.timeout_seconds,
                 )
             )
@@ -323,7 +323,7 @@ class Formula:
                 "step_id": step.id,
                 "description": step.description,
                 "dependencies": step.needs,
-                "adversary_focus": step.adversary_focus,
+                "review_focus": step.review_focus,
             }
             for step in self.steps
         ]

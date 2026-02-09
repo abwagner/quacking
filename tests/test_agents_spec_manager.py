@@ -11,16 +11,16 @@ from feud.agents.spec_manager import (
     SpecManagerAgent,
 )
 from feud.core.models import (
-    CodeAdversaryOutput,
+    CodeReviewerOutput,
     EscalationType,
     EscalationUrgency,
     Finding,
     FindingCategory,
     FindingSeverity,
-    SpecAdversaryOutput,
     SpecChangeDecision,
     SpecManagerContext,
     SpecManagerOutput,
+    SpecReviewerOutput,
 )
 
 
@@ -75,7 +75,7 @@ class TestSpecManagerProcess:
 
     @pytest.fixture
     def context(self):
-        code_eval = CodeAdversaryOutput(
+        code_eval = CodeReviewerOutput(
             step_id="step-1",
             findings=[
                 Finding(
@@ -141,7 +141,7 @@ class TestSpecManagerProcess:
 
     @pytest.mark.asyncio
     async def test_process_plain_text_with_blocking_findings(self, agent):
-        code_eval = CodeAdversaryOutput(
+        code_eval = CodeReviewerOutput(
             step_id="step-1",
             findings=[
                 Finding(
@@ -217,7 +217,7 @@ class TestBuildProcessPrompt:
             yield SpecManagerAgent(model="test-model")
 
     def test_includes_step_id(self, agent):
-        code_eval = CodeAdversaryOutput(step_id="step-1", findings=[], verdict="pass")
+        code_eval = CodeReviewerOutput(step_id="step-1", findings=[], verdict="pass")
         context = SpecManagerContext(
             canonical_spec="# Canonical",
             builder_spec="# Builder",
@@ -231,14 +231,14 @@ class TestBuildProcessPrompt:
         assert "## Step: step-1" in prompt
 
     def test_includes_spec_eval_decisions(self, agent):
-        spec_eval = SpecAdversaryOutput(
+        spec_eval = SpecReviewerOutput(
             step_id="step-1",
             decisions=[
                 ("SC-001", SpecChangeDecision.APPROVE, "Valid expansion"),
                 ("SC-002", SpecChangeDecision.REJECT, "Contradicts canonical"),
             ],
         )
-        code_eval = CodeAdversaryOutput(step_id="step-1", findings=[], verdict="pass")
+        code_eval = CodeReviewerOutput(step_id="step-1", findings=[], verdict="pass")
         context = SpecManagerContext(
             canonical_spec="# Canonical",
             builder_spec="# Builder",
@@ -255,7 +255,7 @@ class TestBuildProcessPrompt:
         assert "reject" in prompt
 
     def test_includes_code_findings(self, agent):
-        code_eval = CodeAdversaryOutput(
+        code_eval = CodeReviewerOutput(
             step_id="step-1",
             findings=[
                 Finding(
@@ -284,7 +284,7 @@ class TestBuildProcessPrompt:
         assert "Missing validation" in prompt
 
     def test_includes_verdict(self, agent):
-        code_eval = CodeAdversaryOutput(step_id="step-1", findings=[], verdict="fail")
+        code_eval = CodeReviewerOutput(step_id="step-1", findings=[], verdict="fail")
         context = SpecManagerContext(
             canonical_spec="# Canonical",
             builder_spec="# Builder",
@@ -295,7 +295,7 @@ class TestBuildProcessPrompt:
 
         prompt = agent._build_process_prompt(context)
 
-        assert "## Code Adversary Verdict: fail" in prompt
+        assert "## Code Reviewer Verdict: fail" in prompt
 
 
 class TestFormatFindingsForPrompt:
@@ -608,7 +608,7 @@ class TestParseProcessResult:
 
     @pytest.fixture
     def context(self):
-        code_eval = CodeAdversaryOutput(step_id="step-1", findings=[], verdict="pass")
+        code_eval = CodeReviewerOutput(step_id="step-1", findings=[], verdict="pass")
         return SpecManagerContext(
             canonical_spec="# Canonical",
             builder_spec="# Builder",
@@ -686,7 +686,7 @@ class TestCreateResultFromText:
             yield SpecManagerAgent(model="test-model")
 
     def test_no_blocking_findings_pass(self, agent):
-        code_eval = CodeAdversaryOutput(
+        code_eval = CodeReviewerOutput(
             step_id="step-1",
             findings=[
                 Finding(
@@ -716,7 +716,7 @@ class TestCreateResultFromText:
         assert result.feedback_document == "Feedback text"
 
     def test_blocking_findings_fail(self, agent):
-        code_eval = CodeAdversaryOutput(
+        code_eval = CodeReviewerOutput(
             step_id="step-1",
             findings=[
                 Finding(

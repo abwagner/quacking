@@ -18,7 +18,7 @@ from feud.core.context_manager import (
 )
 from feud.core.models import (
     BuildStep,
-    CodeAdversaryOutput,
+    CodeReviewerOutput,
     SpecChangeProposal,
 )
 
@@ -512,8 +512,8 @@ class TestContextManagerContextAssembly:
 
         assert context.previous_steps_summary == "Step 1 completed successfully."
 
-    def test_get_spec_adversary_context(self, manager):
-        """Test assembling spec adversary context."""
+    def test_get_spec_reviewer_context(self, manager):
+        """Test assembling spec reviewer context."""
         proposals = [
             SpecChangeProposal(
                 id="proposal-1",
@@ -525,7 +525,7 @@ class TestContextManagerContextAssembly:
             )
         ]
 
-        context = manager.get_spec_adversary_context(proposals, "step-1")
+        context = manager.get_spec_reviewer_context(proposals, "step-1")
 
         assert "Canonical Specification" in context.canonical_spec
         assert "Builder Specification" in context.builder_spec
@@ -534,7 +534,7 @@ class TestContextManagerContextAssembly:
 
     def test_get_spec_manager_context(self, manager):
         """Test assembling spec manager context."""
-        code_eval = CodeAdversaryOutput(
+        code_eval = CodeReviewerOutput(
             step_id="step-1",
             findings=[],
             verdict="pass",

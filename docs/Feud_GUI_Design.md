@@ -90,8 +90,8 @@ See `pseudocode/metrics.py` for the `StepMetrics` dataclass definition.
 Key metrics tracked per step:
 
 - **Timing**: started_at, build_completed_at, review_completed_at, total_duration_seconds
-- **Token usage**: Per-agent input/output tokens (Builder, Spec Adversary, Code Adversary, Spec Manager)
-- **Cost**: builder_cost, adversary_cost, total_cost
+- **Token usage**: Per-agent input/output tokens (Builder, Spec Reviewer, Code Reviewer, Spec Manager)
+- **Cost**: builder_cost, reviewer_cost, total_cost
 - **Quality indicators**: ci_pass_first_attempt, findings_count, blocking_findings_count, spec_changes_proposed/approved/rejected
 - **Code metrics**: lines_added, lines_modified, test_coverage_percent, tests_written/passed/failed
 - **Batch info**: was_batched, batch_id, batch_size
@@ -143,7 +143,7 @@ flowchart TB
 
         subgraph EscalationQueue["Escalation Queue"]
             Esc1["1. Spec Change Request<br/>[Approve] [Reject] [Modify]"]
-            Esc2["2. Finding Dispute<br/>[Side with Builder] [Side with Adversary]"]
+            Esc2["2. Finding Dispute<br/>[Side with Builder] [Side with Reviewer]"]
         end
 
         Controls["[Pause] [Skip to Step] [Abort]"]
@@ -250,8 +250,8 @@ flowchart TB
         subgraph FindingEsc["Finding Dispute"]
             FindItem["Error message reveals user exists"]
             BuilderClaim["Builder: Intentional for UX"]
-            AdvClaim["Adversary: Security violation"]
-            FindActions["[Builder] [Adversary] [Discuss]"]
+            AdvClaim["Reviewer: Security violation"]
+            FindActions["[Builder] [Reviewer] [Discuss]"]
         end
     end
 
@@ -275,21 +275,21 @@ flowchart TB
     subgraph ActivityPanel["Agent Activity Panel 🔴 Live"]
         subgraph ActiveAgents["Active Agents"]
             Builder["🔨 Builder Agent<br/>Step 003: JWT module<br/>45s elapsed<br/>1,200 in / 340 out tokens"]
-            CodeAdv["⚔️ Code Adversary [Batch #7]<br/>Reviewing steps 001, 002<br/>120s elapsed<br/>8,400 in / 1,200 out tokens"]
+            CodeAdv["⚔️ Code Reviewer [Batch #7]<br/>Reviewing steps 001, 002<br/>120s elapsed<br/>8,400 in / 1,200 out tokens"]
             SpecMgr["📝 Spec Manager<br/>Idle (waiting)"]
         end
 
         subgraph SessionTotals["Session Totals"]
             subgraph TokensUsed["Tokens Used"]
                 BuilderTokens["Builder: 57,570"]
-                AdvTokens["Adversary: 41,000"]
+                AdvTokens["Reviewer: 41,000"]
                 MgrTokens["Spec Mgr: 7,300"]
                 TotalTokens["TOTAL: 105,870"]
             end
 
             subgraph Costs["Estimated Cost"]
                 BuilderCost["Builder: $0.86"]
-                AdvCost["Adversary: $0.62"]
+                AdvCost["Reviewer: $0.62"]
                 MgrCost["Spec Mgr: $0.02"]
                 TotalCost["TOTAL: $1.50"]
             end

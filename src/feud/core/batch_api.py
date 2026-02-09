@@ -88,7 +88,7 @@ class PendingBatchInfo:
     batch_id: str  # Our internal batch ID
     step_id: str  # The step this batch is for
     phase: str  # Phase: 'analyze', 'execute', 'review', etc.
-    agent_type: str  # Agent that submitted: 'builder', 'planner', 'adversary'
+    agent_type: str  # Agent that submitted: 'builder', 'planner', 'reviewer'
     custom_id: str  # The custom_id used in the request
     submitted_at: datetime = field(default_factory=datetime.now)
 
@@ -208,7 +208,7 @@ class BatchAPIClient:
         Args:
             step_id: Optional step ID for recovery tracking
             phase: Optional phase name ('analyze', 'execute', 'review')
-            agent_type: Optional agent type ('builder', 'planner', 'adversary')
+            agent_type: Optional agent type ('builder', 'planner', 'reviewer')
 
         Returns:
             Batch ID for tracking

@@ -78,7 +78,7 @@ Every build step MUST end with a commit:
 
 - Use conventional commit format: `type(scope): message [VDD step-XXX]`
 - Include all modified files (source AND tests)
-- The commit marks the boundary for adversarial review
+- The commit marks the boundary for review
 - Do NOT amend previous commits—each step is a discrete commit
 - Commits trigger automated hooks (linting, test execution)
 
@@ -87,7 +87,7 @@ Every build step MUST end with a commit:
 - You do NOT have access to the Canonical Specification
 - You do NOT have access to the Orchestrator Repository
 - You will receive feedback via updates to the Builder Specification and a Feedback Document
-- Do not attempt to reverse-engineer adversarial evaluation criteria
+- Do not attempt to reverse-engineer review evaluation criteria
 - Focus on correctness and completeness over speed
 - Your work continues even while previous steps are under review
 - **Code without tests will be automatically rejected**

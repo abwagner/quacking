@@ -29,17 +29,17 @@ class StepMetrics:
     # Token usage (critical for refinement)
     builder_input_tokens: int
     builder_output_tokens: int
-    spec_adversary_input_tokens: int
-    spec_adversary_output_tokens: int
-    code_adversary_input_tokens: int
-    code_adversary_output_tokens: int
+    spec_reviewer_input_tokens: int
+    spec_reviewer_output_tokens: int
+    code_reviewer_input_tokens: int
+    code_reviewer_output_tokens: int
     spec_manager_input_tokens: int
     spec_manager_output_tokens: int
     total_tokens: int
 
     # Cost
     builder_cost: float
-    adversary_cost: float
+    reviewer_cost: float
     total_cost: float
 
     # Quality indicators
@@ -98,7 +98,7 @@ class ProjectMetrics:
 class AgentMetrics:
     """Per-agent token and cost tracking"""
 
-    agent_type: str  # "builder" | "spec_adversary" | "code_adversary" | "spec_manager"
+    agent_type: str  # "builder" | "spec_reviewer" | "code_reviewer" | "spec_manager"
     model: str
 
     # Token usage
@@ -128,10 +128,10 @@ class StepTrackingRecord:
     builder_output_tokens: int
     builder_cost: float
 
-    # Adversary metrics
-    adversary_input_tokens: int
-    adversary_output_tokens: int
-    adversary_cost: float
+    # Reviewer metrics
+    reviewer_input_tokens: int
+    reviewer_output_tokens: int
+    reviewer_cost: float
 
     # CI results
     ci_pass_first_attempt: bool
@@ -227,7 +227,7 @@ class GitMetricsStore:
 # Effectiveness KPIs (Section 10.2.2)
 # | KPI | Formula | Target | Description |
 # |-----|---------|--------|-------------|
-# | Finding Rate | steps_with_findings / total_steps | TBD | Adversary catching issues |
+# | Finding Rate | steps_with_findings / total_steps | TBD | Reviewer catching issues |
 # | Spec Approval Rate | approved / proposed | TBD | Builder understanding spec |
 # | Test Coverage | covered_lines / total_lines | TBD | Code quality |
 # | Security Finding Rate | security_findings / steps | TBD | Security posture |

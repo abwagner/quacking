@@ -40,6 +40,7 @@ class SubtaskResult:
     metrics: AgentMetrics
     success: bool
     error: str | None = None
+    spec_changes: list[Any] | None = None  # list[SpecChangeProposal] from models
 
 
 @dataclass
@@ -68,7 +69,7 @@ class BuilderAgent(PersistentAgent):
     It does NOT have access to:
     - Canonical Specification
     - Orchestrator Repository
-    - Raw adversary findings
+    - Raw reviewer findings
     """
 
     @property
@@ -88,7 +89,7 @@ You have access to:
 You do NOT have access to:
 - The Canonical Specification (you work from the Builder Spec)
 - The Orchestrator Repository
-- Raw adversary review findings
+- Raw review findings
 
 ## Your Responsibilities
 
@@ -114,7 +115,7 @@ For each step, respond with JSON containing:
 - Follow the project's coding conventions
 - Write tests that verify all acceptance criteria
 - If requirements are unclear, propose a spec clarification
-- Be thorough - the adversary will try to find issues
+- Be thorough - the reviewer will try to find issues
 
 ## Feedback Response
 

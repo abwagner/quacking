@@ -518,7 +518,7 @@ class TestDaemonMessageHandler:
             mock_config.project_repo = tmppath
             mock_config.anthropic_api_key = "test-key"
             mock_config.models.builder = "claude-sonnet-4-5"
-            mock_config.models.adversary = "claude-sonnet-4-5"
+            mock_config.models.reviewer = "claude-sonnet-4-5"
             mock_config.models.planning = "claude-opus-4-5"
             mock_config.batching.max_batch_size = 5
             mock_config.batching.batch_timeout_seconds = 300

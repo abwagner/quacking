@@ -1,4 +1,4 @@
-"""Tests for Code Adversary Agent."""
+"""Tests for Code Reviewer Agent."""
 
 import json
 from datetime import datetime
@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from feud.agents.base import AgentError, AgentMetrics
-from feud.agents.code_adversary import (
-    CodeAdversaryAgent,
+from feud.agents.code_reviewer import (
+    CodeReviewerAgent,
     CodeReviewResult,
 )
 from feud.core.models import (
     CIResults,
-    CodeAdversaryContext,
+    CodeReviewerContext,
     FindingCategory,
     FindingSeverity,
     SuiteResults,
@@ -24,14 +24,14 @@ class TestCodeReviewResult:
     """Tests for CodeReviewResult dataclass."""
 
     def test_create_result(self):
-        from feud.core.models import CodeAdversaryOutput
+        from feud.core.models import CodeReviewerOutput
 
-        output = CodeAdversaryOutput(
+        output = CodeReviewerOutput(
             step_id="step-1",
             findings=[],
             verdict="pass",
         )
-        metrics = AgentMetrics(agent_type="code_adversary", model="test")
+        metrics = AgentMetrics(agent_type="code_reviewer", model="test")
 
         result = CodeReviewResult(output=output, metrics=metrics)
 
@@ -39,31 +39,31 @@ class TestCodeReviewResult:
         assert result.output.verdict == "pass"
 
 
-class TestCodeAdversaryAgent:
-    """Tests for CodeAdversaryAgent class."""
+class TestCodeReviewerAgent:
+    """Tests for CodeReviewerAgent class."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
     def test_agent_type(self, agent):
-        assert agent.agent_type == "code_adversary"
+        assert agent.agent_type == "code_reviewer"
 
     def test_default_system_prompt(self, agent):
         prompt = agent._default_system_prompt()
-        assert "Code Adversary" in prompt
+        assert "Code Reviewer" in prompt
         assert "Canonical Specification" in prompt
-        assert "adversarial" in prompt.lower()
+        assert "review" in prompt.lower()
 
 
-class TestCodeAdversaryPromptBuilding:
+class TestCodeReviewerPromptBuilding:
     """Tests for prompt building methods."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
     @pytest.fixture
     def context(self):
@@ -75,7 +75,7 @@ class TestCodeAdversaryPromptBuilding:
             coverage_overall=85.0,
             unit_tests=SuiteResults(total=10, passed=10, failed=0, skipped=0, duration_seconds=1.0),
         )
-        return CodeAdversaryContext(
+        return CodeReviewerContext(
             canonical_spec="# Canonical\nREQ-001: Must validate input",
             builder_spec="# Builder\nREQ-001: Validate user input",
             code_diff="+def validate(x):\n+    return x is not None",
@@ -102,13 +102,71 @@ class TestCodeAdversaryPromptBuilding:
         assert "by_step" in prompt
 
 
-class TestCodeAdversaryCIFormatting:
+class TestCodeReviewerSpecChangesInPrompt:
+    """Tests for spec_changes inclusion in review prompt."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield CodeReviewerAgent(model="test-model")
+
+    def test_prompt_includes_spec_changes(self, agent):
+        from feud.core.models import SpecChangeProposal
+
+        context = CodeReviewerContext(
+            canonical_spec="# Canonical",
+            builder_spec="# Builder",
+            code_diff="+code",
+            ci_results=None,
+            step_id="step-1",
+            commit_hash="abc123",
+            spec_changes=[
+                SpecChangeProposal(
+                    id="SC-001",
+                    step_id="step-1",
+                    change_type="clarification",
+                    section="## API",
+                    proposed_text="Add rate limiting to endpoints",
+                    rationale="Required for production readiness",
+                ),
+            ],
+        )
+
+        prompt = agent._build_review_prompt(context)
+
+        assert "Proposed Specification Changes" in prompt
+        assert "SC-001" in prompt
+        assert "clarification" in prompt
+        assert "Add rate limiting to endpoints" in prompt
+        assert "Required for production readiness" in prompt
+
+    def test_prompt_without_spec_changes(self, agent):
+        context = CodeReviewerContext(
+            canonical_spec="# Canonical",
+            builder_spec="# Builder",
+            code_diff="+code",
+            ci_results=None,
+            step_id="step-1",
+            commit_hash="abc123",
+            spec_changes=None,
+        )
+
+        prompt = agent._build_review_prompt(context)
+
+        assert "Proposed Specification Changes" not in prompt
+
+    def test_system_prompt_mentions_spec_changes(self, agent):
+        prompt = agent._default_system_prompt()
+        assert "specification changes" in prompt.lower()
+
+
+class TestCodeReviewerCIFormatting:
     """Tests for CI results formatting."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
     def test_format_ci_results_full(self, agent):
         ci_results = CIResults(
@@ -136,13 +194,13 @@ class TestCodeAdversaryCIFormatting:
         assert "No CI results" in formatted
 
 
-class TestCodeAdversaryFindingsParsing:
+class TestCodeReviewerFindingsParsing:
     """Tests for findings parsing."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
     def test_parse_findings_complete(self, agent):
         findings_data = [
@@ -203,15 +261,15 @@ class TestCodeAdversaryFindingsParsing:
             assert len(findings) == 1
 
 
-class TestCodeAdversaryTestParsing:
-    """Tests for adversarial test parsing."""
+class TestCodeReviewerTestParsing:
+    """Tests for review test parsing."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
-    def test_parse_adversarial_tests(self, agent):
+    def test_parse_review_tests(self, agent):
         tests_data = [
             {
                 "name": "test_empty_input",
@@ -222,33 +280,33 @@ class TestCodeAdversaryTestParsing:
             }
         ]
 
-        tests = agent._parse_adversarial_tests(tests_data)
+        tests = agent._parse_review_tests(tests_data)
 
         assert len(tests) == 1
         assert tests[0].name == "test_empty_input"
         assert tests[0].expected_to_fail is True
         assert "def test_empty" in tests[0].test_code
 
-    def test_parse_adversarial_tests_minimal(self, agent):
+    def test_parse_review_tests_minimal(self, agent):
         tests_data = [{}]
 
-        tests = agent._parse_adversarial_tests(tests_data)
+        tests = agent._parse_review_tests(tests_data)
 
         assert len(tests) == 1
-        assert tests[0].name == "test_adversarial"  # Default
+        assert tests[0].name == "test_review"  # Default
 
-    def test_parse_adversarial_tests_empty(self, agent):
-        tests = agent._parse_adversarial_tests([])
+    def test_parse_review_tests_empty(self, agent):
+        tests = agent._parse_review_tests([])
         assert tests == []
 
 
-class TestCodeAdversaryEvaluation:
+class TestCodeReviewerEvaluation:
     """Tests for code evaluation."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
     @pytest.fixture
     def context(self):
@@ -259,7 +317,7 @@ class TestCodeAdversaryEvaluation:
             type_check_passed=True,
             coverage_overall=90.0,
         )
-        return CodeAdversaryContext(
+        return CodeReviewerContext(
             canonical_spec="# Spec\nREQ-001: Validate",
             builder_spec="# Builder\nREQ-001: Validate",
             code_diff="+code changes",
@@ -280,7 +338,7 @@ class TestCodeAdversaryEvaluation:
                         "description": "Missing null check",
                     }
                 ],
-                "adversarial_tests": [],
+                "review_tests": [],
                 "verdict": "pass",
                 "summary": "Minor issues found",
             }
@@ -289,7 +347,7 @@ class TestCodeAdversaryEvaluation:
             return_value=(
                 mock_response,
                 AgentMetrics(
-                    agent_type="code_adversary", model="test", input_tokens=100, output_tokens=200
+                    agent_type="code_reviewer", model="test", input_tokens=100, output_tokens=200
                 ),
             )
         )
@@ -319,7 +377,7 @@ class TestCodeAdversaryEvaluation:
                         "description": "Minor issue",
                     },
                 ],
-                "adversarial_tests": [
+                "review_tests": [
                     {
                         "name": "test_edge",
                         "description": "Test edge case",
@@ -332,14 +390,14 @@ class TestCodeAdversaryEvaluation:
             }
         )
         agent.invoke = AsyncMock(
-            return_value=(mock_response, AgentMetrics(agent_type="code_adversary", model="test"))
+            return_value=(mock_response, AgentMetrics(agent_type="code_reviewer", model="test"))
         )
 
         result = await agent.evaluate(context)
 
         assert result.output.verdict == "fail"
         assert len(result.output.findings) == 2
-        assert len(result.output.adversarial_tests) == 1
+        assert len(result.output.review_tests) == 1
         assert result.output.findings[0].blocking is True
 
     @pytest.mark.asyncio
@@ -347,7 +405,7 @@ class TestCodeAdversaryEvaluation:
         agent.invoke = AsyncMock(
             return_value=(
                 "invalid json response",
-                AgentMetrics(agent_type="code_adversary", model="test"),
+                AgentMetrics(agent_type="code_reviewer", model="test"),
             )
         )
 
@@ -355,13 +413,13 @@ class TestCodeAdversaryEvaluation:
             await agent.evaluate(context)
 
 
-class TestCodeAdversaryBatchEvaluation:
+class TestCodeReviewerBatchEvaluation:
     """Tests for batch evaluation."""
 
     @pytest.fixture
     def agent(self):
         with patch("feud.agents.base.anthropic.AsyncAnthropic"):
-            yield CodeAdversaryAgent(model="test-model")
+            yield CodeReviewerAgent(model="test-model")
 
     @pytest.fixture
     def contexts(self):
@@ -373,7 +431,7 @@ class TestCodeAdversaryBatchEvaluation:
             coverage_overall=80.0,
         )
         return [
-            CodeAdversaryContext(
+            CodeReviewerContext(
                 canonical_spec="# Spec",
                 builder_spec="# Builder",
                 code_diff="+code1",
@@ -381,7 +439,7 @@ class TestCodeAdversaryBatchEvaluation:
                 step_id="step-1",
                 commit_hash="abc123",
             ),
-            CodeAdversaryContext(
+            CodeReviewerContext(
                 canonical_spec="# Spec",
                 builder_spec="# Builder",
                 code_diff="+code2",
@@ -401,13 +459,13 @@ class TestCodeAdversaryBatchEvaluation:
         mock_response = json.dumps(
             {
                 "findings": [],
-                "adversarial_tests": [],
+                "review_tests": [],
                 "verdict": "pass",
                 "summary": "OK",
             }
         )
         agent.invoke = AsyncMock(
-            return_value=(mock_response, AgentMetrics(agent_type="code_adversary", model="test"))
+            return_value=(mock_response, AgentMetrics(agent_type="code_reviewer", model="test"))
         )
 
         results = await agent.evaluate_batch([contexts[0]])
@@ -429,13 +487,13 @@ class TestCodeAdversaryBatchEvaluation:
                                 "severity": "low",
                             }
                         ],
-                        "adversarial_tests": [],
+                        "review_tests": [],
                         "verdict": "pass",
                         "summary": "OK",
                     },
                     "step-2": {
                         "findings": [],
-                        "adversarial_tests": [],
+                        "review_tests": [],
                         "verdict": "pass",
                         "summary": "OK",
                     },
@@ -447,7 +505,7 @@ class TestCodeAdversaryBatchEvaluation:
             return_value=(
                 mock_response,
                 AgentMetrics(
-                    agent_type="code_adversary", model="test", input_tokens=200, output_tokens=400
+                    agent_type="code_reviewer", model="test", input_tokens=200, output_tokens=400
                 ),
             )
         )
@@ -467,13 +525,13 @@ class TestCodeAdversaryBatchEvaluation:
                 "by_step": {
                     "step-1": {
                         "findings": [],
-                        "adversarial_tests": [],
+                        "review_tests": [],
                         "verdict": "pass",
                         "summary": "OK",
                     },
                     "step-2": {
                         "findings": [],
-                        "adversarial_tests": [],
+                        "review_tests": [],
                         "verdict": "pass",
                         "summary": "OK",
                     },
@@ -490,7 +548,7 @@ class TestCodeAdversaryBatchEvaluation:
             }
         )
         agent.invoke = AsyncMock(
-            return_value=(mock_response, AgentMetrics(agent_type="code_adversary", model="test"))
+            return_value=(mock_response, AgentMetrics(agent_type="code_reviewer", model="test"))
         )
 
         results = await agent.evaluate_batch(contexts)

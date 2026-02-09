@@ -17,7 +17,7 @@ class ProjectMetrics:
 
     # Configuration (for benchmarking)
     builder_model: str
-    adversary_model: str
+    reviewer_model: str
     spec_manager_model: str
     batching_enabled: bool
     batch_config: dict
@@ -38,7 +38,7 @@ class ProjectMetrics:
     # Token usage
     total_tokens: int
     builder_tokens: int
-    adversary_tokens: int
+    reviewer_tokens: int
     spec_manager_tokens: int
     planning_tokens: int
     tokens_per_loc: float  # Tokens per line of code
@@ -52,7 +52,7 @@ class ProjectMetrics:
     # Quality - Retries & Failures
     ci_failures: int
     ci_failure_rate: float  # ci_failures / total_commits
-    adversary_blocking_findings: int
+    reviewer_blocking_findings: int
     steps_with_findings: int
     finding_rate: float  # steps_with_findings / total_steps
 
@@ -71,7 +71,7 @@ class ProjectMetrics:
     # Efficiency
     parallelization_ratio: float  # Actual parallel time / sequential time
     builder_utilization: float  # Time building / total time
-    adversary_utilization: float
+    reviewer_utilization: float
     human_intervention_count: int
     avg_human_response_time: float
 

@@ -4,7 +4,7 @@ Escalation Handler for Feud VDD Framework.
 Manages human decision points in the VDD process. Escalations occur when:
 - Spec changes require subjective judgment
 - Security concerns need human review
-- Adversary agents disagree
+- Reviewer agents disagree
 - Resource limits are reached
 - Scope changes are proposed
 

@@ -68,6 +68,20 @@ async def handle_daemon_event(event: dict[str, Any]) -> None:
             elif event_name == "orchestration.complete":
                 ui.notify("Orchestration complete", type="positive")
 
+    elif event_name == "rate_limit.hit":
+        # Show rate limit warning notification
+        data = event.get("data", {})
+        model = data.get("model", "unknown")
+        wait = data.get("wait_seconds", 0)
+        step_id = data.get("step_id", "")
+        agent = data.get("agent_type", "")
+        ui.notify(
+            f"Rate limit hit: {agent} ({model}) — waiting {wait}s"
+            + (f" [step {step_id}]" if step_id else ""),
+            type="warning",
+            timeout=wait * 1000,  # Keep visible for the wait duration
+        )
+
     elif event_name == "phase.changed":
         # Refresh status
         if _state_mod.client:

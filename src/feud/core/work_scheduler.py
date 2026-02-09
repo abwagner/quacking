@@ -1,7 +1,7 @@
 """
 Work Scheduler for Feud VDD Framework.
 
-Manages build and review queues, dependency resolution, and adversary batching.
+Manages build and review queues, dependency resolution, and reviewer batching.
 The scheduler determines which steps are eligible for the Builder and when
 reviews should be batched for cost efficiency.
 """
@@ -21,6 +21,7 @@ from feud.core.models import (
     ReviewBatch,
     ReviewQueueItem,
     ReviewStatus,
+    SpecChangeProposal,
     StepStatus,
 )
 
@@ -176,6 +177,7 @@ class WorkScheduler:
         self,
         step_id: str,
         ci_results: CIResults,
+        spec_changes: list[SpecChangeProposal] | None = None,
     ) -> bool:
         """
         Handle CI completion for a step.
@@ -188,7 +190,7 @@ class WorkScheduler:
 
         if ci_results.all_blocking_passed:
             item.status = StepStatus.CI_PASSED
-            self._queue_for_review(item)
+            self._queue_for_review(item, spec_changes=spec_changes)
             return True
         else:
             item.status = StepStatus.CI_FAILED
@@ -222,6 +224,7 @@ class WorkScheduler:
         step_id: str,
         subtask_id: str,
         ci_results: CIResults,
+        spec_changes: list[SpecChangeProposal] | None = None,
     ) -> bool:
         """
         Handle CI completion for a subtask. Queues review if CI passed.
@@ -243,6 +246,7 @@ class WorkScheduler:
                 queued_at=datetime.now(),
                 ci_results=ci_results,
                 subtask_id=subtask_id,
+                spec_changes=spec_changes,
             )
             self.review_queue.append(review_item)
             return True
@@ -265,8 +269,12 @@ class WorkScheduler:
     # REVIEW QUEUE MANAGEMENT
     # =========================================================================
 
-    def _queue_for_review(self, build_item: BuildQueueItem) -> None:
-        """Queue a build item for adversary review."""
+    def _queue_for_review(
+        self,
+        build_item: BuildQueueItem,
+        spec_changes: list[SpecChangeProposal] | None = None,
+    ) -> None:
+        """Queue a build item for review."""
         if build_item.commit_hash is None or build_item.ci_results is None:
             raise SchedulerError(
                 f"Cannot queue {build_item.step_id} for review: missing commit or CI results"
@@ -277,6 +285,7 @@ class WorkScheduler:
             commit_hash=build_item.commit_hash,
             queued_at=datetime.now(),
             ci_results=build_item.ci_results,
+            spec_changes=spec_changes,
         )
 
         self.review_queue.append(review_item)
@@ -432,7 +441,7 @@ class WorkScheduler:
         subtask_id: str | None = None,
     ) -> None:
         """
-        Handle completion of adversary review.
+        Handle completion of review.
 
         Updates review queue item. Only marks the build queue item as REVIEWED
         when ALL subtask reviews for this step are complete.

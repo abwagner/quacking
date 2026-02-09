@@ -374,10 +374,54 @@ class TestAgentAPICall:
         assert agent_obj.total_cache_creation_tokens == 100
         assert agent_obj.total_cache_read_tokens == 50
 
+    @pytest.mark.asyncio
+    async def test_call_api_passes_service_tier(self, agent):
+        """Test that _call_api passes service_tier='auto' to the SDK."""
+        agent_obj, _ = agent
+
+        mock_stream = AsyncMock()
+        mock_stream.text_stream = self._async_generator(["OK"])
+        mock_final = MagicMock()
+        mock_final.usage.input_tokens = 5
+        mock_final.usage.output_tokens = 2
+        mock_final.usage.cache_creation_input_tokens = 0
+        mock_final.usage.cache_read_input_tokens = 0
+        mock_final.usage.service_tier = "priority"
+        mock_stream.get_final_message = AsyncMock(return_value=mock_final)
+
+        agent_obj.client.messages.stream = MagicMock(return_value=mock_stream)
+        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
+        mock_stream.__aexit__ = AsyncMock(return_value=None)
+
+        await agent_obj._call_api([{"role": "user", "content": "Hi"}])
+
+        # Verify service_tier="auto" was passed
+        call_kwargs = agent_obj.client.messages.stream.call_args.kwargs
+        assert call_kwargs.get("service_tier") == "auto"
+
     @staticmethod
     async def _async_generator(items):
         for item in items:
             yield item
+
+
+class TestAgentRateLimitCallback:
+    """Tests for rate limit callback on BaseAgent."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(model="test-model")
+
+    def test_rate_limit_callback_default_none(self, agent):
+        """Test that _on_rate_limit defaults to None."""
+        assert agent._on_rate_limit is None
+
+    def test_rate_limit_callback_can_be_set(self, agent):
+        """Test that _on_rate_limit can be assigned."""
+        callback = MagicMock()
+        agent._on_rate_limit = callback
+        assert agent._on_rate_limit is callback
 
 
 class TestAgentJSONParsing:

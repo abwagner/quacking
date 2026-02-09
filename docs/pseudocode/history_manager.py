@@ -30,8 +30,8 @@ class NodeType(str, Enum):
 # | plan_created | Planning Agent completes | Build plan, derived specs |
 # | step_assigned | Builder receives step | Step ID, timestamp |
 # | step_committed | Builder commits | Commit hash, proposed spec changes |
-# | spec_eval | Spec Adversary evaluates | Decisions, citations, escalations |
-# | code_eval | Code Adversary evaluates | Findings, test results, verdict |
+# | spec_eval | Spec Reviewer evaluates | Decisions, citations, escalations |
+# | code_eval | Code Reviewer evaluates | Findings, test results, verdict |
 # | spec_update | Spec Manager applies changes | Before/after spec diff |
 # | feedback_gen | Feedback document created | Full feedback document |
 # | human_decision | Human resolves escalation | Decision, rationale |

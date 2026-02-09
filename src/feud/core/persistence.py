@@ -346,7 +346,7 @@ class PersistentOrchestrator:
 
     def begin_review(self, step_id: str, commit_hash: str) -> str:
         """
-        Log the start of an adversarial review.
+        Log the start of a review.
 
         Args:
             step_id: Step being reviewed

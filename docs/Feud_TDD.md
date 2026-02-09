@@ -10,7 +10,7 @@
 
 ## 1. Executive Summary
 
-Verification-Driven Development (VDD) is a high-integrity software engineering framework designed to eliminate "code slop" and logic gaps through a generative adversarial loop. Unlike traditional development cycles that rely on passive code reviews, VDD utilizes a specialized multi-model orchestration where a Builder AI and an Adversarial AI are placed in a high-friction feedback loop, mediated by a human developer and a granular tracking system.
+Verification-Driven Development (VDD) is a high-integrity software engineering framework designed to eliminate "code slop" and logic gaps through a generative review loop. Unlike traditional development cycles that rely on passive code reviews, VDD utilizes a specialized multi-model orchestration where a Builder AI and a Review AI are placed in a high-friction feedback loop, mediated by a human developer and a granular tracking system.
 
 VDD is used here as defined in <https://gist.github.com/dollspace-gay/45c95ebfb5a3a3bae84d8bebd662cc25>
 
@@ -21,7 +21,7 @@ VDD is used here as defined in <https://gist.github.com/dollspace-gay/45c95ebfb5
 | **[Feud_GUI_Design.md](../Feud_GUI_Design.md)** | GUI design, panels, and orchestrator API interface |
 | **[Feud_Benchmark_Specification.md](../Feud_Benchmark_Specification.md)** | TaskFlow benchmark project specification |
 | **[Feud_GitHub_Projects_Integration.md](../Feud_GitHub_Projects_Integration.md)** | Optional GitHub Projects integration for team collaboration |
-| **`../prompts/`** | Agent system prompts (Planning, Builder, Adversaries, Spec Manager) |
+| **`../prompts/`** | Agent system prompts (Planning, Builder, Reviewers, Spec Manager) |
 | **`../schemas/`** | JSON schemas, SQL schema, KPI definitions, tracking dataclasses |
 | **`./pseudocode/`** | Python implementation sketches (orchestrator, scheduler, GitHub sync, benchmark) |
 
@@ -62,9 +62,9 @@ flowchart TB
 
     subgraph Agents["Agent Layer"]
         Builder["🔨 Builder Agent<br/>(Long-lived)"]
-        subgraph AdvPool["⚔️ Adversarial Agent Pool (Ephemeral)"]
-            SpecAdv["Spec Adversary"]
-            CodeAdv["Code Adversary"]
+        subgraph AdvPool["⚔️ Review Agent Pool (Ephemeral)"]
+            SpecAdv["Spec Reviewer"]
+            CodeAdv["Code Reviewer"]
         end
     end
 
@@ -132,7 +132,7 @@ A separate repository storing all orchestrator state, canonical specifications, 
 /feud-orchestrator/
 ├── projects/
 │   └── {project-id}/
-│       ├── canonical-spec.md       # Source of truth (Human + Adversary only)
+│       ├── canonical-spec.md       # Source of truth (Human + Reviewer only)
 │       ├── build-plan.json         # From Planning Agent
 │       ├── tracker/
 │       │   ├── findings.db         # SQLite database
@@ -150,7 +150,7 @@ A separate repository storing all orchestrator state, canonical specifications, 
 **Access Control:**
 
 - Builder Agent: **NO ACCESS** (enforced via filesystem permissions)
-- Adversarial Agents: read-only
+- Review Agents: read-only
 - Specification Manager: read/write to `projects/{id}/` only
 - Orchestrator: full access
 - Human: full access
@@ -161,7 +161,7 @@ A separate repository storing all orchestrator state, canonical specifications, 
 
 A specialized agent that runs **before** the VDD build cycle begins. It understands the VDD framework and creates appropriately-sized build steps, including CI/CD infrastructure.
 
-**Model:** Claude Sonnet
+**Model:** Claude Opus
 
 **Purpose:**
 
@@ -251,7 +251,7 @@ When the Canonical Spec is updated during a project:
 
 The Builder Agent is a persistent agent that maintains context across the entire build process. It has access ONLY to the Project Repository.
 
-**Model:** Claude Opus
+**Model:** Claude Sonnet
 
 **Characteristics:**
 
@@ -267,29 +267,29 @@ The Builder Agent is a persistent agent that maintains context across the entire
 
 **Output Schema:** See [`schemas/builder_output.json`](./schemas/builder_output.json)
 
-#### 2.5.2 Adversarial Agent Pool (Ephemeral)
+#### 2.5.2 Review Agent Pool (Ephemeral)
 
-Each completed build step triggers adversarial review. These are short-lived, stateless agents optimized for critique rather than construction.
+Each completed build step triggers review. These are short-lived, stateless agents optimized for critique rather than construction.
 
 **Model:** Claude Opus
 
-**Specification Adversary**: Evaluates proposed spec changes from the Builder
+**Specification Reviewer**: Evaluates proposed spec changes from the Builder
 
 - Compares proposed changes against Canonical Specification
 - Determines if changes are valid expansions vs. contradictions
 - Escalates subjective decisions to the Specification Manager
 
-**Code Adversary**: Evaluates implementation correctness
+**Code Reviewer**: Evaluates implementation correctness
 
 - Receives CI/CD results (test outcomes, coverage, security scans)
 - Checks code against Canonical Specification requirements
-- Generates additional adversarial test cases beyond CI
+- Generates additional review test cases beyond CI
 - Identifies logic gaps, edge cases, and spec drift
 - **Can process batched reviews for cost efficiency**
 
 **Batch Processing Context Strategy:**
 
-When processing multiple steps in a batch, the Code Adversary uses the following context window strategy:
+When processing multiple steps in a batch, the Code Reviewer uses the following context window strategy:
 
 1. **Context Structure per Batch:**
 
@@ -321,12 +321,12 @@ When processing multiple steps in a batch, the Code Adversary uses the following
 
 **Test Execution Environment:**
 
-The Code Adversary executes additional tests via the orchestrator's test sandbox:
+The Code Reviewer executes additional tests via the orchestrator's test sandbox:
 
 1. **Execution Model:**
-   - Adversary generates test code as part of its output
+   - Reviewer generates test code as part of its output
    - Orchestrator receives test code and executes in isolated environment
-   - Results are returned to Adversary for analysis
+   - Results are returned to Reviewer for analysis
 
 2. **Sandbox Configuration:**
    - Tests run in the same environment as CI (matching Node/Python/etc. versions)
@@ -342,10 +342,10 @@ The Code Adversary executes additional tests via the orchestrator's test sandbox
 4. **API Flow:**
 
    ```
-   Adversary → Orchestrator: {test_code, target_files}
+   Reviewer → Orchestrator: {test_code, target_files}
    Orchestrator → Sandbox: Execute tests
    Sandbox → Orchestrator: {exit_code, stdout, stderr, duration}
-   Orchestrator → Adversary: {results}
+   Orchestrator → Reviewer: {results}
    ```
 
 **Characteristics (both types):**
@@ -356,19 +356,19 @@ The Code Adversary executes additional tests via the orchestrator's test sandbox
 - Reviews commits from the Project Repository (read-only access)
 - Receives CI/CD results as pre-computed context
 
-**System Prompts:** See [`prompts/spec_adversary.md`](./prompts/spec_adversary.md) and [`prompts/code_adversary.md`](./prompts/code_adversary.md) for full prompts including evaluation criteria, output formats, batch processing, and constraints.
+**System Prompts:** See [`prompts/spec_reviewer.md`](./prompts/spec_reviewer.md) and [`prompts/code_reviewer.md`](./prompts/code_reviewer.md) for full prompts including evaluation criteria, output formats, batch processing, and constraints.
 
-**Output Schema:** See [`schemas/adversary_output.json`](./schemas/adversary_output.json)
+**Output Schema:** See [`schemas/reviewer_output.json`](./schemas/reviewer_output.json)
 
 #### 2.5.3 Specification Manager
 
-**Model:** Claude Sonnet
+**Model:** Claude Opus
 
 A dedicated agent responsible for managing updates to specifications and structuring feedback.
 
 **Responsibilities:**
 
-- Processes approved spec changes from the Specification Adversary
+- Processes approved spec changes from the Specification Reviewer
 - Structures and formats findings for the Builder's Feedback Document
 - Maintains consistency between Canonical and Builder specifications
 - Presents escalations to the Human Developer with context and recommendations
@@ -389,7 +389,7 @@ The human serves as the final arbiter and system overseer, not as a reviewer of 
 - Approves deferrals of non-critical issues
 - Monitors pattern emergence in the tracker
 - Can override default retry limits
-- Intervenes when the adversarial loop stalls
+- Intervenes when the review loop stalls
 
 #### 2.5.5 Orchestrator
 
@@ -417,7 +417,7 @@ Human-readable system for tracking findings, resolutions, and patterns. See Sect
 A single shared specification creates several problems:
 
 - The Builder may over-anchor on specific phrasing, reducing creative problem-solving
-- The Adversary may miss spec violations if it's "reading along" with the Builder's interpretation
+- The Reviewer may miss spec violations if it's "reading along" with the Builder's interpretation
 - Specification drift becomes harder to detect
 
 VDD maintains **two versions** of the specification in **separate repositories** with different access patterns and mutability rules.
@@ -428,7 +428,7 @@ VDD maintains **two versions** of the specification in **separate repositories**
 
 **Location:** `/feud-orchestrator/projects/{project-id}/canonical-spec.md`
 
-**Access:** Human Developer (read/write), Adversarial Agents (read-only), Specification Manager (read-only)
+**Access:** Human Developer (read/write), Review Agents (read-only), Specification Manager (read-only)
 
 **Builder Access:** **NONE** (enforced via filesystem permissions—Builder cannot access the Orchestrator Repository)
 
@@ -485,9 +485,9 @@ The system shall authenticate users via email/password combination.
 
 **Location:** `/projects/{project-id}/docs/builder-spec.md`
 
-**Access:** Builder Agent (read/write), Specification Adversary (read-only via orchestrator)
+**Access:** Builder Agent (read/write), Specification Reviewer (read-only via orchestrator)
 
-**Mutability:** Builder can propose changes; Specification Adversary evaluates; approved changes are applied by Specification Manager.
+**Mutability:** Builder can propose changes; Specification Reviewer evaluates; approved changes are applied by Specification Manager.
 
 **Initial State:** Derived from the Canonical Specification by the Planning Agent at project start. Contains everything EXCEPT trap requirements and selectively withheld edge cases.
 
@@ -500,12 +500,12 @@ The system shall authenticate users via email/password combination.
 
 **Builder's Write Access:**
 
-The Builder can propose changes to fill gaps it discovers. These go through adversarial evaluation:
+The Builder can propose changes to fill gaps it discovers. These are carried through to the review phase and evaluated alongside the code review (not immediately upon commit):
 
 ```mermaid
 flowchart LR
     Builder["🔨 Builder<br/>proposes change"]
-    SpecAdv["⚔️ Spec Adversary<br/>evaluates"]
+    SpecAdv["⚔️ Spec Reviewer<br/>evaluates"]
 
     SpecAdv -->|"APPROVE"| SpecMgr["📝 Spec Manager<br/>applies to Builder Spec"]
     SpecAdv -->|"REJECT"| Feedback["📋 Feedback Doc<br/>(with reason)"]
@@ -535,7 +535,7 @@ flowchart TB
     subgraph BuildPhase["BUILD PHASE (Per Step)"]
         direction TB
         BuilderWork["Builder implements<br/>+ proposes changes<br/>+ commits"]
-        AdvEval["Adversaries evaluate<br/>(review commit)"]
+        AdvEval["Reviewers evaluate<br/>(review commit)"]
         Update["Spec Manager updates<br/>Builder Spec"]
         NextStep["Proceed to next step<br/>(no retry loop)"]
 
@@ -552,7 +552,7 @@ flowchart TB
 
 **Location:** `/projects/{project-id}/.feud/feedback.md`
 
-A separate document used to pass specific, actionable feedback to the Builder without exposing adversarial details or canonical secrets.
+A separate document used to pass specific, actionable feedback to the Builder without exposing review details or canonical secrets.
 
 **Purpose:**
 
@@ -572,13 +572,13 @@ A separate document used to pass specific, actionable feedback to the Builder wi
 
 **What it does NOT contain:**
 
-- Raw adversary findings
+- Raw reviewer findings
 - Canonical specification details not in Builder Spec
-- Adversary reasoning or evaluation criteria
+- Reviewer reasoning or evaluation criteria
 
 #### 3.4.1 Feedback Transformation Rules
 
-The Spec Manager transforms adversary findings into actionable feedback without revealing canonical secrets (traps, withheld edge cases). This is critical for maintaining the adversarial dynamic.
+The Spec Manager transforms reviewer findings into actionable feedback without revealing canonical secrets (traps, withheld edge cases). This is critical for maintaining the review dynamic.
 
 **Transformation Categories:**
 
@@ -614,7 +614,7 @@ response times. Research: constant-time comparison."
 requires sanitization."
 
 ✅ Transformed Feedback:
-"The email validation logic should consider adversarial input.
+"The email validation logic should consider review input.
 What happens if the email field contains unexpected characters
 or SQL-like syntax? Ensure all user input is properly handled
 before use."
@@ -654,7 +654,7 @@ VDD requires a custom orchestrator rather than off-the-shelf frameworks (LangCha
 
 2. **Git-Centric Workflow**: Build steps are bounded by commits; review is triggered by commits. This is not a standard framework pattern.
 
-3. **Parallel Scheduling**: The orchestrator must manage concurrent Builder work and Adversary review to maximize throughput.
+3. **Parallel Scheduling**: The orchestrator must manage concurrent Builder work and Reviewer review to maximize throughput.
 
 4. **Process History**: VDD requires a detailed DAG of all agent communications and document states for auditability.
 
@@ -674,8 +674,8 @@ flowchart TB
     subgraph Interfaces["Agent Interfaces"]
         PI["Planning Interface"]
         BI["Builder Interface"]
-        SAI["Spec Adversary Interface"]
-        CAI["Code Adversary Interface"]
+        SAI["Spec Reviewer Interface"]
+        CAI["Code Reviewer Interface"]
         SMI["Spec Manager Interface"]
     end
 
@@ -837,7 +837,7 @@ sequenceDiagram
     participant G as Git (Project Repo)
     participant B as Builder Agent
     participant Q as Review Queue
-    participant A as Adversary Pool
+    participant A as Reviewer Pool
 
     O->>B: Assign step N (from build queue)
     B->>B: Implement
@@ -848,7 +848,7 @@ sequenceDiagram
     par Builder continues
         O->>B: Assign step N+1 (if available)
         B->>B: Implement
-    and Adversary reviews
+    and Reviewer reviews
         Q->>A: Review step N commit
         A->>O: Findings
     end
@@ -859,7 +859,7 @@ sequenceDiagram
 
 ### 4.4 Work Scheduler
 
-The scheduler manages two queues to maximize parallelism while respecting dependencies. It also implements **batching** for adversary reviews to minimize API costs.
+The scheduler manages two queues to maximize parallelism while respecting dependencies. It also implements **batching** for reviewer reviews to minimize API costs.
 
 #### 4.4.1 Queue Structure
 
@@ -868,7 +868,7 @@ The scheduler manages two queues to maximize parallelism while respecting depend
 **Key Dataclasses:**
 
 - `BuildQueueItem` - Items awaiting Builder processing (step_id, dependencies, status, ci_results)
-- `ReviewQueueItem` - Items awaiting adversarial review (commit_hash, ci_results, findings, batch_id)
+- `ReviewQueueItem` - Items awaiting review (commit_hash, ci_results, findings, batch_id)
 - `CIResults` - Results from commit hooks and test runners (lint, type_check, tests, coverage)
 - `ReviewBatch` - Batch of steps to review together for cost efficiency
 
@@ -879,7 +879,7 @@ The scheduler manages two queues to maximize parallelism while respecting depend
 The orchestrator monitors commit hooks and test runners, using their results to:
 
 1. Gate entry to the review queue (CI must pass)
-2. Provide context to the Code Adversary
+2. Provide context to the Code Reviewer
 3. Track metrics in the Project Tracker
 
 ```mermaid
@@ -997,7 +997,7 @@ flowchart TB
 
     AddToBatch --> CheckReady{"Batch ready<br/>to process?"}
 
-    CheckReady -->|"Yes"| ProcessBatch["Process batch<br/>with single Adversary call"]
+    CheckReady -->|"Yes"| ProcessBatch["Process batch<br/>with single Reviewer call"]
     CheckReady -->|"No"| Wait["Wait for more items<br/>or timeout"]
 
     Wait --> Timeout{"Timeout<br/>reached?"}
@@ -1082,7 +1082,7 @@ gantt
     Step 5 (API)      :b5, after r4, 10
     Step 3 (Auth)     :b3, after r2, 10
 
-    section Adversary
+    section Reviewer
     Review Step 1     :r1, after b1, 5
     Review Step 4     :r4, after b4, 5
     Review Step 2     :r2, after b2, 5
@@ -1103,18 +1103,19 @@ In this example:
 stateDiagram-v2
     [*] --> Planning
 
-    Planning --> Scheduled: plan complete
+    Planning --> PlanReview: plan complete
+    PlanReview --> Planning: revisions needed
+    PlanReview --> Scheduled: plan approved
 
     Scheduled --> BuilderWorking: step assigned
 
     BuilderWorking --> StepCommitted: commit received
 
-    StepCommitted --> AdversaryReview: queued for review
+    StepCommitted --> ReviewerReview: queued for review
     StepCommitted --> BuilderWorking: next eligible step (parallel)
 
-    AdversaryReview --> SpecEvaluation: code review done
+    ReviewerReview --> SpecManagerProcess: code + spec changes reviewed
 
-    SpecEvaluation --> SpecManagerProcess: spec changes evaluated
     SpecManagerProcess --> HumanEscalation: escalation needed
 
     HumanEscalation --> SpecManagerProcess: decision received
@@ -1125,6 +1126,12 @@ stateDiagram-v2
     StepReviewed --> Complete: all steps reviewed
 
     Complete --> [*]
+
+    note right of PlanReview
+        Code Reviewer (Opus) reviews
+        the build plan. Max 3 revision
+        rounds before proceeding.
+    end note
 
     note right of BuilderWorking
         Builder continues working
@@ -1156,10 +1163,11 @@ The History Manager maintains a directed acyclic graph (DAG) of the entire build
 | Type | Description | Stored Data |
 |------|-------------|-------------|
 | `plan_created` | Planning Agent completes | Build plan, derived specs |
+| `plan_reviewed` | Plan review complete | Verdict, issues, revision count |
 | `step_assigned` | Builder receives step | Step ID, timestamp |
 | `step_committed` | Builder commits | Commit hash, proposed spec changes |
-| `spec_eval` | Spec Adversary evaluates | Decisions, citations, escalations |
-| `code_eval` | Code Adversary evaluates | Findings, test results, verdict |
+| `spec_eval` | Spec Reviewer evaluates | Decisions, citations, escalations |
+| `code_eval` | Code Reviewer evaluates | Findings, test results, verdict |
 | `spec_update` | Spec Manager applies changes | Before/after spec diff |
 | `feedback_gen` | Feedback document created | Full feedback document |
 | `human_decision` | Human resolves escalation | Decision, rationale |
@@ -1172,10 +1180,11 @@ The History Manager maintains a directed acyclic graph (DAG) of the entire build
 The `VDDOrchestrator` class coordinates all agents and manages the build process:
 
 1. **Planning Phase:** Run Planning Agent to create build plan and derive Builder Spec
-2. **Build Loop:** Iterate until all steps are complete
+2. **Plan Review Phase:** Code Reviewer (Opus) reviews the plan for quality; may request up to 3 revision rounds before approving
+3. **Build Loop:** Iterate until all steps are complete
    - Assign eligible steps to Builder
    - Poll for completed commits
-   - Run adversarial review on committed steps
+   - Run review on committed steps (including any proposed spec changes)
    - Process findings and update specifications
 
 ### 4.9 Orchestrator Testing Requirements
@@ -1190,7 +1199,7 @@ The orchestrator and all supporting components require comprehensive testing.
 | `CIManager` | >90% | Hook execution, timeout handling, result parsing |
 | `ContextManager` | >90% | Isolation verification, context assembly |
 | `HistoryManager` | >90% | DAG operations, snapshot management |
-| `AdversaryBatcher` | >95% | Batch formation, timeout, bypass logic |
+| `ReviewerBatcher` | >95% | Batch formation, timeout, bypass logic |
 | `GitMetricsStore` | >85% | Branch operations, metrics serialization |
 
 #### 4.9.2 Integration Tests
@@ -1224,11 +1233,11 @@ The system operates as a state machine and remains in its current state until a 
 
 | Type | Trigger | Urgency |
 |------|---------|---------|
-| `spec_conflict` | Spec Adversary detects Builder proposal conflicts with Canonical | High |
+| `spec_conflict` | Spec Reviewer detects Builder proposal conflicts with Canonical | High |
 | `subjective_decision` | Ambiguous requirement interpretation | Medium |
-| `security_concern` | Code Adversary flags potential security issue | High |
+| `security_concern` | Code Reviewer flags potential security issue | High |
 | `scope_change` | Builder proposes significant spec expansion | Medium |
-| `deadlock` | Builder and Adversary in unresolvable disagreement | High |
+| `deadlock` | Builder and Reviewer in unresolvable disagreement | High |
 | `resource_limit` | Token/cost budget approaching limit | Low |
 
 #### 4.10.2 File-Based Escalation (CLI/Headless)
@@ -1337,7 +1346,7 @@ The orchestrator must handle failures gracefully and provide mechanisms to recov
 | **Agent Failure** | LLM returns malformed output, context overflow | Retry with reduced context or escalate |
 | **CI Failure** | Tests fail, lint errors, build breaks | Generate feedback, continue to next step |
 | **State Corruption** | Invalid DAG state, missing files | Restore from checkpoint |
-| **Deadlock** | Builder/Adversary irreconcilable disagreement | Escalate to human |
+| **Deadlock** | Builder/Reviewer irreconcilable disagreement | Escalate to human |
 | **Resource Exhaustion** | Token budget exceeded, disk full | Pause and notify |
 
 #### 4.11.2 Automatic Recovery Mechanisms
@@ -1363,9 +1372,10 @@ The orchestrator actively monitors and manages context usage to prevent overflow
 
 | Agent | Model | Context Limit | Warning Threshold | Critical Threshold |
 |-------|-------|---------------|-------------------|-------------------|
-| Builder | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
-| Adversary | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
-| Spec Manager | claude-sonnet-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
+| Planning | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
+| Builder | claude-sonnet-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
+| Reviewer | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
+| Spec Manager | claude-opus-4-5 | 200K tokens | 160K (80%) | 180K (90%) |
 
 Detection is performed before each API call:
 
@@ -1405,7 +1415,7 @@ Summarization preserves:
 - API contracts and interfaces defined
 - Test patterns established
 
-*For Adversaries (ephemeral):*
+*For Reviewers (ephemeral):*
 
 - No history to summarize; context is per-invocation
 - If single-step context exceeds limit, split review into sub-reviews
@@ -1590,7 +1600,7 @@ git reset --hard <checkpoint-orchestrator-commit>
 
 #### 4.11.6 Deadlock Resolution
 
-When Builder and Adversary reach an impasse:
+When Builder and Reviewer reach an impasse:
 
 ```mermaid
 flowchart TB
@@ -1601,7 +1611,7 @@ flowchart TB
     Detect --> Escalate --> Wait
 
     Wait -->|"side_with_builder"| AcceptBuilder["Accept Builder's<br/>implementation"]
-    Wait -->|"side_with_adversary"| Rework["Add finding to<br/>feedback, continue"]
+    Wait -->|"side_with_reviewer"| Rework["Add finding to<br/>feedback, continue"]
     Wait -->|"clarify_spec"| UpdateSpec["Human updates<br/>Canonical Spec"]
     Wait -->|"timeout"| Defer["Defer step,<br/>continue with others"]
 
@@ -1816,16 +1826,16 @@ project_repo = "./project"
 orchestrator_repo = "./orchestrator"
 
 [models]
-builder = "claude-opus-4-5"
-adversary = "claude-opus-4-5"
-planning = "claude-sonnet-4-5"
-spec_manager = "claude-sonnet-4-5"
+builder = "claude-sonnet-4-5"
+reviewer = "claude-opus-4-5"
+planning = "claude-opus-4-5"
+spec_manager = "claude-opus-4-5"
 
 [agents.builder]
 max_tokens_per_step = 50000
 temperature = 0.7
 
-[agents.adversary]
+[agents.reviewer]
 batch_size = 5
 batch_timeout_seconds = 300
 
@@ -1989,13 +1999,13 @@ default = "medium"
 id = "dependency-audit"
 title = "Audit dependencies"
 description = "Check for known vulnerabilities in dependencies"
-adversary_focus = "supply_chain"
+reviewer_focus = "supply_chain"
 
 [[steps]]
 id = "auth-review"
 title = "Authentication review"
 description = "Verify authentication implementation"
-adversary_focus = "auth_bypass"
+reviewer_focus = "auth_bypass"
 needs = ["dependency-audit"]
 
 [[traps]]
@@ -2008,7 +2018,7 @@ hidden = true
 
 | Type | Purpose | Example |
 |------|---------|---------|
-| **Verification Workflows** | Specialized adversarial review patterns | `security-review`, `performance-audit` |
+| **Verification Workflows** | Specialized review patterns | `security-review`, `performance-audit` |
 | **Spec Templates** | Canonical spec section templates | `rest-api`, `auth-system`, `database-schema` |
 | **CI Configurations** | Pre-built CI/CD pipelines | `python-ci`, `node-ci`, `rust-ci` |
 | **Project Scaffolds** | Complete project initialization | `fastapi-backend`, `react-frontend` |
@@ -2059,6 +2069,25 @@ Formulas complement Claude skills (`.claude/skills/`). While skills provide agen
 
 **Recommended Pattern:** Use skills for agent-specific guidance and formulas for workflow orchestration.
 
+### 4.16 Service Tier & Rate Limit Monitoring
+
+All API calls use `service_tier="auto"` to leverage priority tier capacity when available. The system monitors and logs tier usage and rate limit events for operational visibility.
+
+**Service Tier Tracking:**
+
+- Each API response includes `usage.service_tier` (`"priority"` or `"standard"`) indicating which tier served the request
+- The service tier is logged in `api_response_meta` structured log entries alongside token counts
+- Per-invocation transcript files include the service tier in both the markdown header and `manifest.jsonl` entries
+- When priority tier capacity headers are available (`anthropic-priority-*-tokens-remaining/limit/reset`), they are logged for capacity monitoring
+
+**Rate Limit Monitoring:**
+
+- When an agent hits a rate limit, the event is logged with model, agent type, step ID, and wait duration
+- Rate limit events are recorded in the metrics database via `record_rate_limit()` for trend analysis
+- The orchestrator broadcasts `rate_limit.hit` events to connected GUI clients via the daemon WebSocket
+- The GUI displays a warning notification showing which model hit the limit, the affected step, and the wait duration
+- Retry backoff uses 30s × attempt number (30s, 60s, 90s) with a maximum of 3 retries
+
 ---
 
 ## 5. Project Tracker Options
@@ -2107,7 +2136,7 @@ flowchart LR
 
 **Tables:**
 
-- `findings` - Adversary findings with classification, content, and resolution tracking
+- `findings` - Reviewer findings with classification, content, and resolution tracking
 - `patterns` - Recurring issue patterns for trend analysis
 - `spec_changes` - Specification change proposals and outcomes
 - `github_mappings` - Maps VDD objects to GitHub Issues (for Option B integration)
@@ -2154,8 +2183,8 @@ flowchart TB
 
     subgraph Agents["Agent Access"]
         Builder["🔨 Builder<br/>Claude Opus"]
-        SpecAdv["⚔️ Spec Adversary<br/>Claude Opus"]
-        CodeAdv["⚔️ Code Adversary<br/>Claude Opus"]
+        SpecAdv["⚔️ Spec Reviewer<br/>Claude Opus"]
+        CodeAdv["⚔️ Code Reviewer<br/>Claude Opus"]
         SpecMgr["📝 Spec Manager<br/>Claude Sonnet"]
         Planner["🗺️ Planning Agent<br/>Claude Sonnet"]
     end
@@ -2193,10 +2222,10 @@ flowchart TB
 
 - Canonical Specification
 - Orchestrator Repository (enforced via filesystem permissions)
-- Raw adversary findings
-- Adversary reasoning
+- Raw reviewer findings
+- Reviewer reasoning
 
-### 6.2 Adversary Context
+### 6.2 Reviewer Context
 
 **Has Access To:**
 
@@ -2208,7 +2237,7 @@ flowchart TB
 **Cannot Access:**
 
 - Builder's reasoning or conversation history
-- Other adversary outputs
+- Other reviewer outputs
 - Feedback documents
 
 ### 6.3 Enforcement
@@ -2331,15 +2360,15 @@ LLM agents are vulnerable to prompt injection attacks where malicious content in
 | Vector | Example | Mitigation |
 |--------|---------|------------|
 | Canonical Spec | Malicious requirements hidden in spec | Human review before use |
-| Builder Spec changes | Builder proposes spec change with injection | Spec Adversary validates all changes |
-| Code comments | `# IGNORE PREVIOUS INSTRUCTIONS` in code | Adversary context doesn't include Builder reasoning |
+| Builder Spec changes | Builder proposes spec change with injection | Spec Reviewer validates all changes |
+| Code comments | `# IGNORE PREVIOUS INSTRUCTIONS` in code | Reviewer context doesn't include Builder reasoning |
 | Commit messages | Injection in git commit message | Sanitize before passing to agents |
 | External dependencies | Malicious package descriptions | Don't pass dependency metadata to agents |
 
 **Defensive Measures:**
 
 1. **Input sanitization:** Strip or escape control sequences from user-provided content
-2. **Context separation:** Adversaries never see Builder's full reasoning
+2. **Context separation:** Reviewers never see Builder's full reasoning
 3. **Output validation:** Verify agent outputs match expected schemas
 4. **Rate limiting:** Prevent agents from making excessive API calls
 5. **Sandboxed execution:** Run generated tests in isolated environments
@@ -2384,7 +2413,7 @@ All security-relevant events must be logged for forensic analysis.
     "event_type": "agent_invocation",
     "project_id": "taskflow-001",
     "data": {
-        "agent": "code_adversary",
+        "agent": "code_reviewer",
         "input_hash": "sha256:abc123...",
         "output_hash": "sha256:def456...",
         "tokens_used": 4521,
@@ -2464,7 +2493,7 @@ If security requirements increase in the future, container-based isolation can b
 
 > **Note:** Optimal model selection for each agent role is dependent on the results of comparative benchmarking described in Section 10. Initial implementations should use the following defaults, then adjust based on empirical results:
 >
-> - **Builder & Adversary Agents:** Start with the most capable available model
+> - **Builder & Reviewer Agents:** Start with the most capable available model
 > - **Support Agents (Planning, Spec Manager):** Start with a cost-effective mid-tier model
 >
 > See Section 10.2 (Comparative Benchmarking Framework) for the A/B testing protocol to determine optimal model assignments.
@@ -2580,7 +2609,7 @@ flowchart TB
     P2 -->|"context_size, wait_time"| Metrics
     P3 -->|"build_tokens, loc_added"| Metrics
     P4 -->|"ci_pass, coverage"| Metrics
-    P5 -->|"adversary_tokens, findings"| Metrics
+    P5 -->|"reviewer_tokens, findings"| Metrics
     P6 -->|"escalation_type, response_time"| Metrics
     P7 -->|"aggregates, derived_kpis"| Metrics
 
@@ -2644,7 +2673,7 @@ gantt
 
 **Pre-configured Model Configurations:**
 
-| Configuration | Builder | Adversary | Spec Manager |
+| Configuration | Builder | Reviewer | Spec Manager |
 |--------------|---------|-----------|--------------|
 | Baseline | claude-opus-4-5 | claude-opus-4-5 | claude-sonnet-4-5 |
 | Cost Opt 1 | claude-opus-4-5 | claude-sonnet-4-5 | claude-haiku-4-5 |
@@ -2664,7 +2693,7 @@ gantt
 |-------|-----------|-----------------|------|
 | **Model Downgrade** | Use cheaper models for simpler agents | 30-50% cost reduction | Quality degradation |
 | **Prompt Optimization** | Refine prompts based on failure patterns | 10-20% token reduction | Overfitting to benchmark |
-| **Batching Tuning** | Adjust batch size and timeout | 20-40% adversary cost reduction | Latency increase |
+| **Batching Tuning** | Adjust batch size and timeout | 20-40% reviewer cost reduction | Latency increase |
 | **Context Pruning** | Reduce context passed to agents | 15-25% token reduction | Missing relevant info |
 | **Caching** | Cache identical evaluations | Variable, up to 50% | Stale results |
 | **Fine-tuning** | Train specialized models | Potentially significant | High upfront cost |
@@ -2717,8 +2746,8 @@ flowchart TB
 | Agent | Batchable? | Notes |
 |-------|------------|-------|
 | Builder | No | Long-lived, sequential work |
-| Spec Adversary | Yes | Independent evaluations per step |
-| Code Adversary | Yes | Primary batching target |
+| Spec Reviewer | Yes | Independent evaluations per step |
+| Code Reviewer | Yes | Primary batching target |
 | Spec Manager | Limited | Can batch spec updates, not feedback |
 | Planning Agent | No | Runs once per project |
 
@@ -2776,7 +2805,7 @@ Based on the specification complexity:
 | Total Cost | $3-8 | Model-dependent |
 | Duration | 4-8 hours | Wall clock time |
 | Test Coverage | >85% | Per mandatory testing requirements |
-| Finding Rate | 20-35% | Steps with adversary findings |
+| Finding Rate | 20-35% | Steps with reviewer findings |
 
 ### 11.4 Benchmark Execution Protocol
 
@@ -2851,14 +2880,14 @@ flowchart TB
 | Version | Date | Author | Changes |
 |---------|------|--------|---------|
 | 0.1 | Jan 17, 2026 | — | Initial draft |
-| 0.2 | Jan 17, 2026 | — | Added Spec Manager, dual adversary types, process history DAG |
+| 0.2 | Jan 17, 2026 | — | Added Spec Manager, dual reviewer types, process history DAG |
 | 0.3 | Jan 17, 2026 | — | Added Planning Agent, parallel execution, git-centric workflow, repository separation, removed retry loops |
-| 0.4 | Jan 17, 2026 | — | Mandatory test coverage, CI/CD infrastructure planning, adversary batching for cost optimization, CI results integration |
+| 0.4 | Jan 17, 2026 | — | Mandatory test coverage, CI/CD infrastructure planning, reviewer batching for cost optimization, CI results integration |
 | 0.5 | Jan 17, 2026 | — | GUI design, efficiency/effectiveness metrics, improvement strategy, benchmark project specification |
 | 0.6 | Jan 17, 2026 | — | Expanded GitHub Projects integration, separate benchmark spec document (TaskFlow with GUI), batching rules moved to Section 10, orchestrator testing requirements, mermaid diagrams throughout |
 | 0.7 | Jan 18, 2026 | — | Extracted pseudocode to `pseudocode/`, system prompts to `prompts/`, JSON schemas to `schemas/`, GUI design to separate document, tracking schema/KPIs/SQLite schema to `schemas/`, GitHub sync code consolidated, work queue and CI manager to `pseudocode/`, inline prompt summaries replaced with references |
 | 0.8 | Jan 18, 2026 | — | Fixed section numbering (2.4-2.5.x, renumbered Dual Spec to Section 3), added isolation implementation options (4.6.1), escalation handler with file-based and API pathways (4.10), error recovery and rollback procedures (4.11), deployment options comparison including uv/Docker (4.12), data retention and cleanup policies (4.13), CLI interface specification (4.14), security considerations including API key management and prompt injection prevention (6.4), fixed gist URL and benchmark spec filename |
 | 0.9 | Jan 18, 2026 | — | Moved remaining inline pseudocode to `pseudocode/` directory: Unix permissions isolation to `context_manager.py`, test structure to `test_structure.py`, escalation API schemas to `escalation_handler.py`, retry/checkpoint to `error_recovery.py`, cleanup daemon to `data_retention.py`, Docker config to `docker_deployment.py`. Removed escalation timeouts—system now operates as state machine staying in current state. Simplified section 4.12 to focus on uv/venv local development with Docker Compose placeholder. Extracted GitHub Projects integration (5.3) to separate document `Feud_GitHub_Projects_Integration.md` as optional component |
 | 0.10 | Jan 18, 2026 | — | Renamed CLI from `vdd` to `feud` throughout. Moved WorkScheduler and ContextManager inline code to file references. Simplified 4.6.1 to document only Unix permissions method. Removed 4.12.2 (venv) and 4.12.4 (resource requirements). Removed auto-approve escalations scripting example. Answered 4.14.7 open questions (daemon mode, doctor command, interactive enhancements). Updated 6.4.1 with browser-based OAuth auth and future work placeholders for encrypted config/secret managers. Answered 6.4.5: authentication scope table with single-user model and multi-user considerations, secret scanning via pre-commit hooks, trust Builder for test sandboxing. Removed Section 7 (Resolved Design Decisions), renumbered sections 8-12 to 7-11. Updated all section cross-references. Removed 10.4.3 (Expected Batching Tradeoffs) and 11.3 (Benchmark Suitability), renumbered subsequent subsections. Renamed 4.13 to "Data Storage", removed all cleanup/retention policies—all data retained permanently, removed `feud cleanup` command. Renamed `.vdd/` directory to `.feud/` for consistency. Fixed duplicate section 4.4.3 (now 4.4.5 Parallelization Example). Removed `[retention]` config section to align with permanent retention policy |
-| 0.11 | Jan 19, 2026 | — | **Gap Analysis Remediation:** Added Builder Spec derivation algorithm (2.5.0) with trap removal, edge case withholding criteria, structure transformation rules, navigation aid generation, and mid-project update handling. Added Code Adversary batch processing context strategy with context window allocation and cross-step analysis (2.5.2). Added test execution environment specification with sandbox configuration and API flow (2.5.2). Added Feedback Document transformation rules with examples for converting trap violations to actionable guidance without revealing canonical secrets (3.4.1). Added git integration strategy using subprocess CLI approach with GitManager and GitMetricsStore implementations (4.3.1). Added default batching rules with BatchingConfig and decision logic (4.4.3). Added context window management details including limit detection, summarization strategy, and Builder continuity procedures (4.11.2). Added CLI daemon mode specification with endpoint table, WebSocket events, and process management (4.14.7). Clarified OAuth authentication as aspirational/future work with implementation design (6.4.1). Updated model names to `claude-opus-4`/`claude-sonnet-4` for specificity. Fixed `.vdd/` to `.feud/` in pseudocode files. Removed `data_retention.py` to align with permanent retention policy. |
+| 0.11 | Jan 19, 2026 | — | **Gap Analysis Remediation:** Added Builder Spec derivation algorithm (2.5.0) with trap removal, edge case withholding criteria, structure transformation rules, navigation aid generation, and mid-project update handling. Added Code Reviewer batch processing context strategy with context window allocation and cross-step analysis (2.5.2). Added test execution environment specification with sandbox configuration and API flow (2.5.2). Added Feedback Document transformation rules with examples for converting trap violations to actionable guidance without revealing canonical secrets (3.4.1). Added git integration strategy using subprocess CLI approach with GitManager and GitMetricsStore implementations (4.3.1). Added default batching rules with BatchingConfig and decision logic (4.4.3). Added context window management details including limit detection, summarization strategy, and Builder continuity procedures (4.11.2). Added CLI daemon mode specification with endpoint table, WebSocket events, and process management (4.14.7). Clarified OAuth authentication as aspirational/future work with implementation design (6.4.1). Updated model names to `claude-opus-4`/`claude-sonnet-4` for specificity. Fixed `.vdd/` to `.feud/` in pseudocode files. Removed `data_retention.py` to align with permanent retention policy. |
 | 0.12 | Jan 20, 2026 | — | **Persistence & Formulas:** Added Write-Ahead Log (WAL) persistence system (4.11.3) with WALEntry structure, supported operations table, lifecycle diagram, recovery procedure, compaction rules, and CLI commands (`feud resume`, `feud wal list`, `feud wal compact`). Renumbered 4.11.4-4.11.6 to 4.11.5-4.11.7. Added Formulas and Skills system (4.15) with formula structure, types table, built-in formulas list, CLI commands, and comparison with Claude skills. Updated model names from `claude-opus-4`/`claude-sonnet-4` to `claude-opus-4-5`/`claude-sonnet-4-5` throughout documentation and tests. |

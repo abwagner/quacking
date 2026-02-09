@@ -224,6 +224,34 @@ class TestAsyncClientEvents:
         # ok_handler still ran despite bad_handler crashing
         assert len(ok_received) == 1
 
+    async def test_rate_limit_event_dispatch(self):
+        """Test that rate_limit.hit events are dispatched to handlers."""
+        client = AsyncFeudDaemonClient()
+        received = []
+
+        def handler(event):
+            received.append(event)
+
+        client.on_event(handler)
+
+        event = {
+            "type": "event",
+            "event": "rate_limit.hit",
+            "data": {
+                "agent_type": "builder",
+                "model": "claude-sonnet-4-5",
+                "attempt": 1,
+                "wait_seconds": 30,
+                "step_id": "step-1",
+            },
+        }
+        await client._dispatch_event(event)
+
+        assert len(received) == 1
+        assert received[0]["event"] == "rate_limit.hit"
+        assert received[0]["data"]["model"] == "claude-sonnet-4-5"
+        assert received[0]["data"]["wait_seconds"] == 30
+
 
 class TestAsyncClientControl:
     """Tests for control methods."""

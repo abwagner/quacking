@@ -837,3 +837,117 @@ class TestSuggestFormulas:
 
         # Should not auto-select due to low confidence
         assert formula is None
+
+
+class TestRevisePlan:
+    """Tests for revise_plan method."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("feud.agents.base.anthropic.AsyncAnthropic"):
+            yield PlanningAgent(model="test-model")
+
+    @pytest.fixture
+    def plan_result(self):
+        build_plan = BuildPlan(
+            project_id="test-project",
+            created_at=datetime.now(),
+            components=[],
+            steps=[
+                BuildStep(
+                    step_id="step-1",
+                    component="api",
+                    description="Create API",
+                    requirements=["REQ-001"],
+                    dependencies=[],
+                ),
+            ],
+        )
+        ci_config = CIConfig(
+            pre_commit_hooks=[],
+            post_commit_runners=[],
+            coverage_requirements=CoverageRequirements(),
+        )
+        return PlanningResult(
+            build_plan=build_plan,
+            ci_config=ci_config,
+            builder_spec="# Builder Spec",
+            metrics=AgentMetrics(agent_type="planning", model="test"),
+        )
+
+    @pytest.mark.asyncio
+    async def test_revise_plan_success(self, agent, plan_result):
+        """Test that revise_plan returns an updated PlanningResult."""
+        mock_response = json.dumps(
+            {
+                "build_plan": {
+                    "project_id": "test-project",
+                    "components": [],
+                    "steps": [
+                        {
+                            "step_id": "step-1",
+                            "component": "api",
+                            "description": "Create API (revised)",
+                            "requirements": ["REQ-001"],
+                            "dependencies": [],
+                        },
+                        {
+                            "step_id": "step-2",
+                            "component": "api",
+                            "description": "Add validation",
+                            "requirements": ["REQ-002"],
+                            "dependencies": ["step-1"],
+                        },
+                    ],
+                },
+                "ci_config": {
+                    "pre_commit_hooks": [],
+                    "post_commit_runners": [],
+                    "coverage_requirements": {},
+                },
+                "builder_spec": "# Revised Builder Spec",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="planning", model="test"))
+        )
+
+        result = await agent.revise_plan(
+            plan_result,
+            issues=["Step 1 is too large", "Missing validation step"],
+            canonical_spec="# Canonical Spec",
+        )
+
+        assert isinstance(result, PlanningResult)
+        assert len(result.build_plan.steps) == 2
+        assert result.build_plan.steps[0].description == "Create API (revised)"
+        assert result.builder_spec == "# Revised Builder Spec"
+
+    @pytest.mark.asyncio
+    async def test_revise_plan_includes_issues_in_prompt(self, agent, plan_result):
+        """Test that review feedback is included in the prompt."""
+        mock_response = json.dumps(
+            {
+                "build_plan": {"project_id": "test", "components": [], "steps": []},
+                "ci_config": {
+                    "pre_commit_hooks": [],
+                    "post_commit_runners": [],
+                    "coverage_requirements": {},
+                },
+                "builder_spec": "",
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="planning", model="test"))
+        )
+
+        await agent.revise_plan(
+            plan_result,
+            issues=["Too many steps", "Missing CI config"],
+            canonical_spec="# Spec",
+        )
+
+        # Verify the prompt contained the issues
+        call_args = agent.invoke.call_args[0][0]
+        assert "Too many steps" in call_args
+        assert "Missing CI config" in call_args

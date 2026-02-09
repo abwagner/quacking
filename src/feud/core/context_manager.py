@@ -25,12 +25,12 @@ from feud.core.models import (
     BuilderContext,
     BuildStep,
     CIResults,
-    CodeAdversaryContext,
-    CodeAdversaryOutput,
-    SpecAdversaryContext,
-    SpecAdversaryOutput,
+    CodeReviewerContext,
+    CodeReviewerOutput,
     SpecChangeProposal,
     SpecManagerContext,
+    SpecReviewerContext,
+    SpecReviewerOutput,
 )
 
 
@@ -367,7 +367,7 @@ class ContextManager:
         Read the canonical specification with caching.
 
         The canonical spec is cached because it's read many times per project
-        (by Code Adversary, Spec Adversary, Spec Manager) but changes rarely.
+        (by Code Reviewer, Spec Reviewer, Spec Manager) but changes rarely.
         """
         path = self._canonical_spec_path()
         if not path.exists():
@@ -499,7 +499,7 @@ class ContextManager:
         Builder CANNOT see:
         - Canonical Specification
         - Orchestrator Repository
-        - Raw adversary findings
+        - Raw reviewer findings
         """
         return BuilderContext(
             specification=self.read_builder_spec(),
@@ -509,46 +509,46 @@ class ContextManager:
             previous_steps_summary=previous_steps_summary,
         )
 
-    def get_spec_adversary_context(
+    def get_spec_reviewer_context(
         self,
         proposed_changes: list[SpecChangeProposal],
         step_id: str,
-    ) -> SpecAdversaryContext:
+    ) -> SpecReviewerContext:
         """
-        Assemble context for the Specification Adversary.
+        Assemble context for the Specification Reviewer.
 
-        Spec Adversary sees:
+        Spec Reviewer sees:
         - Canonical Specification (read-only)
         - Builder Specification (read-only, for drift detection)
         - Proposed spec changes
 
-        Spec Adversary CANNOT see:
+        Spec Reviewer CANNOT see:
         - Builder's reasoning or conversation history
         """
-        return SpecAdversaryContext(
+        return SpecReviewerContext(
             canonical_spec=self.read_canonical_spec(),
             builder_spec=self.read_builder_spec(),
             proposed_changes=proposed_changes,
             step_id=step_id,
         )
 
-    def get_code_adversary_context(
+    def get_code_reviewer_context(
         self,
         commit_hash: str,
         ci_results: CIResults,
         step_id: str,
         base_commit: str | None = None,
-    ) -> CodeAdversaryContext:
+    ) -> CodeReviewerContext:
         """
-        Assemble context for the Code Adversary.
+        Assemble context for the Code Reviewer.
 
-        Code Adversary sees:
+        Code Reviewer sees:
         - Canonical Specification (read-only)
         - Builder Specification (read-only, for drift detection)
         - Code diff at commit
         - CI/CD results
 
-        Code Adversary CANNOT see:
+        Code Reviewer CANNOT see:
         - Builder's reasoning or conversation history
         """
         # Determine base commit for diff
@@ -558,7 +558,7 @@ class ContextManager:
 
         code_diff = self.get_code_diff(base_commit, commit_hash)
 
-        return CodeAdversaryContext(
+        return CodeReviewerContext(
             canonical_spec=self.read_canonical_spec(),
             builder_spec=self.read_builder_spec(),
             code_diff=code_diff,
@@ -569,8 +569,8 @@ class ContextManager:
 
     def get_spec_manager_context(
         self,
-        spec_eval: SpecAdversaryOutput | None,
-        code_eval: CodeAdversaryOutput,
+        spec_eval: SpecReviewerOutput | None,
+        code_eval: CodeReviewerOutput,
         step_id: str,
     ) -> SpecManagerContext:
         """
@@ -579,7 +579,7 @@ class ContextManager:
         Spec Manager sees:
         - Canonical Specification (read-only)
         - Builder Specification (read/write)
-        - Adversary evaluations
+        - Reviewer evaluations
         """
         return SpecManagerContext(
             canonical_spec=self.read_canonical_spec(),
@@ -591,10 +591,10 @@ class ContextManager:
 
     def get_batch_context(
         self,
-        contexts: list[CodeAdversaryContext],
-    ) -> CodeAdversaryContext:
+        contexts: list[CodeReviewerContext],
+    ) -> CodeReviewerContext:
         """
-        Combine multiple contexts for batch adversary review.
+        Combine multiple contexts for batch reviewer review.
 
         The batch context shares the canonical spec and includes
         per-step sections for code diff and CI results.
@@ -614,7 +614,7 @@ class ContextManager:
             combined_diff_parts.append(f"{'=' * 60}\n")
             combined_diff_parts.append(ctx.code_diff)
 
-        return CodeAdversaryContext(
+        return CodeReviewerContext(
             canonical_spec=base.canonical_spec,
             builder_spec=base.builder_spec,
             code_diff="\n".join(combined_diff_parts),

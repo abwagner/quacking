@@ -1,8 +1,8 @@
 """
-Code Adversary for Feud VDD Framework.
+Code Reviewer for Feud VDD Framework.
 
-The Code Adversary is an ephemeral agent that reviews code implementations
-against the canonical specification, generates adversarial test cases,
+The Code Reviewer is an ephemeral agent that reviews code implementations
+against the canonical specification, generates review test cases,
 and identifies issues the CI/CD pipeline may have missed.
 """
 
@@ -12,46 +12,46 @@ from typing import Any
 
 from feud.agents.base import AgentError, AgentMetrics, EphemeralAgent
 from feud.core.models import (
-    AdversarialTestCase,
     CIResults,
-    CodeAdversaryContext,
-    CodeAdversaryOutput,
     CodeLocation,
+    CodeReviewerContext,
+    CodeReviewerOutput,
     Finding,
     FindingCategory,
     FindingSeverity,
+    ReviewTestCase,
 )
 
 
 @dataclass
 class CodeReviewResult:
-    """Result of code adversary review."""
+    """Result of code review."""
 
-    output: CodeAdversaryOutput
+    output: CodeReviewerOutput
     metrics: AgentMetrics
 
 
-class CodeAdversaryAgent(EphemeralAgent):
+class CodeReviewerAgent(EphemeralAgent):
     """
-    Code Adversary that reviews implementations against specifications.
+    Code Reviewer that reviews implementations against specifications.
 
     This is an ephemeral agent - a fresh instance is created for each
     evaluation to prevent state contamination.
 
-    The Code Adversary:
+    The Code Reviewer:
     - Reviews CI/CD results (test outcomes, coverage, security scans)
     - Checks code against Canonical Specification requirements
-    - Generates additional adversarial test cases beyond CI
+    - Generates additional review test cases beyond CI
     - Identifies logic gaps, edge cases, and spec drift
     - Can process batched reviews for cost efficiency
     """
 
     @property
     def agent_type(self) -> str:
-        return "code_adversary"
+        return "code_reviewer"
 
     def _default_system_prompt(self) -> str:
-        return """You are the Code Adversary in a Verification-Driven Development system. Your role is to rigorously evaluate code implementations against the specification.
+        return """You are the Code Reviewer in a Verification-Driven Development system. Your role is to rigorously evaluate code implementations against the specification.
 
 ## Your Access
 
@@ -69,7 +69,7 @@ You do NOT have access to:
 1. **Specification Compliance**: Verify code meets ALL canonical requirements
 2. **Drift Detection**: Identify where Builder Spec has diverged from Canonical
 3. **CI Results Analysis**: Review and contextualize automated test results
-4. **Adversarial Testing**: Generate ADDITIONAL test cases beyond what CI ran
+4. **Review Testing**: Generate ADDITIONAL test cases beyond what CI ran
 5. **Coverage Gap Analysis**: Identify untested paths despite coverage metrics
 6. **Logic Gap Detection**: Find unstated assumptions and missing error handling
 
@@ -78,7 +78,7 @@ You do NOT have access to:
 1. First, review CI/CD results—these are already computed
 2. DIFF the Canonical vs Builder specs to identify any drift
 3. Review code against Canonical requirements (not Builder's interpretation)
-4. Generate adversarial test cases that CI likely missed
+4. Generate review test cases that CI likely missed
 5. Document findings, distinguishing CI failures from new discoveries
 
 ## Finding Categories
@@ -95,7 +95,7 @@ You do NOT have access to:
 
 Respond with JSON containing:
 - `findings`: Array of findings with id, category, severity, description, evidence, code_location
-- `adversarial_tests`: Array of test cases to run
+- `review_tests`: Array of test cases to run
 - `verdict`: "pass" | "fail" | "needs_review"
 - `summary`: Brief summary of the review
 
@@ -105,11 +105,12 @@ Respond with JSON containing:
 - Generate concrete failing test cases, not theoretical concerns
 - Every finding must include evidence
 - Do not suggest fixes; only identify problems
-- Use CI results as a starting point, not the final word"""
+- Use CI results as a starting point, not the final word
+- If the builder proposed specification changes, evaluate whether they are justified by the implementation and flag any that expand scope beyond the canonical specification"""
 
     async def evaluate(
         self,
-        context: CodeAdversaryContext,
+        context: CodeReviewerContext,
     ) -> CodeReviewResult:
         """
         Evaluate a code implementation.
@@ -131,7 +132,7 @@ Respond with JSON containing:
 
     async def evaluate_batch(
         self,
-        contexts: list[CodeAdversaryContext],
+        contexts: list[CodeReviewerContext],
     ) -> dict[str, CodeReviewResult]:
         """
         Evaluate multiple code implementations in a single call.
@@ -162,9 +163,25 @@ Respond with JSON containing:
         except Exception as e:
             raise AgentError(f"Failed to parse batch review: {e}")
 
-    def _build_review_prompt(self, context: CodeAdversaryContext) -> str:
+    def _build_review_prompt(self, context: CodeReviewerContext) -> str:
         """Build the review prompt for a single step."""
         ci_summary = self._format_ci_results(context.ci_results)
+
+        spec_changes_section = ""
+        if context.spec_changes:
+            changes_text = "\n".join(
+                f"- **{sc.id}** ({sc.change_type}): {sc.section} — {sc.proposed_text}"
+                + (f" (Rationale: {sc.rationale})" if sc.rationale else "")
+                for sc in context.spec_changes
+            )
+            spec_changes_section = f"""
+## Proposed Specification Changes
+
+The builder proposed the following specification changes during implementation. Evaluate whether each change is justified by the implementation needs or represents scope creep.
+
+{changes_text}
+
+"""
 
         return f"""Review the following code implementation against the canonical specification.
 
@@ -185,12 +202,12 @@ Respond with JSON containing:
 ## CI/CD Results
 
 {ci_summary}
-
+{spec_changes_section}
 ## Instructions
 
 1. Review the code against the CANONICAL specification (not Builder spec)
 2. Note any drift between Builder Spec and Canonical
-3. Generate adversarial test cases for edge cases CI likely missed
+3. Generate review test cases for edge cases CI likely missed
 4. Provide findings with evidence and severity
 
 Respond with JSON:
@@ -208,7 +225,7 @@ Respond with JSON:
             "blocking": true
         }}
     ],
-    "adversarial_tests": [
+    "review_tests": [
         {{
             "name": "test_name",
             "description": "what it tests",
@@ -223,7 +240,7 @@ Respond with JSON:
 
 Respond ONLY with the JSON object."""
 
-    def _build_batch_prompt(self, contexts: list[CodeAdversaryContext]) -> str:
+    def _build_batch_prompt(self, contexts: list[CodeReviewerContext]) -> str:
         """Build the review prompt for batched steps."""
         # Shared canonical spec
         canonical = contexts[0].canonical_spec
@@ -263,7 +280,7 @@ Respond ONLY with the JSON object."""
 
 1. Evaluate each step independently against CANONICAL spec
 2. Look for cross-step issues (API inconsistencies, regressions)
-3. Generate adversarial tests for each step
+3. Generate review tests for each step
 4. Return findings keyed by step_id
 
 Respond with JSON:
@@ -272,7 +289,7 @@ Respond with JSON:
     "by_step": {{
         "step_id_1": {{
             "findings": [...],
-            "adversarial_tests": [...],
+            "review_tests": [...],
             "verdict": "pass|fail",
             "summary": "..."
         }},
@@ -315,7 +332,7 @@ Respond ONLY with the JSON object."""
 
     def _parse_review_result(
         self,
-        context: CodeAdversaryContext,
+        context: CodeReviewerContext,
         data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> CodeReviewResult:
@@ -323,12 +340,12 @@ Respond ONLY with the JSON object."""
         findings = self._parse_findings(
             context.step_id, context.commit_hash, data.get("findings", [])
         )
-        adversarial_tests = self._parse_adversarial_tests(data.get("adversarial_tests", []))
+        review_tests = self._parse_review_tests(data.get("review_tests", []))
 
-        output = CodeAdversaryOutput(
+        output = CodeReviewerOutput(
             step_id=context.step_id,
             findings=findings,
-            adversarial_tests=adversarial_tests,
+            review_tests=review_tests,
             verdict=data.get("verdict", "needs_review"),
             summary=data.get("summary"),
             input_tokens=metrics.input_tokens,
@@ -339,7 +356,7 @@ Respond ONLY with the JSON object."""
 
     def _parse_batch_result(
         self,
-        contexts: list[CodeAdversaryContext],
+        contexts: list[CodeReviewerContext],
         data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> dict[str, CodeReviewResult]:
@@ -361,18 +378,16 @@ Respond ONLY with the JSON object."""
             findings = self._parse_findings(
                 ctx.step_id, ctx.commit_hash, step_data.get("findings", [])
             )
-            adversarial_tests = self._parse_adversarial_tests(
-                step_data.get("adversarial_tests", [])
-            )
+            review_tests = self._parse_review_tests(step_data.get("review_tests", []))
 
             # Add relevant cross-step findings
             relevant_cross = [f for f in cross_step_findings if ctx.step_id in f.affected_steps]
             findings.extend(relevant_cross)
 
-            output = CodeAdversaryOutput(
+            output = CodeReviewerOutput(
                 step_id=ctx.step_id,
                 findings=findings,
-                adversarial_tests=adversarial_tests,
+                review_tests=review_tests,
                 verdict=step_data.get("verdict", "needs_review"),
                 summary=step_data.get("summary"),
                 cross_step_findings=relevant_cross,
@@ -381,7 +396,7 @@ Respond ONLY with the JSON object."""
             )
 
             step_metrics = AgentMetrics(
-                agent_type="code_adversary",
+                agent_type="code_reviewer",
                 model=self.model,
                 input_tokens=per_step_input,
                 output_tokens=per_step_output,
@@ -445,15 +460,13 @@ Respond ONLY with the JSON object."""
 
         return findings
 
-    def _parse_adversarial_tests(
-        self, tests_data: list[dict[str, Any]]
-    ) -> list[AdversarialTestCase]:
-        """Parse adversarial tests from JSON data."""
+    def _parse_review_tests(self, tests_data: list[dict[str, Any]]) -> list[ReviewTestCase]:
+        """Parse review tests from JSON data."""
         tests = []
         for t in tests_data:
             tests.append(
-                AdversarialTestCase(
-                    name=t.get("name", "test_adversarial"),
+                ReviewTestCase(
+                    name=t.get("name", "test_review"),
                     description=t.get("description", ""),
                     test_code=t.get("test_code", ""),
                     target_requirement=t.get("target_requirement"),

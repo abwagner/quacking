@@ -1,11 +1,11 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "VDD Adversary Outputs",
-  "description": "Output schemas for Specification and Code Adversary agents",
+  "title": "VDD Reviewer Outputs",
+  "description": "Output schemas for Specification and Code Reviewer agents",
   "definitions": {
-    "spec_adversary_output": {
+    "spec_reviewer_output": {
       "type": "object",
-      "description": "Output from Specification Adversary evaluation",
+      "description": "Output from Specification Reviewer evaluation",
       "properties": {
         "evaluations": {
           "type": "array",
@@ -50,9 +50,9 @@
       },
       "required": ["evaluations", "summary"]
     },
-    "code_adversary_output": {
+    "code_reviewer_output": {
       "type": "object",
-      "description": "Output from Code Adversary evaluation",
+      "description": "Output from Code Reviewer evaluation",
       "properties": {
         "spec_drift": {
           "type": "array",
@@ -124,14 +124,14 @@
               },
               "source": {
                 "type": "string",
-                "enum": ["ci_result", "adversarial_test", "code_review"],
+                "enum": ["ci_result", "review_test", "code_review"],
                 "description": "How this finding was discovered"
               }
             },
             "required": ["category", "severity", "location", "description", "blocking", "source"]
           }
         },
-        "adversarial_tests": {
+        "review_tests": {
           "type": "object",
           "properties": {
             "generated": {
@@ -164,7 +164,7 @@
           "description": "Number of blocking findings"
         }
       },
-      "required": ["spec_drift", "ci_analysis", "code_findings", "adversarial_tests", "overall_verdict", "blocking_count"]
+      "required": ["spec_drift", "ci_analysis", "code_findings", "review_tests", "overall_verdict", "blocking_count"]
     },
     "batch_output": {
       "type": "object",
@@ -176,9 +176,9 @@
         },
         "step_evaluations": {
           "type": "object",
-          "description": "Map of step_id to code_adversary_output",
+          "description": "Map of step_id to code_reviewer_output",
           "additionalProperties": {
-            "$ref": "#/definitions/code_adversary_output"
+            "$ref": "#/definitions/code_reviewer_output"
           }
         },
         "cross_step_findings": {
@@ -205,7 +205,7 @@
     }
   },
   "examples": {
-    "spec_adversary": {
+    "spec_reviewer": {
       "evaluations": [
         {
           "change_id": "sc-001",
@@ -220,7 +220,7 @@
         "escalated": 0
       }
     },
-    "code_adversary": {
+    "code_reviewer": {
       "spec_drift": [],
       "ci_analysis": {
         "tests_passed": 45,
@@ -237,10 +237,10 @@
           "description": "Empty password string not handled",
           "evidence": "Function accepts empty string without validation",
           "blocking": true,
-          "source": "adversarial_test"
+          "source": "review_test"
         }
       ],
-      "adversarial_tests": {
+      "review_tests": {
         "generated": [
           {
             "name": "test_empty_password_rejected",

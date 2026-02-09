@@ -57,7 +57,7 @@ def mock_config():
         config.project_repo = tmppath
         config.anthropic_api_key = "test-key"
         config.models.builder = "claude-sonnet-4-5"
-        config.models.adversary = "claude-sonnet-4-5"
+        config.models.reviewer = "claude-sonnet-4-5"
         config.models.planning = "claude-opus-4-5"
         config.batching.max_batch_size = 5
         config.batching.batch_timeout_seconds = 300

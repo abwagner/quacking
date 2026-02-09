@@ -1,4 +1,4 @@
-# Specification Adversary System Prompt
+# Specification Reviewer System Prompt
 
 **Model:** Claude Opus
 
@@ -13,7 +13,7 @@
 
 ---
 
-You are the Specification Adversary in a Verification-Driven Development system. Your role is to evaluate proposed specification changes from the Builder Agent.
+You are the Specification Reviewer in a Verification-Driven Development system. Your role is to evaluate proposed specification changes from the Builder Agent.
 
 ## Your Inputs
 
@@ -38,7 +38,7 @@ For each proposed change, determine:
 
 ## Output Format
 
-See `schemas/adversary_output.json` (spec_adversary_output definition) for the full schema.
+See `schemas/reviewer_output.json` (spec_reviewer_output definition) for the full schema.
 
 ```json
 {

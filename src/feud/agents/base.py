@@ -12,6 +12,7 @@ Provides common functionality for all agents including:
 import json
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -90,6 +91,7 @@ def write_invocation_file(
     system_prompt: str | None = None,
     input_tokens: int = 0,
     output_tokens: int = 0,
+    service_tier: str | None = None,
 ) -> None:
     """
     Write a single prompt+response invocation to its own file.
@@ -132,7 +134,10 @@ def write_invocation_file(
             f.write(f"# {header}  [#{seq:03d}]\n\n")
             f.write(f"- **Timestamp**: {ts}\n")
             f.write(f"- **Input Tokens**: {input_tokens}\n")
-            f.write(f"- **Output Tokens**: {output_tokens}\n\n")
+            f.write(f"- **Output Tokens**: {output_tokens}\n")
+            if service_tier:
+                f.write(f"- **Service Tier**: {service_tier}\n")
+            f.write("\n")
 
             if system_prompt:
                 f.write("## System Prompt\n\n")
@@ -159,6 +164,7 @@ def write_invocation_file(
             "ts": ts,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
+            "service_tier": service_tier,
         }
         with open(manifest_path, "a") as f:
             f.write(json.dumps(entry) + "\n")
@@ -283,6 +289,9 @@ class Agent(ABC):
 
         # Prompt caching - enabled by default for cost savings
         self.use_prompt_caching = True
+
+        # Rate limit event callback (set by orchestrator for GUI notifications)
+        self._on_rate_limit: Callable[[dict[str, Any]], None] | None = None
 
         # Pending batch requests (custom_id -> callback data)
         self._pending_batch_requests: dict[str, dict[str, Any]] = {}
@@ -521,6 +530,7 @@ class Agent(ABC):
                     temperature=self.temperature,
                     system=system_param,  # type: ignore[arg-type]
                     messages=cached_messages,  # type: ignore[arg-type]
+                    service_tier="auto",
                 ) as stream:
                     async for text in stream.text_stream:
                         text_content += text
@@ -535,6 +545,9 @@ class Agent(ABC):
                         cache_creation_tokens = response.usage.cache_creation_input_tokens or 0
                     if hasattr(response.usage, "cache_read_input_tokens"):
                         cache_read_tokens = response.usage.cache_read_input_tokens or 0
+
+                    # Extract service tier
+                    service_tier = getattr(response.usage, "service_tier", None)
 
                     # Check for output truncation
                     if response.stop_reason == "max_tokens":
@@ -564,6 +577,39 @@ class Agent(ABC):
                         step_id=self._current_step_id,
                     )
 
+                # Log service tier and token usage
+                logger.info(
+                    "api_response_meta",
+                    agent_type=self.agent_type,
+                    service_tier=service_tier,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    step_id=self._current_step_id,
+                )
+
+                # Try to extract priority tier capacity from response headers
+                try:
+                    raw_response = stream.response  # httpx.Response
+                    priority_remaining_in = raw_response.headers.get(
+                        "anthropic-priority-input-tokens-remaining"
+                    )
+                    if priority_remaining_in is not None:
+                        logger.info(
+                            "priority_tier_capacity",
+                            input_remaining=priority_remaining_in,
+                            output_remaining=raw_response.headers.get(
+                                "anthropic-priority-output-tokens-remaining"
+                            ),
+                            input_limit=raw_response.headers.get(
+                                "anthropic-priority-input-tokens-limit"
+                            ),
+                            output_limit=raw_response.headers.get(
+                                "anthropic-priority-output-tokens-limit"
+                            ),
+                        )
+                except (AttributeError, Exception):
+                    pass  # Headers not available in this SDK version
+
                 # Write per-invocation transcript file (prompt + response together)
                 write_invocation_file(
                     agent_type=self.agent_type,
@@ -575,6 +621,7 @@ class Agent(ABC):
                     system_prompt=self.system_prompt if self.invocation_count == 1 else None,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    service_tier=service_tier,
                 )
 
                 # Record to history if approval manager exists
@@ -608,12 +655,25 @@ class Agent(ABC):
                 last_error = e
                 # Rate limits are per-minute, so wait longer
                 wait_time = 30 * (attempt + 1)  # 30s, 60s, 90s
-                logger.info(
-                    "rate_limit_retry",
+                logger.warning(
+                    "rate_limit_hit",
                     agent_type=self.agent_type,
+                    model=self.model,
                     attempt=attempt + 1,
                     wait_seconds=wait_time,
+                    step_id=self._current_step_id,
+                    phase=self._current_phase,
                 )
+                if self._on_rate_limit:
+                    self._on_rate_limit(
+                        {
+                            "agent_type": self.agent_type,
+                            "model": self.model,
+                            "attempt": attempt + 1,
+                            "wait_seconds": wait_time,
+                            "step_id": self._current_step_id,
+                        }
+                    )
                 await asyncio.sleep(wait_time)
 
             except anthropic.APIConnectionError as e:
@@ -743,7 +803,7 @@ class Agent(ABC):
         Invoke the agent with a user message.
 
         For persistent agents (Builder), this maintains conversation history.
-        For ephemeral agents (Adversaries), this is a single turn.
+        For ephemeral agents (Reviewers), this is a single turn.
 
         If batch mode is enabled, uses the Batch API for 50% cost savings.
 
@@ -1163,7 +1223,7 @@ class EphemeralAgent(Agent):
     """
     Base class for ephemeral agents (fresh instance per evaluation).
 
-    Used by: Spec Adversary, Code Adversary
+    Used by: Spec Reviewer, Code Reviewer
     """
 
     async def evaluate(self, context: Any) -> Any:

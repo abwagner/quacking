@@ -34,13 +34,13 @@ class TestFeudConfig:
         # Default models per config.py ModelConfig
         assert config.models.planning == CLAUDE_OPUS_4_6
         assert config.models.builder == CLAUDE_SONNET_4_5
-        assert config.models.adversary == CLAUDE_SONNET_4_5
+        assert config.models.reviewer == CLAUDE_SONNET_4_5
 
     def test_custom_models(self):
         models = ModelConfig(
             planning=CLAUDE_SONNET_4_5,
             builder=CLAUDE_HAIKU_4_5,
-            adversary=CLAUDE_SONNET_4_5,
+            reviewer=CLAUDE_SONNET_4_5,
             spec_manager=CLAUDE_HAIKU_4_5,
         )
 

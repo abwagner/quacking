@@ -17,7 +17,7 @@ class BenchmarkRun:
 
     # Model configuration (variable)
     builder_model: str
-    adversary_model: str
+    reviewer_model: str
     spec_manager_model: str
 
     # Fixed parameters
@@ -33,7 +33,7 @@ class ModelConfiguration:
     """Model assignment for a benchmark run"""
 
     builder: str
-    adversary: str
+    reviewer: str
     spec_mgr: str
 
 
@@ -43,20 +43,20 @@ class BenchmarkSuite:
     CONFIGURATIONS: list[ModelConfiguration] = [
         # Baseline
         ModelConfiguration(
-            builder="claude-opus", adversary="claude-opus", spec_mgr="claude-sonnet"
+            builder="claude-opus", reviewer="claude-opus", spec_mgr="claude-sonnet"
         ),
         # Cost optimization attempts
         ModelConfiguration(
-            builder="claude-opus", adversary="claude-sonnet", spec_mgr="claude-haiku"
+            builder="claude-opus", reviewer="claude-sonnet", spec_mgr="claude-haiku"
         ),
         ModelConfiguration(
-            builder="claude-sonnet", adversary="claude-sonnet", spec_mgr="claude-haiku"
+            builder="claude-sonnet", reviewer="claude-sonnet", spec_mgr="claude-haiku"
         ),
         # Cross-provider
-        ModelConfiguration(builder="gpt-4o", adversary="gpt-4o", spec_mgr="gpt-4o-mini"),
-        ModelConfiguration(builder="claude-opus", adversary="gpt-4o", spec_mgr="claude-sonnet"),
+        ModelConfiguration(builder="gpt-4o", reviewer="gpt-4o", spec_mgr="gpt-4o-mini"),
+        ModelConfiguration(builder="claude-opus", reviewer="gpt-4o", spec_mgr="claude-sonnet"),
         # Gemini
-        ModelConfiguration(builder="gemini-pro", adversary="gemini-pro", spec_mgr="gemini-flash"),
+        ModelConfiguration(builder="gemini-pro", reviewer="gemini-pro", spec_mgr="gemini-flash"),
     ]
 
     async def run_benchmark(self, project: "BenchmarkProject") -> list[BenchmarkRun]:
@@ -67,7 +67,7 @@ class BenchmarkSuite:
                 run_id=self._generate_id(),
                 project_id=project.id,
                 builder_model=config.builder,
-                adversary_model=config.adversary,
+                reviewer_model=config.reviewer,
                 spec_manager_model=config.spec_mgr,
                 canonical_spec_hash=self._hash(project.canonical_spec),
                 random_seed=42,  # Fixed for reproducibility

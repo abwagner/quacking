@@ -158,7 +158,7 @@ class ModelConfig:
     builder: str = (
         CLAUDE_SONNET_4_5  # Sonnet has higher rate limits; Opus too slow for many sub-tasks
     )
-    adversary: str = CLAUDE_SONNET_4_5
+    reviewer: str = CLAUDE_SONNET_4_5
     planning: str = CLAUDE_OPUS_4_6
     spec_manager: str = CLAUDE_SONNET_4_5
 
@@ -181,8 +181,8 @@ class BuilderAgentConfig:
 
 
 @dataclass
-class AdversaryConfig:
-    """Configuration for Adversary Agents."""
+class ReviewerConfig:
+    """Configuration for Reviewer Agents."""
 
     temperature: float = 0.3
     max_tokens: int = 16000  # Sonnet 4 max is 64000, but 16k is plenty
@@ -196,7 +196,7 @@ class AdversaryConfig:
 @dataclass
 class BatchingConfig:
     """
-    Configuration for adversary review batching.
+    Configuration for reviewer batching.
 
     Batching combines multiple code reviews into a single API call,
     sharing the canonical spec and system prompt across reviews.
@@ -349,7 +349,7 @@ class FeudConfig:
     # Agent settings
     planning: PlanningAgentConfig = field(default_factory=PlanningAgentConfig)
     builder: BuilderAgentConfig = field(default_factory=BuilderAgentConfig)
-    adversary: AdversaryConfig = field(default_factory=AdversaryConfig)
+    reviewer: ReviewerConfig = field(default_factory=ReviewerConfig)
     batching: BatchingConfig = field(default_factory=BatchingConfig)
 
     # CI/CD
@@ -448,7 +448,7 @@ class FeudConfig:
             models = data["models"]
             config.models = ModelConfig(
                 builder=models.get("builder", config.models.builder),
-                adversary=models.get("adversary", config.models.adversary),
+                reviewer=models.get("reviewer", models.get("adversary", config.models.reviewer)),
                 planning=models.get("planning", config.models.planning),
                 spec_manager=models.get("spec_manager", config.models.spec_manager),
             )
@@ -470,13 +470,15 @@ class FeudConfig:
                     temperature=b.get("temperature", config.builder.temperature),
                     max_retries=b.get("max_retries", config.builder.max_retries),
                 )
-            if "adversary" in data["agents"]:
-                a = data["agents"]["adversary"]
-                config.adversary = AdversaryConfig(
-                    temperature=a.get("temperature", config.adversary.temperature),
-                    max_tokens=a.get("max_tokens", config.adversary.max_tokens),
+            # Support both "reviewer" (new) and "adversary" (legacy) keys
+            _reviewer_data = data["agents"].get("reviewer", data["agents"].get("adversary"))
+            if _reviewer_data is not None:
+                a = _reviewer_data
+                config.reviewer = ReviewerConfig(
+                    temperature=a.get("temperature", config.reviewer.temperature),
+                    max_tokens=a.get("max_tokens", config.reviewer.max_tokens),
                 )
-                # Batching config is also under adversary
+                # Batching config is also under reviewer
                 config.batching = BatchingConfig(
                     max_batch_size=a.get("batch_size", config.batching.max_batch_size),
                     batch_timeout_seconds=a.get(
@@ -610,7 +612,7 @@ class FeudConfig:
             },
             "models": {
                 "builder": self.models.builder,
-                "adversary": self.models.adversary,
+                "reviewer": self.models.reviewer,
                 "planning": self.models.planning,
                 "spec_manager": self.models.spec_manager,
             },
@@ -623,7 +625,7 @@ class FeudConfig:
                     "max_tokens_per_step": self.builder.max_tokens_per_step,
                     "temperature": self.builder.temperature,
                 },
-                "adversary": {
+                "reviewer": {
                     "batch_size": self.batching.max_batch_size,
                     "batch_timeout_seconds": self.batching.batch_timeout_seconds,
                 },

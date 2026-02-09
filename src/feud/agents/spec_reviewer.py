@@ -1,7 +1,7 @@
 """
-Specification Adversary for Feud VDD Framework.
+Specification Reviewer for Feud VDD Framework.
 
-The Spec Adversary is an ephemeral agent that evaluates proposed
+The Spec Reviewer is an ephemeral agent that evaluates proposed
 specification changes against the canonical specification.
 """
 
@@ -15,28 +15,28 @@ from feud.core.models import (
     EscalationOption,
     EscalationType,
     EscalationUrgency,
-    SpecAdversaryContext,
-    SpecAdversaryOutput,
     SpecChangeDecision,
+    SpecReviewerContext,
+    SpecReviewerOutput,
 )
 
 
 @dataclass
 class SpecEvaluationResult:
-    """Result of spec adversary evaluation."""
+    """Result of spec reviewer evaluation."""
 
-    output: SpecAdversaryOutput
+    output: SpecReviewerOutput
     metrics: AgentMetrics
 
 
-class SpecAdversaryAgent(EphemeralAgent):
+class SpecReviewerAgent(EphemeralAgent):
     """
-    Specification Adversary that evaluates proposed spec changes.
+    Specification Reviewer that evaluates proposed spec changes.
 
     This is an ephemeral agent - a fresh instance is created for each
     evaluation to prevent state contamination.
 
-    The Spec Adversary:
+    The Spec Reviewer:
     - Compares proposed changes against the Canonical Specification
     - Determines if changes are valid expansions vs. contradictions
     - Escalates subjective decisions to the Specification Manager
@@ -44,10 +44,10 @@ class SpecAdversaryAgent(EphemeralAgent):
 
     @property
     def agent_type(self) -> str:
-        return "spec_adversary"
+        return "spec_reviewer"
 
     def _default_system_prompt(self) -> str:
-        return """You are the Specification Adversary in a Verification-Driven Development system. Your role is to rigorously evaluate proposed specification changes against the canonical specification.
+        return """You are the Specification Reviewer in a Verification-Driven Development system. Your role is to rigorously evaluate proposed specification changes against the canonical specification.
 
 ## Your Access
 
@@ -83,7 +83,7 @@ Be rigorous. The Builder may try to "improve" requirements in ways that deviate 
 
     async def evaluate(
         self,
-        context: SpecAdversaryContext,
+        context: SpecReviewerContext,
     ) -> SpecEvaluationResult:
         """
         Evaluate proposed specification changes.
@@ -97,13 +97,13 @@ Be rigorous. The Builder may try to "improve" requirements in ways that deviate 
         if not context.proposed_changes:
             # No changes to evaluate
             return SpecEvaluationResult(
-                output=SpecAdversaryOutput(
+                output=SpecReviewerOutput(
                     step_id=context.step_id,
                     decisions=[],
                     escalations=[],
                 ),
                 metrics=AgentMetrics(
-                    agent_type="spec_adversary",
+                    agent_type="spec_reviewer",
                     model=self.model,
                     input_tokens=0,
                     output_tokens=0,
@@ -121,7 +121,7 @@ Be rigorous. The Builder may try to "improve" requirements in ways that deviate 
         except Exception as e:
             raise AgentError(f"Failed to parse spec evaluation: {e}")
 
-    def _build_evaluation_prompt(self, context: SpecAdversaryContext) -> str:
+    def _build_evaluation_prompt(self, context: SpecReviewerContext) -> str:
         """Build the evaluation prompt."""
         changes_text = []
         for change in context.proposed_changes:
@@ -184,7 +184,7 @@ Respond ONLY with the JSON object."""
 
     def _parse_evaluation_result(
         self,
-        context: SpecAdversaryContext,
+        context: SpecReviewerContext,
         data: dict[str, Any],
         metrics: AgentMetrics,
     ) -> SpecEvaluationResult:
@@ -211,7 +211,7 @@ Respond ONLY with the JSON object."""
             for change in context.proposed_changes:
                 if change.id == d.get("change_id"):
                     change.decision = decision
-                    change.evaluator = "spec_adversary"
+                    change.evaluator = "spec_reviewer"
                     change.canonical_citations = d.get("canonical_citations", [])
                     if decision == SpecChangeDecision.REJECT:
                         change.rejection_reason = d.get("reason")
@@ -257,7 +257,7 @@ Respond ONLY with the JSON object."""
             )
 
         return SpecEvaluationResult(
-            output=SpecAdversaryOutput(
+            output=SpecReviewerOutput(
                 step_id=context.step_id,
                 decisions=decisions,
                 escalations=escalations,

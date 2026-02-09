@@ -25,14 +25,14 @@ class BuildQueueItem:
 
 @dataclass
 class ReviewQueueItem:
-    """Item in the review queue awaiting adversarial review"""
+    """Item in the review queue awaiting review"""
 
     step_id: str
     commit_hash: str
     queued_at: datetime
     status: Literal["pending", "batched", "in_progress", "complete"]
     ci_results: "CIResults"  # Must have CI results before review
-    findings: Optional["AdversaryFindings"]
+    findings: Optional["ReviewerFindings"]
     batch_id: str | None  # If part of a batch
 
 
@@ -94,8 +94,8 @@ class SecurityResults:
 
 
 @dataclass
-class AdversaryFindings:
-    """Findings from adversarial review"""
+class ReviewerFindings:
+    """Findings from review"""
 
     step_id: str
     findings: list[dict]

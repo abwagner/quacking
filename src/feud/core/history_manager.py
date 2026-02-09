@@ -351,7 +351,7 @@ class HistoryManager:
         decisions: list[tuple[str, str, str | None]],
         escalations_count: int,
     ) -> str:
-        """Record Specification Adversary evaluation."""
+        """Record Specification Reviewer evaluation."""
         return self.record(
             HistoryNodeType.SPEC_EVAL,
             {
@@ -371,7 +371,7 @@ class HistoryManager:
         verdict: str,
         batch_id: str | None = None,
     ) -> str:
-        """Record Code Adversary evaluation."""
+        """Record Code Reviewer evaluation."""
         return self.record(
             HistoryNodeType.CODE_EVAL,
             {

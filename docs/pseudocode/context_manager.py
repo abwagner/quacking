@@ -27,8 +27,8 @@ class BuilderContext:
 
 
 @dataclass
-class SpecAdvContext:
-    """Context available to the Specification Adversary"""
+class SpecReviewerContext:
+    """Context available to the Specification Reviewer"""
 
     canonical_spec: str
     builder_spec: str
@@ -37,8 +37,8 @@ class SpecAdvContext:
 
 
 @dataclass
-class CodeAdvContext:
-    """Context available to the Code Adversary"""
+class CodeReviewerContext:
+    """Context available to the Code Reviewer"""
 
     canonical_spec: str
     builder_spec: str  # For drift detection
@@ -91,18 +91,18 @@ class ContextManager:
             # NO orchestrator repo access
         )
 
-    def get_spec_adversary_context(self, proposed_changes, commit_hash: str) -> SpecAdvContext:
-        """Spec Adversary sees: Both specs + proposed changes"""
-        return SpecAdvContext(
+    def get_spec_reviewer_context(self, proposed_changes, commit_hash: str) -> SpecReviewerContext:
+        """Spec Reviewer sees: Both specs + proposed changes"""
+        return SpecReviewerContext(
             canonical_spec=self._read_canonical_spec(),
             builder_spec=self._read_builder_spec(),
             proposed_changes=proposed_changes,
             # NO builder reasoning
         )
 
-    def get_code_adversary_context(self, commit_hash: str) -> CodeAdvContext:
-        """Code Adversary sees: Canonical + code at commit"""
-        return CodeAdvContext(
+    def get_code_reviewer_context(self, commit_hash: str) -> CodeReviewerContext:
+        """Code Reviewer sees: Canonical + code at commit"""
+        return CodeReviewerContext(
             canonical_spec=self._read_canonical_spec(),
             builder_spec=self._read_builder_spec(),  # For drift detection
             code_at_commit=self._checkout_commit(commit_hash),

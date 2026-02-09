@@ -14,7 +14,7 @@ import pytest
 
 from feud.agents.base import AgentMetrics
 from feud.agents.builder import BuilderStepResult, FileChange
-from feud.agents.code_adversary import CodeReviewResult
+from feud.agents.code_reviewer import CodeReviewResult
 from feud.agents.planning import PlanningResult
 from feud.agents.spec_manager import FeedbackGenerationResult
 from feud.core.config import FeudConfig, ModelConfig
@@ -85,7 +85,7 @@ def config(temp_dirs):
         models=ModelConfig(
             planning="claude-sonnet-4-5",
             builder="claude-sonnet-4-5",
-            adversary="claude-sonnet-4-5",
+            reviewer="claude-sonnet-4-5",
             spec_manager="claude-sonnet-4-5",
         ),
     )
@@ -213,17 +213,17 @@ def test_greet():
 
 
 def create_mock_code_review_response(step_id: str):
-    """Create mock code adversary response."""
+    """Create mock code reviewer response."""
     return {
         "findings": [],
-        "adversarial_tests": [],
+        "review_tests": [],
         "verdict": "pass",
         "summary": f"Step {step_id} passes all checks.",
     }
 
 
 def create_mock_spec_eval_response():
-    """Create mock spec adversary response."""
+    """Create mock spec reviewer response."""
     return {
         "decisions": [],
         "escalations": [],
@@ -401,22 +401,22 @@ class TestOrchestrationFlow:
         mock_spec_mgr.process = mock_spec_process
         orchestrator._spec_manager = mock_spec_mgr
 
-        # Setup code adversary mock - need to patch the property since it returns new instance each time
+        # Setup code reviewer mock - need to patch the property since it returns new instance each time
         code_adv_mock = MagicMock()
 
         async def mock_code_eval(context):
-            from feud.core.models import CodeAdversaryOutput
+            from feud.core.models import CodeReviewerOutput
 
             return CodeReviewResult(
-                output=CodeAdversaryOutput(
+                output=CodeReviewerOutput(
                     step_id=context.step_id,
                     findings=[],
-                    adversarial_tests=[],
+                    review_tests=[],
                     verdict="pass",
                     summary="All checks passed.",
                 ),
                 metrics=AgentMetrics(
-                    agent_type="code_adversary",
+                    agent_type="code_reviewer",
                     model="claude-sonnet-4-5",
                     input_tokens=200,
                     output_tokens=100,
@@ -426,8 +426,24 @@ class TestOrchestrationFlow:
             )
 
         code_adv_mock.evaluate = mock_code_eval
+        # Mock invoke for plan review (returns JSON approving the plan)
+        import json as json_mod
 
-        # Mock CI manager and code_adversary property
+        code_adv_mock.invoke = AsyncMock(
+            return_value=(
+                json_mod.dumps({"verdict": "approve", "issues": [], "summary": "Plan looks good"}),
+                AgentMetrics(
+                    agent_type="code_reviewer",
+                    model="claude-sonnet-4-5",
+                    input_tokens=100,
+                    output_tokens=50,
+                    duration_seconds=0.5,
+                    success=True,
+                ),
+            )
+        )
+
+        # Mock CI manager and code_reviewer property
         with patch.object(orchestrator.ci_mgr, "run_post_commit_runners") as mock_ci:
             mock_ci.return_value = CIResults(
                 commit_hash="abc123",
@@ -444,10 +460,10 @@ class TestOrchestrationFlow:
                 ),
             )
 
-            # Patch code_adversary property at class level
+            # Patch code_reviewer property at class level
             with patch.object(
                 VDDOrchestrator,
-                "code_adversary",
+                "code_reviewer",
                 new_callable=lambda: property(lambda self: code_adv_mock),
             ):
                 # Run orchestration

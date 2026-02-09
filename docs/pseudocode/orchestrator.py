@@ -122,7 +122,7 @@ class VDDOrchestrator:
         await self.builder_agent.execute_step(step, context)
 
     async def _run_review(self, review_item: ReviewQueueItem):
-        """Run adversarial review on a committed step"""
+        """Run review on a committed step"""
         review_item.status = "in_progress"
         step_id = review_item.step_id
         commit_hash = review_item.commit_hash
@@ -130,10 +130,10 @@ class VDDOrchestrator:
         # Get Builder's proposed spec changes from commit
         spec_changes = self._extract_spec_changes(commit_hash)
 
-        # 1. Spec Adversary evaluates proposed changes
+        # 1. Spec Reviewer evaluates proposed changes
         if spec_changes:
-            spec_adv = SpecAdversaryAgent(model="claude-opus")
-            spec_ctx = self.context_mgr.get_spec_adversary_context(spec_changes, commit_hash)
+            spec_adv = SpecReviewerAgent(model="claude-opus")
+            spec_ctx = self.context_mgr.get_spec_reviewer_context(spec_changes, commit_hash)
             spec_eval = await spec_adv.evaluate(spec_ctx)
 
             self.history_mgr.record(
@@ -150,9 +150,9 @@ class VDDOrchestrator:
         else:
             spec_eval = None
 
-        # 2. Code Adversary evaluates implementation
-        code_adv = CodeAdversaryAgent(model="claude-opus")
-        code_ctx = self.context_mgr.get_code_adversary_context(commit_hash)
+        # 2. Code Reviewer evaluates implementation
+        code_adv = CodeReviewerAgent(model="claude-opus")
+        code_ctx = self.context_mgr.get_code_reviewer_context(commit_hash)
         code_eval = await code_adv.evaluate(code_ctx)
 
         self.history_mgr.record(
@@ -267,7 +267,7 @@ class BuilderAgent:
         pass
 
 
-class SpecAdversaryAgent:
+class SpecReviewerAgent:
     def __init__(self, model: str):
         self.model = model
 
@@ -275,7 +275,7 @@ class SpecAdversaryAgent:
         pass
 
 
-class CodeAdversaryAgent:
+class CodeReviewerAgent:
     def __init__(self, model: str):
         self.model = model
 

@@ -60,7 +60,7 @@ class TestFormulaStep:
         assert step.id == "step-1"
         assert step.title == "Initialize Project"
         assert step.needs == []
-        assert step.adversary_focus is None
+        assert step.review_focus is None
 
     def test_step_with_dependencies(self):
         step = FormulaStep(
@@ -72,15 +72,15 @@ class TestFormulaStep:
 
         assert step.needs == ["step-1"]
 
-    def test_step_with_adversary_focus(self):
+    def test_step_with_review_focus(self):
         step = FormulaStep(
             id="security-step",
             title="Security Implementation",
             description="Implement auth",
-            adversary_focus="authentication_bypass",
+            review_focus="authentication_bypass",
         )
 
-        assert step.adversary_focus == "authentication_bypass"
+        assert step.review_focus == "authentication_bypass"
 
 
 class TestFormula:
@@ -372,7 +372,7 @@ id = "step-2"
 title = "Second"
 description = "Second step"
 needs = ["step-1"]
-adversary_focus = "security"
+review_focus = "security"
 """
         formula_file = formula_dir / "plan-test.formula.toml"
         formula_file.write_text(formula_content)
@@ -385,7 +385,7 @@ adversary_focus = "security"
         assert plan_steps[0]["dependencies"] == []
         assert plan_steps[1]["step_id"] == "step-2"
         assert plan_steps[1]["dependencies"] == ["step-1"]
-        assert plan_steps[1]["adversary_focus"] == "security"
+        assert plan_steps[1]["review_focus"] == "security"
 
 
 class TestFormulaManager:

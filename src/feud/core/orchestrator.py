@@ -3,7 +3,7 @@ VDD Orchestrator - Core orchestration loop for Feud VDD Framework.
 
 The orchestrator coordinates all agents and manages the build process:
 1. Planning Phase: Create build plan and derive builder spec
-2. Build Loop: Iterate through steps with Builder and Adversary reviews
+2. Build Loop: Iterate through steps with Builder and Reviewer reviews
 3. Feedback Loop: Process findings and update specifications
 """
 
@@ -16,10 +16,10 @@ from typing import Any
 
 from feud.agents.base import AgentMetrics, set_transcript_dir
 from feud.agents.builder import BuilderAgent
-from feud.agents.code_adversary import CodeAdversaryAgent
+from feud.agents.code_reviewer import CodeReviewerAgent
 from feud.agents.planning import PlanningAgent, PlanningResult
-from feud.agents.spec_adversary import SpecAdversaryAgent
 from feud.agents.spec_manager import SpecManagerAgent
+from feud.agents.spec_reviewer import SpecReviewerAgent
 from feud.core.batch_api import BatchAPIClient
 from feud.core.ci_manager import CIManager
 from feud.core.config import FeudConfig
@@ -34,7 +34,6 @@ from feud.core.models import (
     CIResults,
     Finding,
     ProjectMetrics,
-    SpecChangeProposal,
     StepStatus,
 )
 from feud.core.persistence import PersistentOrchestrator
@@ -78,8 +77,8 @@ class VDDOrchestrator:
     Coordinates:
     - Planning Agent: Creates build plan and derives builder spec
     - Builder Agent: Implements features step by step
-    - Spec Adversary: Evaluates proposed spec changes
-    - Code Adversary: Reviews implementations
+    - Spec Reviewer: Evaluates proposed spec changes
+    - Code Reviewer: Reviews implementations
     - Spec Manager: Generates feedback documents
 
     Manages:
@@ -161,13 +160,14 @@ class VDDOrchestrator:
         # Agents (initialized on demand)
         self._planning_agent: PlanningAgent | None = None
         self._builder_agent: BuilderAgent | None = None
-        self._spec_adversary: SpecAdversaryAgent | None = None
-        self._code_adversary: CodeAdversaryAgent | None = None
+        self._spec_reviewer: SpecReviewerAgent | None = None
+        self._code_reviewer: CodeReviewerAgent | None = None
         self._spec_manager: SpecManagerAgent | None = None
 
         # Callbacks
         self.on_escalation = on_escalation
         self.on_step_complete = on_step_complete
+        self.on_rate_limit: Callable[[dict[str, Any]], None] | None = None
 
         # Batch API support (50% cost savings)
         self.use_batch_api = config.use_batch_api
@@ -198,6 +198,12 @@ class VDDOrchestrator:
             started_at=datetime.now(),
         )
 
+    def _handle_rate_limit(self, info: dict[str, Any]) -> None:
+        """Called when any agent hits a rate limit. Broadcasts to GUI."""
+        self._logger.warning("rate_limit_hit_orchestrator", **info)
+        if self.on_rate_limit:
+            self.on_rate_limit(info)
+
     # =========================================================================
     # AGENT PROPERTIES (lazy initialization)
     # =========================================================================
@@ -213,6 +219,7 @@ class VDDOrchestrator:
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
             )
+            self._planning_agent._on_rate_limit = self._handle_rate_limit
         return self._planning_agent
 
     @property
@@ -226,29 +233,34 @@ class VDDOrchestrator:
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
             )
+            self._builder_agent._on_rate_limit = self._handle_rate_limit
         return self._builder_agent
 
     @property
-    def spec_adversary(self) -> SpecAdversaryAgent:
+    def spec_reviewer(self) -> SpecReviewerAgent:
         # Always create fresh instance (ephemeral)
-        return SpecAdversaryAgent(
-            model=self.config.models.adversary,
+        agent = SpecReviewerAgent(
+            model=self.config.models.reviewer,
             api_key=self.config.anthropic_api_key,
-            temperature=self.config.adversary.temperature,
+            temperature=self.config.reviewer.temperature,
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
         )
+        agent._on_rate_limit = self._handle_rate_limit
+        return agent
 
     @property
-    def code_adversary(self) -> CodeAdversaryAgent:
+    def code_reviewer(self) -> CodeReviewerAgent:
         # Always create fresh instance (ephemeral)
-        return CodeAdversaryAgent(
-            model=self.config.models.adversary,
+        agent = CodeReviewerAgent(
+            model=self.config.models.reviewer,
             api_key=self.config.anthropic_api_key,
-            temperature=self.config.adversary.temperature,
+            temperature=self.config.reviewer.temperature,
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
         )
+        agent._on_rate_limit = self._handle_rate_limit
+        return agent
 
     @property
     def spec_manager(self) -> SpecManagerAgent:
@@ -259,6 +271,7 @@ class VDDOrchestrator:
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
             )
+            self._spec_manager._on_rate_limit = self._handle_rate_limit
         return self._spec_manager
 
     # =========================================================================
@@ -352,6 +365,24 @@ class VDDOrchestrator:
                 deps = f" (depends on: {', '.join(step.dependencies)})" if step.dependencies else ""
                 log(f"  - {step.step_id}: {step.description[:50]}...{deps}")
 
+            # Phase 1.5: Plan Review
+            self._phase = "plan_review"
+            log("Reviewing plan...")
+            plan_result = await self._review_plan(plan_result, canonical_spec)
+            # Plan may have been revised — update build plan and scheduler
+            if plan_result.build_plan is not self.build_plan:
+                self.build_plan = plan_result.build_plan
+                self.metrics.total_steps = len(self.build_plan.steps)
+                # Re-save and re-initialize scheduler with revised plan
+                build_plan_path = self._get_project_dir() / "build_plan.json"
+                self.build_plan.save(build_plan_path)
+                self.scheduler = WorkScheduler(
+                    self.build_plan,
+                    self.config.batching,
+                )
+                self.context_mgr.save_builder_spec(plan_result.builder_spec)
+                log(f"Plan revised: now {len(self.build_plan.steps)} steps")
+
             # Phase 2: Build Loop
             self._phase = "building"
             log("Entering build loop...")
@@ -443,6 +474,101 @@ class VDDOrchestrator:
             plan_result.metrics.input_tokens + plan_result.metrics.output_tokens
         )
 
+        return plan_result
+
+    async def _review_plan(
+        self, plan_result: PlanningResult, canonical_spec: str
+    ) -> PlanningResult:
+        """
+        Review the build plan with the code reviewer before building.
+
+        The reviewer evaluates the plan for quality issues (too many steps,
+        missing dependencies, scope mismatch, etc.). If issues are found,
+        the planner revises and the review loops (max 3 rounds).
+
+        Returns:
+            Possibly revised PlanningResult
+        """
+        import json as json_module
+
+        log = getattr(self, "_log", lambda x: None)
+        max_rounds = 3
+
+        for round_num in range(max_rounds):
+            # Build review prompt with plan JSON, builder spec, and canonical spec
+            plan_json = json_module.dumps(plan_result.build_plan.to_dict(), indent=2)
+            review_prompt = (
+                "Review this build plan for a VDD project. Evaluate:\n"
+                "1. Are the number of steps appropriate for the spec complexity?\n"
+                "2. Are dependencies correctly ordered?\n"
+                "3. Does each step map to requirements in the spec?\n"
+                "4. Are there redundant or overly granular steps?\n"
+                "5. Is the scope correct (not too broad, not too narrow)?\n\n"
+                f"## Canonical Specification\n\n{canonical_spec}\n\n"
+                f"## Builder Specification\n\n{plan_result.builder_spec}\n\n"
+                f"## Build Plan\n\n```json\n{plan_json}\n```\n\n"
+                'Respond with JSON: {"verdict": "approve" or "revise", '
+                '"issues": ["issue1", ...], "summary": "brief assessment"}'
+            )
+
+            # Use code reviewer (Opus) for plan review
+            reviewer = self.code_reviewer
+            reviewer.set_step_context(None, phase="plan_review")
+            response_text, review_metrics = await reviewer.invoke(review_prompt)
+            reviewer.clear_step_context()
+
+            # Record metrics
+            self._record_agent_metrics(review_metrics)
+            try:
+                # Extract JSON from response (may be wrapped in markdown)
+                json_start = response_text.find("{")
+                json_end = response_text.rfind("}") + 1
+                if json_start >= 0 and json_end > json_start:
+                    review_data = json_module.loads(response_text[json_start:json_end])
+                else:
+                    review_data = {"verdict": "approve", "summary": "Could not parse review"}
+            except (json_module.JSONDecodeError, ValueError):
+                review_data = {"verdict": "approve", "summary": "Could not parse review"}
+
+            verdict = review_data.get("verdict", "approve")
+            issues = review_data.get("issues", [])
+            summary = review_data.get("summary", "")
+
+            # Record in history
+            from feud.core.models import HistoryNodeType
+
+            self.history_mgr.record(
+                HistoryNodeType.PLAN_REVIEWED,
+                {
+                    "round": round_num + 1,
+                    "verdict": verdict,
+                    "issues": issues,
+                    "summary": summary,
+                },
+            )
+
+            if verdict == "approve":
+                log(f"Plan approved by reviewer: {summary}")
+                return plan_result
+
+            # Revise the plan
+            log(f"Plan review round {round_num + 1}: revision needed - {summary}")
+            for issue in issues:
+                log(f"  - {issue}")
+
+            plan_result = await self.planning_agent.revise_plan(plan_result, issues, canonical_spec)
+
+            # Update build plan and scheduler
+            self.build_plan = plan_result.build_plan
+            build_plan_path = self._get_project_dir() / "build_plan.json"
+            self.build_plan.save(build_plan_path)
+            self.scheduler = WorkScheduler(self.build_plan, self.config.batching)
+            self.context_mgr.save_builder_spec(plan_result.builder_spec)
+
+            self._record_agent_metrics(plan_result.metrics)
+
+        # Max rounds exceeded — proceed with warning
+        log(f"Plan review: max {max_rounds} rounds reached, proceeding with current plan")
         return plan_result
 
     def _get_project_dir(self) -> Path:
@@ -674,10 +800,16 @@ class VDDOrchestrator:
                 # Run CI on this subtask's commit
                 ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
 
+                # Pass spec_changes to review queue (evaluated during review)
+                subtask_spec_changes = getattr(subtask_result, "spec_changes", None)
                 if is_last:
-                    self.scheduler.on_ci_complete(step_id, ci_results)
+                    self.scheduler.on_ci_complete(
+                        step_id, ci_results, spec_changes=subtask_spec_changes
+                    )
                 else:
-                    self.scheduler.on_subtask_ci_complete(step_id, subtask_id, ci_results)
+                    self.scheduler.on_subtask_ci_complete(
+                        step_id, subtask_id, ci_results, spec_changes=subtask_spec_changes
+                    )
 
                 self.current_sub_tasks[i + 1]["status"] = "done"
 
@@ -759,7 +891,10 @@ class VDDOrchestrator:
                 self.current_activity = "Running CI checks..."
 
                 ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
-                self.scheduler.on_ci_complete(step_id, ci_results)
+                # Pass spec_changes to review queue (evaluated during review, not here)
+                self.scheduler.on_ci_complete(
+                    step_id, ci_results, spec_changes=result.output.spec_changes or None
+                )
 
                 self.history_mgr.record_step_committed(
                     step_id,
@@ -778,51 +913,16 @@ class VDDOrchestrator:
 
                 self._clear_activity()
 
-                if result.output.spec_changes:
-                    await self._process_spec_changes(step_id, result.output.spec_changes)
-
             else:
                 log(f"Builder failed: {result.error}")
                 self.persistence.wal.fail_operation(wal_op_id, result.error or "Unknown error")
                 self.scheduler.on_ci_failed(step_id, result.error or "Unknown error")
                 self._clear_activity()
 
-    async def _process_spec_changes(
-        self,
-        step_id: str,
-        changes: list[SpecChangeProposal],
-    ) -> None:
-        """Process proposed specification changes."""
-        context = self.context_mgr.get_spec_adversary_context(changes, step_id)
-
-        # Evaluate with Spec Adversary
-        result = await self.spec_adversary.evaluate(context)
-
-        # Record spec adversary metrics
-        self._record_agent_metrics(result.metrics, step_id)
-
-        # Record in history - convert SpecChangeDecision enum to string values
-        decisions_for_history: list[tuple[str, str, str | None]] = [
-            (change_id, decision.value, reason)
-            for change_id, decision, reason in result.output.decisions
-        ]
-        self.history_mgr.record_spec_evaluation(
-            step_id,
-            decisions_for_history,
-            len(result.output.escalations),
-        )
-
-        # Handle escalations
-        for escalation in result.output.escalations:
-            self.escalation_handler._escalations[escalation.id] = escalation
-            self.escalation_handler._persist_escalation(escalation)
-            if self.on_escalation:
-                self.on_escalation(escalation)
-
     async def _run_review(
         self, step_id: str, commit_hash: str, subtask_id: str | None = None
     ) -> None:
-        """Run adversarial review on a committed step or subtask."""
+        """Run reviewer evaluation on a committed step or subtask."""
         if self.scheduler is None:
             raise OrchestratorError("Scheduler not initialized")
 
@@ -849,15 +949,20 @@ class VDDOrchestrator:
                 commit_hash=commit_hash, timestamp=datetime.now()
             )
 
-        # Get context
-        context = self.context_mgr.get_code_adversary_context(commit_hash, ci_results, step_id)
+        # Get review queue item (contains spec_changes from builder)
+        review_item = self.scheduler.get_review_item(step_id, subtask_id)
+        spec_changes = review_item.spec_changes
 
-        # Run Code Adversary (set context for transcript routing)
-        self.code_adversary.set_step_context(step_id, phase="review", subtask_id=subtask_id)
-        review_result = await self.code_adversary.evaluate(context)
-        self.code_adversary.clear_step_context()
+        # Get context and attach spec changes for code reviewer
+        context = self.context_mgr.get_code_reviewer_context(commit_hash, ci_results, step_id)
+        context.spec_changes = spec_changes
 
-        # Record code adversary metrics
+        # Run Code Reviewer (set context for transcript routing)
+        self.code_reviewer.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+        review_result = await self.code_reviewer.evaluate(context)
+        self.code_reviewer.clear_step_context()
+
+        # Record code reviewer metrics
         self._record_agent_metrics(review_result.metrics, step_id)
 
         # Record in history
@@ -868,8 +973,35 @@ class VDDOrchestrator:
             review_result.output.verdict,
         )
 
-        # Get spec evaluation (if there was one)
-        spec_eval = None  # Would be retrieved from earlier processing
+        # Evaluate spec changes alongside the code review (if any were proposed)
+        spec_eval = None
+        if spec_changes:
+            spec_context = self.context_mgr.get_spec_reviewer_context(spec_changes, step_id)
+            self.spec_reviewer.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+            spec_result = await self.spec_reviewer.evaluate(spec_context)
+            self.spec_reviewer.clear_step_context()
+            spec_eval = spec_result.output
+
+            # Record spec reviewer metrics
+            self._record_agent_metrics(spec_result.metrics, step_id)
+
+            # Record in history
+            decisions_for_history: list[tuple[str, str, str | None]] = [
+                (change_id, decision.value, reason)
+                for change_id, decision, reason in spec_eval.decisions
+            ]
+            self.history_mgr.record_spec_evaluation(
+                step_id,
+                decisions_for_history,
+                len(spec_eval.escalations),
+            )
+
+            # Handle escalations from spec review
+            for escalation in spec_eval.escalations:
+                self.escalation_handler._escalations[escalation.id] = escalation
+                self.escalation_handler._persist_escalation(escalation)
+                if self.on_escalation:
+                    self.on_escalation(escalation)
 
         # Run Spec Manager (set context for transcript routing)
         self.spec_manager.set_step_context(step_id, phase="review", subtask_id=subtask_id)
@@ -935,18 +1067,18 @@ class VDDOrchestrator:
             ci_results = build_item.ci_results or CIResults(
                 commit_hash=commit_hash, timestamp=datetime.now()
             )
-            context = self.context_mgr.get_code_adversary_context(commit_hash, ci_results, step_id)
+            context = self.context_mgr.get_code_reviewer_context(commit_hash, ci_results, step_id)
             contexts.append(context)
 
         # Batch review
-        results = await self.code_adversary.evaluate_batch(contexts)
+        results = await self.code_reviewer.evaluate_batch(contexts)
 
         # Process each result
         findings_by_step = {}
         for step_id, result in results.items():
             findings_by_step[step_id] = result.output.findings
 
-            # Record code adversary metrics for batch item
+            # Record code reviewer metrics for batch item
             self._record_agent_metrics(result.metrics, step_id)
 
             # Record in history

@@ -54,7 +54,7 @@ def main(ctx: click.Context, config: str | None, log_level: str, log_dir: str | 
     """
     Feud - Verification-Driven Development Framework.
 
-    A multi-agent adversarial code review system that ensures code
+    A multi-agent code review system that ensures code
     implementations match their specifications.
     """
     ctx.ensure_object(dict)
@@ -135,7 +135,7 @@ project_repo = "."
 max_tokens_per_step = 4000
 temperature = 0.3
 
-[adversary]
+[reviewer]
 temperature = 0.2
 
 [batching]
@@ -832,7 +832,7 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
                     "title": s.title,
                     "description": s.description,
                     "needs": s.needs,
-                    "adversary_focus": s.adversary_focus,
+                    "review_focus": s.review_focus,
                 }
                 for s in f.steps
             ],
@@ -886,8 +886,8 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
                     if len(step.description) > 80
                     else f"[dim]{step.description}[/dim]"
                 )
-            if step.adversary_focus:
-                step_node.add(f"[yellow]Adversary focus: {step.adversary_focus}[/yellow]")
+            if step.review_focus:
+                step_node.add(f"[yellow]Review focus: {step.review_focus}[/yellow]")
         console.print(step_tree)
 
     # CI Hooks
@@ -925,7 +925,7 @@ def formula_show(ctx: click.Context, name: str, as_json: bool) -> None:
     # Traps
     if f.traps:
         console.print(
-            f"\n[yellow]Traps ({len(f.traps)}):[/yellow] Hidden requirements for adversary verification"
+            f"\n[yellow]Traps ({len(f.traps)}):[/yellow] Hidden requirements for review verification"
         )
         for trap in f.traps[:3]:
             console.print(f"  - {trap.id}: {trap.description[:60]}...")
@@ -1630,6 +1630,18 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
             )
         )
 
+    def on_rate_limit(info: dict[str, Any]) -> None:
+        """Callback when an agent hits a rate limit."""
+        asyncio.create_task(
+            broadcast(
+                {
+                    "type": "event",
+                    "event": "rate_limit.hit",
+                    "data": info,
+                }
+            )
+        )
+
     async def run_orchestration(
         spec_content: str, project_name: str | None = None, project_folder: str | None = None
     ) -> None:
@@ -1662,6 +1674,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
                 on_escalation=on_escalation,
                 on_step_complete=on_step_complete,
             )
+            orchestrator.on_rate_limit = on_rate_limit
             daemon_state["orchestrator"] = orchestrator
             # Update project_folder to actual project path (for transcript lookup)
             daemon_state["project_folder"] = str(orchestrator.proj_repo)
@@ -2128,7 +2141,7 @@ async def _handle_daemon_message(
                 "project_id": config.project_id,
                 "models": {
                     "builder": config.models.builder,
-                    "adversary": config.models.adversary,
+                    "reviewer": config.models.reviewer,
                     "planning": config.models.planning,
                 },
                 "batching": {
@@ -2175,6 +2188,7 @@ async def _handle_daemon_message(
                         on_escalation=on_escalation,
                         on_step_complete=on_step_complete,
                     )
+                    orch.on_rate_limit = on_rate_limit
                     daemon_state["orchestrator"] = orch
 
                     result = await orch.resume_from_plan(
@@ -2265,6 +2279,7 @@ async def _handle_daemon_message(
                             on_escalation=on_escalation,
                             on_step_complete=on_step_complete,
                         )
+                        orch.on_rate_limit = on_rate_limit
                         daemon_state["orchestrator"] = orch
 
                         result = await orch.resume_from_plan(
@@ -2433,6 +2448,7 @@ async def _handle_daemon_message(
                         on_escalation=on_escalation,
                         on_step_complete=on_step_complete,
                     )
+                    orch.on_rate_limit = on_rate_limit
                     daemon_state["orchestrator"] = orch
                     console.print("[dim]Orchestrator created, starting run...[/dim]")
 

@@ -327,8 +327,8 @@ class GitHubProjectsSync:
 | Agent | Input | Output | Total |
 |-------|-------|--------|-------|
 | Builder | {metrics.builder_input_tokens:,} | {metrics.builder_output_tokens:,} | {metrics.builder_input_tokens + metrics.builder_output_tokens:,} |
-| Spec Adversary | {metrics.spec_adversary_input_tokens:,} | {metrics.spec_adversary_output_tokens:,} | {metrics.spec_adversary_input_tokens + metrics.spec_adversary_output_tokens:,} |
-| Code Adversary | {metrics.code_adversary_input_tokens:,} | {metrics.code_adversary_output_tokens:,} | {metrics.code_adversary_input_tokens + metrics.code_adversary_output_tokens:,} |
+| Spec Reviewer | {metrics.spec_reviewer_input_tokens:,} | {metrics.spec_reviewer_output_tokens:,} | {metrics.spec_reviewer_input_tokens + metrics.spec_reviewer_output_tokens:,} |
+| Code Reviewer | {metrics.code_reviewer_input_tokens:,} | {metrics.code_reviewer_output_tokens:,} | {metrics.code_reviewer_input_tokens + metrics.code_reviewer_output_tokens:,} |
 
 ### Batching
 

@@ -2,7 +2,7 @@
 VDD Work Scheduler - Queue structures and scheduling algorithm.
 
 This module defines the data structures and logic for managing build and review
-queues, CI/CD integration, and adversary batching.
+queues, CI/CD integration, and reviewer batching.
 """
 
 from dataclasses import dataclass
@@ -32,7 +32,7 @@ class ReviewQueueItem:
     queued_at: datetime
     status: Literal["pending", "batched", "in_progress", "complete"]
     ci_results: "CIResults"  # Must have CI results before review
-    findings: Optional["AdversaryFindings"]
+    findings: Optional["ReviewerFindings"]
     batch_id: str | None  # If part of a batch
 
 
@@ -180,7 +180,7 @@ class WorkScheduler:
         self.review_queue: list[ReviewQueueItem] = []
         self.builder_busy = False
         self.ci_manager = CIManager(ci_config)
-        self.batcher = AdversaryBatcher(build_plan)
+        self.batcher = ReviewerBatcher(build_plan)
 
     async def on_commit(self, step_id: str, commit_hash: str):
         """Called when Builder commits a step"""
@@ -242,13 +242,13 @@ class WorkScheduler:
             await self._process_batch(timeout_batch)
 
     async def _process_batch(self, batch: ReviewBatch):
-        """Process a batch of reviews with single Adversary call"""
+        """Process a batch of reviews with single Reviewer call"""
         items = [self.get_review_item(sid) for sid in batch.step_ids]
         context = self.batcher.prepare_batch_context(batch, items)
 
-        # Single Adversary call for all items in batch
-        adversary = CodeAdversaryAgent(model="claude-opus")
-        batch_findings = await adversary.evaluate_batch(context)
+        # Single Reviewer call for all items in batch
+        reviewer = CodeReviewerAgent(model="claude-opus")
+        batch_findings = await reviewer.evaluate_batch(context)
 
         # Distribute findings to individual items
         for step_id, findings in batch_findings.items():
@@ -273,8 +273,8 @@ class WorkScheduler:
 
         return None
 
-    def on_review_complete(self, step_id: str, findings: "AdversaryFindings"):
-        """Called when Adversary completes review"""
+    def on_review_complete(self, step_id: str, findings: "ReviewerFindings"):
+        """Called when Reviewer completes review"""
         # Update review queue
         review_item = self.get_review_item(step_id)
         review_item.status = "complete"
@@ -332,14 +332,14 @@ class WorkScheduler:
         pass
 
     async def _process_findings(self, step_id: str, findings: Any):
-        """Process findings from adversary"""
+        """Process findings from reviewer"""
         # Implementation placeholder
         pass
 
 
 @dataclass
 class BatchingConfig:
-    """Configuration for adversary review batching"""
+    """Configuration for reviewer batching"""
 
     # Core parameters
     max_batch_size: int = 3  # Conservative: start small
@@ -355,8 +355,8 @@ class BatchingConfig:
     max_batch_context_tokens: int = 150000  # Leave headroom in 200K context
 
 
-class AdversaryBatcher:
-    """Manages batching of adversary reviews for cost efficiency"""
+class ReviewerBatcher:
+    """Manages batching of reviews for cost efficiency"""
 
     def __init__(self, build_plan: "BuildPlan", config: BatchingConfig | None = None):
         self.build_plan = build_plan
@@ -477,11 +477,11 @@ class CIConfig:
     coverage_requirements: Any
 
 
-class AdversaryFindings:
+class ReviewerFindings:
     pass
 
 
-class CodeAdversaryAgent:
+class CodeReviewerAgent:
     def __init__(self, model: str):
         self.model = model
 

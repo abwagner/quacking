@@ -206,6 +206,36 @@ class MetricsTracker:
 
         return "\n".join(lines)
 
+    def record_rate_limit(
+        self,
+        agent_type: str,
+        model: str,
+        step_id: str | None,
+        wait_seconds: int,
+    ) -> None:
+        """Record a rate limit event for trend analysis."""
+        import uuid
+
+        self.db.record_event(
+            event_id=f"rl-{uuid.uuid4().hex[:8]}",
+            project_id=self.project_id,
+            event_type="rate_limit",
+            step_id=step_id,
+            data={
+                "agent_type": agent_type,
+                "model": model,
+                "wait_seconds": wait_seconds,
+                "timestamp": datetime.now().isoformat(),
+            },
+        )
+
+    def get_rate_limit_events(self) -> list[dict]:
+        """Get all rate limit events for this project."""
+        return self.db.get_project_events(
+            project_id=self.project_id,
+            event_type="rate_limit",
+        )
+
     def estimate_remaining_cost(
         self,
         completed_steps: int,

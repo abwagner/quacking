@@ -1,10 +1,10 @@
-# Adversarial Review Skill
+# Code Review Skill
 
-Use this skill when performing manual adversarial review of code against a Canonical Specification, or when understanding how Feud's adversarial agents work.
+Use this skill when performing manual code review of code against a Canonical Specification, or when understanding how Feud's review agents work.
 
 ## Purpose
 
-Adversarial review catches issues that traditional code review misses by:
+Code review catches issues that traditional review misses by:
 
 - Comparing implementation against the full Canonical Spec (including traps)
 - Testing edge cases the Builder may have missed
@@ -13,7 +13,7 @@ Adversarial review catches issues that traditional code review misses by:
 
 ## Review Types
 
-### Code Adversary Review
+### Code Reviewer Review
 
 Evaluates implementation correctness against the Canonical Specification.
 
@@ -25,7 +25,7 @@ Evaluates implementation correctness against the Canonical Specification.
 4. **Security Issues** - Are there vulnerabilities?
 5. **Logic Gaps** - Missing error handling, race conditions?
 
-### Spec Adversary Review
+### Spec Reviewer Review
 
 Evaluates proposed specification changes from the Builder.
 
@@ -74,12 +74,12 @@ Evaluates proposed specification changes from the Builder.
 | `performance` | Inefficient implementation | Medium/Low |
 | `trap_missed` | Builder didn't discover hidden requirement | Medium |
 
-## Generating Adversarial Tests
+## Generating Review Tests
 
 When reviewing, generate additional test cases:
 
 ```python
-# Example adversarial test for timing attack trap
+# Example review test for timing attack trap
 def test_login_timing_constant():
     """Response time should not reveal email existence."""
     import time
@@ -144,7 +144,7 @@ response times. Research: constant-time comparison.
    - Suggest fix approach
 
 4. **Create Additional Tests**
-   - Write adversarial test cases
+   - Write review test cases
    - Target discovered gaps
    - Include trap-related tests
 

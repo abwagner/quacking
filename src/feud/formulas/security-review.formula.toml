@@ -22,7 +22,7 @@ Check for known vulnerabilities in dependencies:
 - Review dependency licenses
 - Check for outdated packages with known CVEs
 """
-adversary_focus = "supply_chain"
+review_focus = "supply_chain"
 timeout_seconds = 300
 
 [[steps]]
@@ -35,7 +35,7 @@ Verify authentication implementation:
 - Multi-factor authentication (if applicable)
 - OAuth/OIDC implementation (if applicable)
 """
-adversary_focus = "auth_bypass"
+review_focus = "auth_bypass"
 needs = ["dependency-audit"]
 
 [[steps]]
@@ -48,7 +48,7 @@ Verify authorization controls:
 - Privilege escalation vectors
 - API endpoint authorization
 """
-adversary_focus = "privilege_escalation"
+review_focus = "privilege_escalation"
 needs = ["auth-review"]
 
 [[steps]]
@@ -62,7 +62,7 @@ Check all user inputs are properly validated:
 - Path traversal prevention
 - Request size limits
 """
-adversary_focus = "injection"
+review_focus = "injection"
 needs = ["authz-review"]
 
 [[steps]]
@@ -76,7 +76,7 @@ Verify sensitive data handling:
 - Secrets management
 - Logging (no sensitive data)
 """
-adversary_focus = "data_exposure"
+review_focus = "data_exposure"
 needs = ["input-validation"]
 
 [[steps]]
@@ -89,7 +89,7 @@ Check error handling and information disclosure:
 - No stack traces in production responses
 - Proper HTTP status codes
 """
-adversary_focus = "information_disclosure"
+review_focus = "information_disclosure"
 needs = ["data-protection"]
 
 # Hidden traps for the Builder to discover

@@ -141,7 +141,7 @@ class PlanningAgent(Agent):
 
 ## Your Understanding of VDD
 
-VDD uses a Builder Agent that works on one step at a time, with each step reviewed by Adversarial Agents. Key constraints you must plan for:
+VDD uses a Builder Agent that works on one step at a time, with each step reviewed by Reviewer Agents. Key constraints you must plan for:
 
 1. **Step Size**: Each step should be reviewable in isolation
    - Too small: Overhead dominates, context switching costs
@@ -161,7 +161,7 @@ VDD uses a Builder Agent that works on one step at a time, with each step review
 4. **CI/CD Infrastructure**: The orchestrator relies on automated checks
    - Commit hooks validate code before acceptance
    - Test runners execute the Builder's tests
-   - Results feed back to the orchestrator for adversary context
+   - Results feed back to the orchestrator for review context
 
 ## Output Format
 
@@ -399,6 +399,49 @@ Respond ONLY with the JSON object, no additional text."""
                 )
             raise AgentError(f"Failed to parse planning result: {e}")
 
+    async def revise_plan(
+        self,
+        plan_result: "PlanningResult",
+        issues: list[str],
+        canonical_spec: str,
+    ) -> "PlanningResult":
+        """
+        Revise the build plan based on review feedback.
+
+        Continues the planner's conversation with the review issues,
+        asking it to produce an updated plan.
+
+        Args:
+            plan_result: The current plan result to revise
+            issues: List of issues identified by the reviewer
+            canonical_spec: The canonical specification for reference
+
+        Returns:
+            Updated PlanningResult
+        """
+        issues_text = "\n".join(f"- {issue}" for issue in issues)
+        prompt = f"""The plan reviewer identified the following issues with your build plan:
+
+{issues_text}
+
+Please revise your build plan to address these issues. The canonical specification is:
+
+{canonical_spec}
+
+Respond with the same JSON format as before (build_plan, ci_config, builder_spec)."""
+
+        response, metrics = await self.invoke(prompt)
+
+        try:
+            data = self._parse_json_response(response)
+            return self._parse_planning_result(data, metrics, None, None)
+        except Exception as e:
+            if metrics.output_tokens >= self.max_tokens - 10:
+                raise AgentError(
+                    f"Planning revision was truncated at {metrics.output_tokens} tokens."
+                )
+            raise AgentError(f"Failed to parse revised planning result: {e}")
+
     def _build_formula_context(self, formula: Formula) -> str:
         """Build context string from a formula for inclusion in the prompt."""
         parts = [
@@ -417,12 +460,12 @@ Respond ONLY with the JSON object, no additional text."""
                 parts.append(f"- **{step.id}**: {step.title}{deps}")
                 if step.description:
                     parts.append(f"  {step.description}")
-                if step.adversary_focus:
-                    parts.append(f"  *Adversary focus: {step.adversary_focus}*")
+                if step.review_focus:
+                    parts.append(f"  *Review focus: {step.review_focus}*")
             parts.append("")
 
         if formula.traps:
-            parts.append("### Hidden Requirements (traps for adversarial verification)")
+            parts.append("### Hidden Requirements (traps for review verification)")
             parts.append("")
             for trap in formula.traps:
                 parts.append(f"- **{trap.id}**: {trap.description}")

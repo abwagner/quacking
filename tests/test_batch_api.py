@@ -305,7 +305,7 @@ class TestBatchPersistence:
                 batch_id="batch-pending",
                 step_id="step-5",
                 phase="review",
-                agent_type="adversary",
+                agent_type="reviewer",
                 custom_id="adv-1",
             )
             client1._pending_batches["msgbatch_pending"] = pending
@@ -318,7 +318,7 @@ class TestBatchPersistence:
             loaded = client2._pending_batches["msgbatch_pending"]
             assert loaded.step_id == "step-5"
             assert loaded.phase == "review"
-            assert loaded.agent_type == "adversary"
+            assert loaded.agent_type == "reviewer"
 
 
 class TestPendingBatchManagement:

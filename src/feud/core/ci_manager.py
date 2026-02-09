@@ -3,7 +3,7 @@ CI/CD Manager for Feud VDD Framework.
 
 Manages pre-commit hooks and post-commit runners for the build process.
 Pre-commit hooks are blocking (fast checks that reject commits).
-Post-commit runners provide results for adversary context.
+Post-commit runners provide results for reviewer context.
 """
 
 import asyncio
@@ -235,7 +235,7 @@ class CIManager:
         Run all post-commit runners and collect results.
 
         These run AFTER the commit is recorded. Results inform the
-        adversary review process.
+        review process.
 
         Args:
             commit_hash: The commit being tested

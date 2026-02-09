@@ -310,8 +310,8 @@ Get token usage and cost metrics.
         "cost": 0.0,
         "invocations": 0
       },
-      "code_adversary": {...},
-      "spec_adversary": {...}
+      "code_reviewer": {...},
+      "spec_reviewer": {...}
     }
   }
 }

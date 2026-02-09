@@ -2,7 +2,7 @@
 Feud - Verification-Driven Development (VDD) Framework
 
 A multi-agent orchestration system for high-integrity software engineering
-that eliminates code quality issues through generative adversarial loops.
+that eliminates code quality issues through generative review loops.
 """
 
 __version__ = "0.1.0"

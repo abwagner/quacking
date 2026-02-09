@@ -69,7 +69,7 @@ feud checkpoint create --message "Before risky change"
 | `builder_step_start` | Builder began a step | Restore conversation, retry |
 | `builder_step_complete` | Builder finished step | Skip to commit |
 | `commit_pending` | About to create commit | Retry commit |
-| `review_start` | Adversary review began | Restart review |
+| `review_start` | Reviewer evaluation began | Restart review |
 | `review_complete` | Review finished | Skip to feedback |
 | `escalation_pending` | Waiting for human | Restore escalation |
 

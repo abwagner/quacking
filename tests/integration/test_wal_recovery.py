@@ -74,7 +74,7 @@ def config(temp_dirs):
         models=ModelConfig(
             planning="claude-sonnet-4-5",
             builder="claude-sonnet-4-5",
-            adversary="claude-sonnet-4-5",
+            reviewer="claude-sonnet-4-5",
             spec_manager="claude-sonnet-4-5",
         ),
     )

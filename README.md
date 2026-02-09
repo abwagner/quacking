@@ -2,7 +2,7 @@
 
 **Verification-Driven Development Framework**
 
-Feud is a multi-agent orchestration system for high-integrity software engineering. It uses adversarial AI agents to ensure code implementations match their specifications through continuous verification loops.
+Feud is a multi-agent orchestration system for high-integrity software engineering. It uses review AI agents to ensure code implementations match their specifications through continuous verification loops.
 
 ## Overview
 
@@ -11,11 +11,11 @@ Feud implements a novel development methodology where:
 1. **Planning Phase**: You work with the **Planning Agent** to create the **Canonical Specification**—the authoritative requirements document including traps and edge cases
 2. The Planning Agent then creates a build plan and derives the **Builder Specification** (canonical spec with traps/secrets removed)
 3. **Build Loop**: A **Builder Agent** implements features step-by-step, with access only to the derived spec
-4. **Adversary Agents** review implementations against the full canonical spec
+4. **Reviewer Agents** review implementations against the full canonical spec
 5. A **Spec Manager** transforms findings into feedback without revealing canonical secrets, and manages Builder Spec updates throughout the process
-6. The loop continues until all steps pass adversarial review
+6. The loop continues until all steps pass review
 
-This adversarial approach imitates the separation of roles in mature development processes, with the goal of improving both correctness and cost efficiency.
+This review approach imitates the separation of roles in mature development processes, with the goal of improving both correctness and cost efficiency.
 
 ## Installation
 
@@ -379,7 +379,7 @@ project_repo = "."
 [models]
 planning = "claude-opus-4-5"
 builder = "claude-sonnet-4-5"
-adversary = "claude-opus-4-5"
+reviewer = "claude-opus-4-5"
 spec_manager = "claude-sonnet-4-5"
 ```
 
@@ -391,7 +391,7 @@ max_tokens_per_step = 50000
 temperature = 0.7
 max_retries = 3
 
-[agents.adversary]
+[agents.reviewer]
 temperature = 0.3
 batch_size = 3
 batch_timeout_seconds = 300
@@ -546,13 +546,13 @@ flowchart TB
         Builder --> |implements| Code[Code Changes]
         Code --> |commit| Git[Git Commit]
         Git --> CI[CI/CD Manager]
-        CI --> |results| Adversaries
+        CI --> |results| Reviewers
 
-        subgraph Adversaries["Adversarial Review"]
-            CanonicalSpec --> CodeAdversary[Code Adversary]
-            CanonicalSpec --> SpecAdversary[Spec Adversary]
-            CodeAdversary --> Verdict{Verdict}
-            SpecAdversary --> Verdict
+        subgraph Reviewers["Review"]
+            CanonicalSpec --> CodeReviewer[Code Reviewer]
+            CanonicalSpec --> SpecReviewer[Spec Reviewer]
+            CodeReviewer --> Verdict{Verdict}
+            SpecReviewer --> Verdict
         end
 
         Verdict --> |pass| NextStep[Next Step]

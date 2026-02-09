@@ -182,7 +182,7 @@ class TestMetricsTracker:
         )
 
         tracker.record(
-            agent_type="code_adversary",
+            agent_type="code_reviewer",
             model="claude-opus-4-5",
             input_tokens=2000,
             output_tokens=1000,
@@ -194,7 +194,7 @@ class TestMetricsTracker:
         assert summary.total_output_tokens == 1500
         assert summary.total_invocations == 2
         assert "builder" in summary.by_agent
-        assert "code_adversary" in summary.by_agent
+        assert "code_reviewer" in summary.by_agent
 
     def test_format_report(self, tracker):
         tracker.record(
@@ -222,3 +222,30 @@ class TestMetricsTracker:
 
         remaining = tracker.estimate_remaining_cost(completed_steps=2, total_steps=10)
         assert remaining > 0
+
+    def test_record_rate_limit(self, tracker):
+        """Test recording a rate limit event."""
+        tracker.record_rate_limit(
+            agent_type="builder",
+            model="claude-sonnet-4-5",
+            step_id="step-1",
+            wait_seconds=30,
+        )
+
+        events = tracker.get_rate_limit_events()
+        assert len(events) == 1
+        assert events[0]["event_type"] == "rate_limit"
+
+    def test_record_multiple_rate_limits(self, tracker):
+        """Test recording multiple rate limit events."""
+        tracker.record_rate_limit("builder", "claude-sonnet-4-5", "step-1", 30)
+        tracker.record_rate_limit("code_reviewer", "claude-opus-4-5", "step-2", 60)
+        tracker.record_rate_limit("builder", "claude-sonnet-4-5", None, 90)
+
+        events = tracker.get_rate_limit_events()
+        assert len(events) == 3
+
+    def test_rate_limit_events_empty(self, tracker):
+        """Test getting rate limit events when none exist."""
+        events = tracker.get_rate_limit_events()
+        assert events == []

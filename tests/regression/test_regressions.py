@@ -199,8 +199,8 @@ REQ-001: Basic requirement
                 assert "TRAP" not in context.specification
                 assert "REQ-001" in context.specification
 
-    def test_adversary_has_access_to_canonical(self):
-        """Adversary context should include full canonical spec."""
+    def test_reviewer_has_access_to_canonical(self):
+        """Reviewer context should include full canonical spec."""
         with tempfile.TemporaryDirectory() as orch_dir:
             with tempfile.TemporaryDirectory() as proj_dir:
                 proj_path = Path(proj_dir)
@@ -249,8 +249,8 @@ REQ-001: Basic requirement
                 ctx_mgr.save_canonical_spec(canonical)
                 ctx_mgr.save_builder_spec("# Builder Spec")
 
-                # Get adversary context
-                context = ctx_mgr.get_code_adversary_context(
+                # Get reviewer context
+                context = ctx_mgr.get_code_reviewer_context(
                     commit_hash=commit_hash,
                     ci_results=CIResults(
                         commit_hash=commit_hash,
@@ -259,7 +259,7 @@ REQ-001: Basic requirement
                     step_id="step-001",
                 )
 
-                # Adversary should have canonical spec
+                # Reviewer should have canonical spec
                 assert "TRAP" in context.canonical_spec
 
 
@@ -694,7 +694,7 @@ class TestBatchAPICostSavings:
 
         # Simulate batch metrics (cost should be halved)
         batch_metrics = AgentMetrics(
-            agent_type="code_adversary",
+            agent_type="code_reviewer",
             model=model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,

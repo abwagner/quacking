@@ -6,10 +6,14 @@ from feud.core.models import (
     BuildPlan,
     BuildStep,
     CIResults,
+    CodeReviewerContext,
     ComponentPlan,
     Finding,
     FindingCategory,
     FindingSeverity,
+    HistoryNodeType,
+    ReviewQueueItem,
+    SpecChangeProposal,
     SuiteResults,
 )
 
@@ -239,3 +243,81 @@ class TestCIResults:
 
         assert results.unit_tests.total == 10
         assert results.unit_tests.passed == 9
+
+
+class TestReviewQueueItemSpecChanges:
+    """Tests for spec_changes field on ReviewQueueItem."""
+
+    def test_review_queue_item_default_none(self):
+        item = ReviewQueueItem(
+            step_id="step-1",
+            commit_hash="abc123",
+            queued_at=datetime.now(),
+        )
+        assert item.spec_changes is None
+
+    def test_review_queue_item_with_spec_changes(self):
+        changes = [
+            SpecChangeProposal(
+                id="SC-001",
+                step_id="step-1",
+                change_type="clarification",
+                section="## API",
+                proposed_text="Add rate limiting",
+            ),
+        ]
+        item = ReviewQueueItem(
+            step_id="step-1",
+            commit_hash="abc123",
+            queued_at=datetime.now(),
+            spec_changes=changes,
+        )
+        assert item.spec_changes is not None
+        assert len(item.spec_changes) == 1
+        assert item.spec_changes[0].id == "SC-001"
+
+
+class TestCodeReviewerContextSpecChanges:
+    """Tests for spec_changes field on CodeReviewerContext."""
+
+    def test_context_default_none(self):
+        context = CodeReviewerContext(
+            canonical_spec="# Spec",
+            builder_spec="# Builder",
+            code_diff="+code",
+            ci_results=None,
+            step_id="step-1",
+            commit_hash="abc123",
+        )
+        assert context.spec_changes is None
+
+    def test_context_with_spec_changes(self):
+        changes = [
+            SpecChangeProposal(
+                id="SC-002",
+                step_id="step-1",
+                change_type="expansion",
+                section="## Features",
+                proposed_text="Add caching layer",
+                rationale="Performance requirement",
+            ),
+        ]
+        context = CodeReviewerContext(
+            canonical_spec="# Spec",
+            builder_spec="# Builder",
+            code_diff="+code",
+            ci_results=None,
+            step_id="step-1",
+            commit_hash="abc123",
+            spec_changes=changes,
+        )
+        assert len(context.spec_changes) == 1
+        assert context.spec_changes[0].change_type == "expansion"
+
+
+class TestHistoryNodeTypePlanReviewed:
+    """Tests for PLAN_REVIEWED history node type."""
+
+    def test_plan_reviewed_enum_exists(self):
+        assert hasattr(HistoryNodeType, "PLAN_REVIEWED")
+        assert HistoryNodeType.PLAN_REVIEWED.value == "plan_reviewed"
