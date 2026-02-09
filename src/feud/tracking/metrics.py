@@ -7,6 +7,7 @@ costs, and performance metrics.
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from feud.core.config import calculate_cost
 from feud.tracking.database import TrackingDatabase
@@ -229,7 +230,7 @@ class MetricsTracker:
             },
         )
 
-    def get_rate_limit_events(self) -> list[dict]:
+    def get_rate_limit_events(self) -> list[dict[str, Any]]:
         """Get all rate limit events for this project."""
         return self.db.get_project_events(
             project_id=self.project_id,

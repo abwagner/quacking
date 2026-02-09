@@ -1763,6 +1763,7 @@ async def _run_daemon(config: FeudConfig, host: str, port: int) -> None:
                     broadcast,
                     daemon_persistence,
                     approval_wal_ops,
+                    on_rate_limit,
                 )
                 # Echo back request_id for client correlation
                 if "request_id" in data:
@@ -1786,6 +1787,7 @@ async def _handle_daemon_message(
     broadcast: Any,
     daemon_persistence: Any | None = None,
     approval_wal_ops: dict[str, str] | None = None,
+    on_rate_limit: Any = None,
 ) -> dict[str, Any]:
     """Handle a daemon WebSocket message."""
     action = data.get("action")
@@ -2761,15 +2763,15 @@ async def _handle_daemon_message(
         pending_approvals = mgr.get_pending()
 
         # Filter to only show approvals for the current project
-        current_project_id: str | None = None
+        current_proj_id: str | None = None
         if orchestrator:
-            current_project_id = orchestrator.project_id
+            current_proj_id = orchestrator.project_id
         else:
-            current_project_id = daemon_state.get("project_name")
+            current_proj_id = daemon_state.get("project_name")
 
         # Use strict matching - only show approvals that explicitly match this project
-        if current_project_id:
-            pending_approvals = [p for p in pending_approvals if p.project_id == current_project_id]
+        if current_proj_id:
+            pending_approvals = [p for p in pending_approvals if p.project_id == current_proj_id]
 
         # Filter by step_id if provided
         if filter_step_id:

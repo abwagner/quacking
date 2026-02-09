@@ -538,7 +538,8 @@ Respond with the same JSON format as before (build_plan, ci_config, builder_spec
     def _coerce_numeric(value: Any, target_type: type = int) -> int | float:
         """Coerce a value to a number, handling range strings like '350-500'."""
         if isinstance(value, int | float):
-            return target_type(value)
+            result = target_type(value)
+            return int(result) if target_type is int else float(result)
         if isinstance(value, str):
             import re
 
@@ -547,12 +548,14 @@ Respond with the same JSON format as before (build_plan, ci_config, builder_spec
             if range_match:
                 low = float(range_match.group(1))
                 high = float(range_match.group(2))
-                return target_type((low + high) / 2)
+                mid = (low + high) / 2
+                return int(mid) if target_type is int else float(mid)
             # Handle strings with ~ prefix like "~200"
             cleaned = re.sub(r"[^\d.]", "", value)
             if cleaned:
-                return target_type(float(cleaned))
-        return target_type(0)
+                parsed = float(cleaned)
+                return int(parsed) if target_type is int else float(parsed)
+        return 0 if target_type is int else 0.0
 
     def _parse_planning_result(
         self,
@@ -585,7 +588,7 @@ Respond with the same JSON format as before (build_plan, ci_config, builder_spec
                     description=step.get("description", ""),
                     requirements=step.get("requirements", []),
                     dependencies=step.get("dependencies", []),
-                    estimated_loc=self._coerce_numeric(step.get("estimated_loc", 0), int),
+                    estimated_loc=int(self._coerce_numeric(step.get("estimated_loc", 0), int)),
                     estimated_hours=self._coerce_numeric(step.get("estimated_hours", 0.0), float),
                     parallelizable=step.get("parallelizable", True),
                     testing_requirements=step.get("testing_requirements", []),

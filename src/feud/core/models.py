@@ -407,7 +407,7 @@ class BuildQueueItem:
     commit_hash: str | None = None
     ci_results: CIResults | None = None
     retry_count: int = 0
-    subtask_commits: list[dict] | None = None
+    subtask_commits: list[dict[str, Any]] | None = None
 
 
 @dataclass

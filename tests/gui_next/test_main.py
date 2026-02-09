@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+nicegui = pytest.importorskip("nicegui", reason="NiceGUI not installed")
+
 from feud.gui_next.client import DaemonStatus
 
 
