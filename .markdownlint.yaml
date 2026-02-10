@@ -1,4 +1,4 @@
-# Markdownlint configuration for Feud docs
+# Markdownlint configuration for Quacking docs
 default: true
 
 # Disable line length - handled by editor

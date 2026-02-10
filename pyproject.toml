@@ -59,8 +59,8 @@ gui-next = [
 quacking = "quacking.cli:main"
 
 [project.urls]
-Repository = "https://github.com/abwagner/feud"
-Documentation = "https://github.com/abwagner/feud/tree/main/docs"
+Repository = "https://github.com/abwagner/quacking"
+Documentation = "https://github.com/abwagner/quacking/tree/main/docs"
 
 [build-system]
 requires = ["hatchling"]

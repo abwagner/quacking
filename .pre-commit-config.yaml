@@ -1,4 +1,4 @@
-# Pre-commit configuration for Feud VDD Framework
+# Pre-commit configuration for Quacking VDD Framework
 # Install: pip install pre-commit && pre-commit install
 
 repos:
