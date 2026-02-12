@@ -6,18 +6,22 @@ from typing import Any
 from nicegui import ui
 
 import quacking.gui_next.state as _state_mod
+from quacking.core.logging import get_logger
+from quacking.gui_next.client import PendingApproval
 from quacking.gui_next.state import state
 
+logger = get_logger("quacking.gui_next.components.panels")
 
-def format_approval_label(approval: dict[str, Any]) -> str:
+
+def format_approval_label(approval: PendingApproval) -> str:
     """Build a display label for a pending approval request.
 
     Handles None values gracefully — phase and project_id may be None
     when the approval is created before step context is set (e.g. during planning).
     """
-    agent = approval.get("agent_type") or "Agent"
-    phase = approval.get("phase") or ""
-    project = approval.get("project_id") or ""
+    agent = approval.agent_type or "Agent"
+    phase = approval.phase or ""
+    project = approval.project_id or ""
     parts = [agent]
     if phase:
         parts.append(phase)
@@ -62,6 +66,12 @@ def status_panel() -> None:
             ui.badge(state.phase.upper(), color=phase_color)
             if state.project_name:
                 ui.label(state.project_name).classes("text-lg font-medium")
+
+        # Rate limit indicator
+        if state.rate_limit_active:
+            with ui.row().classes("items-center gap-2 mb-2 p-2 bg-yellow-50 rounded"):
+                ui.icon("hourglass_top", color="orange")
+                ui.label(state.rate_limit_message).classes("text-sm text-orange-700")
 
         # Progress bar
         if state.steps_total > 0:
@@ -109,38 +119,85 @@ def status_panel() -> None:
 
                 ui.button("Resume", icon="play_arrow", on_click=on_resume).props("color=primary")
 
+            # Abort button — available during any active phase
+            if state.phase in ("building", "reviewing", "planning", "paused"):
+
+                async def on_abort() -> None:
+                    if _state_mod.client:
+                        ui.notify("Aborting...", type="warning")
+                        success = await _state_mod.client.abort()
+                        if success:
+                            ui.notify("Orchestration aborted", type="negative")
+                            status = await _state_mod.client.get_status()
+                            state.update_from_status(status)
+                            status_panel.refresh()
+
+                ui.button("Abort", icon="stop", on_click=on_abort).props("color=negative")
+
+
+_TRUNCATE_LEN = 2000
+
 
 def show_step_detail_dialog(step: Any) -> None:
     """Show a dialog with full step details and transcripts."""
+    invocations_page = {"value": 0}
+    invocations_per_page = 5
+    all_invocations: list[dict[str, Any]] = []
+
+    def _truncate(text: str) -> str:
+        if len(text) > _TRUNCATE_LEN:
+            return text[:_TRUNCATE_LEN] + f"\n... ({len(text):,} chars total)"
+        return text
+
+    def _render_invocations_page() -> None:
+        """Render current page of invocations."""
+        invocations_container.clear()
+        with invocations_container:
+            if not all_invocations:
+                ui.label("No invocations recorded yet").classes("text-gray-500 italic")
+                return
+
+            start = invocations_page["value"] * invocations_per_page
+            page = all_invocations[start : start + invocations_per_page]
+            total_pages = max(
+                1, (len(all_invocations) + invocations_per_page - 1) // invocations_per_page
+            )
+
+            for inv in page:
+                with ui.expansion(
+                    f"{inv.get('agent_type', 'Agent')} - {inv.get('phase', '')} "
+                    f"({inv.get('tokens', 0):,} tokens)"
+                ).classes("w-full"):
+                    if inv.get("prompt"):
+                        ui.label("Prompt:").classes("font-bold mt-2")
+                        ui.code(_truncate(inv["prompt"]), language="markdown").classes("w-full")
+                    if inv.get("response"):
+                        ui.label("Response:").classes("font-bold mt-2")
+                        ui.code(_truncate(inv["response"]), language="markdown").classes("w-full")
+
+            if total_pages > 1:
+                with ui.row().classes("justify-center items-center gap-4 mt-2"):
+
+                    def inv_prev() -> None:
+                        if invocations_page["value"] > 0:
+                            invocations_page["value"] -= 1
+                            _render_invocations_page()
+
+                    def inv_next() -> None:
+                        if invocations_page["value"] < total_pages - 1:
+                            invocations_page["value"] += 1
+                            _render_invocations_page()
+
+                    ui.button(icon="chevron_left", on_click=inv_prev).props("flat round size=sm")
+                    ui.label(f"{invocations_page['value'] + 1} / {total_pages}").classes("text-sm")
+                    ui.button(icon="chevron_right", on_click=inv_next).props("flat round size=sm")
 
     async def load_invocations() -> None:
         """Load step invocations (prompt/response pairs)."""
         if _state_mod.client:
             result = await _state_mod.client.get_step_invocations(step.step_id)
-            invocations = result.get("invocations", [])
-            invocations_container.clear()
-            with invocations_container:
-                if invocations:
-                    for inv in invocations:
-                        with ui.expansion(
-                            f"{inv.get('agent_type', 'Agent')} - {inv.get('phase', '')} "
-                            f"({inv.get('tokens', 0):,} tokens)"
-                        ).classes("w-full"):
-                            if inv.get("prompt"):
-                                ui.label("Prompt:").classes("font-bold mt-2")
-                                prompt_text = inv["prompt"][:3000]
-                                if len(inv["prompt"]) > 3000:
-                                    prompt_text += "\n... (truncated)"
-                                ui.code(prompt_text, language="markdown").classes("w-full")
-
-                            if inv.get("response"):
-                                ui.label("Response:").classes("font-bold mt-2")
-                                response_text = inv["response"][:3000]
-                                if len(inv["response"]) > 3000:
-                                    response_text += "\n... (truncated)"
-                                ui.code(response_text, language="markdown").classes("w-full")
-                else:
-                    ui.label("No invocations recorded yet").classes("text-gray-500 italic")
+            all_invocations.extend(result.get("invocations", []))
+            _render_invocations_page()
 
     with ui.dialog() as dialog, ui.card().classes("w-full max-w-4xl"):
         with ui.row().classes("justify-between items-center mb-4"):
@@ -156,6 +213,7 @@ def show_step_detail_dialog(step: Any) -> None:
             "reviewed": "green",
             "failed": "red",
             "blocked": "gray",
+            "skipped": "gray",
         }
         ui.badge(step.status.upper(), color=status_colors.get(step.status, "gray"))
 
@@ -211,7 +269,9 @@ def show_step_detail_dialog(step: Any) -> None:
         ui.label("Transcripts").classes("font-bold mt-6 mb-2")
         invocations_container = ui.column().classes("w-full")
         with invocations_container:
-            ui.label("Loading...").classes("text-gray-500 italic")
+            with ui.row().classes("items-center gap-2"):
+                ui.spinner(size="sm")
+                ui.label("Loading transcripts...").classes("text-gray-500 italic")
 
         # Load invocations asynchronously
         asyncio.create_task(load_invocations())
@@ -240,6 +300,7 @@ def worktree_panel() -> None:
             "reviewed": ("verified", "green"),
             "failed": ("error", "red"),
             "blocked": ("block", "gray"),
+            "skipped": ("skip_next", "gray"),
         }
 
         for step in state.steps[:10]:  # Show first 10
@@ -263,6 +324,21 @@ def worktree_panel() -> None:
                     ).classes("text-sm text-gray-600")
                 if step.current_activity:
                     ui.badge(step.current_activity[:20], color="blue")
+                # Skip button for pending/in_progress steps
+                if step.status in ("pending", "in_progress"):
+
+                    async def on_skip(sid: str = step.step_id) -> None:
+                        if _state_mod.client:
+                            success = await _state_mod.client.skip_step(sid)
+                            if success:
+                                ui.notify(f"Skipped {sid}", type="info")
+                                steps = await _state_mod.client.get_progress()
+                                state.update_steps(steps)
+                                worktree_panel.refresh()
+
+                    ui.button(icon="skip_next", on_click=on_skip).props(
+                        "flat round size=sm color=gray"
+                    ).tooltip("Skip this step")
                 ui.icon("chevron_right", color="gray")
 
         if len(state.steps) > 10:
@@ -321,7 +397,7 @@ def approvals_panel() -> None:
 
         for approval in state.pending_approvals[:5]:
 
-            async def approve(a_id: str = approval.get("id", "")) -> None:
+            async def approve(a_id: str = approval.id) -> None:
                 if _state_mod.client:
                     success = await _state_mod.client.approve_request(a_id)
                     if success:
@@ -330,7 +406,7 @@ def approvals_panel() -> None:
                         approvals_panel.refresh()
                         ui.notify("Approved")
 
-            async def reject(a_id: str = approval.get("id", "")) -> None:
+            async def reject(a_id: str = approval.id) -> None:
                 if _state_mod.client:
                     success = await _state_mod.client.reject_request(a_id)
                     if success:
@@ -343,10 +419,10 @@ def approvals_panel() -> None:
                 with ui.row().classes("justify-between items-start"):
                     with ui.column():
                         ui.label(format_approval_label(approval)).classes("font-medium")
-                        token_est = approval.get("token_estimate", {})
-                        ui.label(
-                            f"~{token_est.get('total_input', 0):,} tokens, ${token_est.get('estimated_cost', 0):.3f}"
-                        ).classes("text-sm text-gray-600")
+                        te = approval.token_estimate
+                        ui.label(f"~{te.total_input:,} tokens, ${te.estimated_cost:.3f}").classes(
+                            "text-sm text-gray-600"
+                        )
                     with ui.row().classes("gap-1"):
                         ui.button(icon="check", on_click=approve).props(
                             "flat color=positive size=sm"
@@ -376,6 +452,28 @@ def metrics_panel() -> None:
                 ui.label(f"${state.metrics.total_cost:.2f}").classes(
                     "text-lg font-medium text-green-600"
                 )
+
+        # Per-agent breakdown
+        if state.metrics.by_agent:
+            ui.separator().classes("my-4")
+            ui.label("Per-Agent Breakdown").classes("text-lg font-medium mb-2")
+
+            columns = [
+                {"name": "agent", "label": "Agent", "field": "agent", "align": "left"},
+                {"name": "tokens", "label": "Tokens", "field": "tokens", "align": "right"},
+                {"name": "cost", "label": "Cost", "field": "cost", "align": "right"},
+                {"name": "calls", "label": "Calls", "field": "calls", "align": "right"},
+            ]
+            rows = [
+                {
+                    "agent": summary.agent_type,
+                    "tokens": f"{summary.total_tokens:,}",
+                    "cost": f"${summary.cost:.3f}",
+                    "calls": str(summary.invocations),
+                }
+                for summary in state.metrics.by_agent.values()
+            ]
+            ui.table(columns=columns, rows=rows).classes("w-full")
 
 
 @ui.refreshable

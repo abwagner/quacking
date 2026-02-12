@@ -6,7 +6,7 @@ import pytest
 
 nicegui = pytest.importorskip("nicegui", reason="NiceGUI not installed")
 
-from quacking.gui_next.client import DaemonStatus
+from quacking.gui_next.client import DaemonEvent, DaemonStatus
 
 
 class TestHandleDaemonEvent:
@@ -37,7 +37,7 @@ class TestHandleDaemonEvent:
     async def test_step_complete_event(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "step.complete", "data": {}})
+        await handle_daemon_event(DaemonEvent(event="step.complete", data={}))
 
         self.mock_client.get_progress.assert_awaited_once()
         self.mock_state.update_steps.assert_called_once()
@@ -47,7 +47,7 @@ class TestHandleDaemonEvent:
     async def test_escalation_new_event(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "escalation.new", "data": {}})
+        await handle_daemon_event(DaemonEvent(event="escalation.new", data={}))
 
         self.mock_client.get_escalations.assert_awaited_once()
         self.mock_state.update_escalations.assert_called_once()
@@ -57,7 +57,7 @@ class TestHandleDaemonEvent:
     async def test_approval_needed_event(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "approval.needed", "data": {}})
+        await handle_daemon_event(DaemonEvent(event="approval.needed", data={}))
 
         self.mock_client.get_pending_approvals.assert_awaited_once()
         self.mock_state.update_approvals.assert_called_once()
@@ -66,7 +66,7 @@ class TestHandleDaemonEvent:
     async def test_orchestration_complete_event(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "orchestration.complete"})
+        await handle_daemon_event(DaemonEvent(event="orchestration.complete"))
 
         self.mock_client.get_status.assert_awaited_once()
         self.mock_state.update_from_status.assert_called_once()
@@ -77,7 +77,7 @@ class TestHandleDaemonEvent:
     async def test_orchestration_failed_event(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "orchestration.failed"})
+        await handle_daemon_event(DaemonEvent(event="orchestration.failed"))
 
         self.mock_client.get_status.assert_awaited_once()
         self.mock_ui.notify.assert_called_once_with("Orchestration failed", type="negative")
@@ -85,7 +85,7 @@ class TestHandleDaemonEvent:
     async def test_unknown_event_ignored(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "foo.bar.unknown"})
+        await handle_daemon_event(DaemonEvent(event="foo.bar.unknown"))
 
         # No client methods should have been called
         self.mock_client.get_progress.assert_not_awaited()
@@ -96,7 +96,7 @@ class TestHandleDaemonEvent:
     async def test_phase_changed_event(self):
         from quacking.gui_next.main import handle_daemon_event
 
-        await handle_daemon_event({"type": "event", "event": "phase.changed"})
+        await handle_daemon_event(DaemonEvent(event="phase.changed"))
 
         self.mock_client.get_status.assert_awaited_once()
         self.mock_state.update_from_status.assert_called_once()

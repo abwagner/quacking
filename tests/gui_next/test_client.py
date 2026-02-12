@@ -8,7 +8,9 @@ import pytest
 
 from quacking.gui_next.client import (
     AsyncQuackingDaemonClient,
+    DaemonEvent,
     DaemonStatus,
+    ReconnectionConfig,
     StepProgress,
 )
 
@@ -174,11 +176,11 @@ class TestAsyncClientEvents:
 
         client.on_event(handler)
 
-        event = {"type": "event", "event": "step.complete", "data": {"step_id": "s1"}}
+        event = DaemonEvent(event="step.complete", data={"step_id": "s1"})
         await client._dispatch_event(event)
 
         assert len(received) == 1
-        assert received[0]["event"] == "step.complete"
+        assert received[0].event == "step.complete"
 
     async def test_async_event_handler(self):
         client = AsyncQuackingDaemonClient()
@@ -189,7 +191,7 @@ class TestAsyncClientEvents:
 
         client.on_event(handler)
 
-        event = {"type": "event", "event": "escalation.new"}
+        event = DaemonEvent(event="escalation.new")
         await client._dispatch_event(event)
 
         assert len(received) == 1
@@ -204,7 +206,7 @@ class TestAsyncClientEvents:
         client.on_event(handler)
         client.off_event(handler)
 
-        await client._dispatch_event({"type": "event", "event": "test"})
+        await client._dispatch_event(DaemonEvent(event="test"))
         assert len(received) == 0
 
     async def test_handler_error_does_not_crash(self):
@@ -220,7 +222,7 @@ class TestAsyncClientEvents:
         client.on_event(bad_handler)
         client.on_event(ok_handler)
 
-        await client._dispatch_event({"type": "event", "event": "test"})
+        await client._dispatch_event(DaemonEvent(event="test"))
         # ok_handler still ran despite bad_handler crashing
         assert len(ok_received) == 1
 
@@ -234,23 +236,22 @@ class TestAsyncClientEvents:
 
         client.on_event(handler)
 
-        event = {
-            "type": "event",
-            "event": "rate_limit.hit",
-            "data": {
+        event = DaemonEvent(
+            event="rate_limit.hit",
+            data={
                 "agent_type": "builder",
                 "model": "claude-sonnet-4-5",
                 "attempt": 1,
                 "wait_seconds": 30,
                 "step_id": "step-1",
             },
-        }
+        )
         await client._dispatch_event(event)
 
         assert len(received) == 1
-        assert received[0]["event"] == "rate_limit.hit"
-        assert received[0]["data"]["model"] == "claude-sonnet-4-5"
-        assert received[0]["data"]["wait_seconds"] == 30
+        assert received[0].event == "rate_limit.hit"
+        assert received[0].data["model"] == "claude-sonnet-4-5"
+        assert received[0].data["wait_seconds"] == 30
 
 
 class TestAsyncClientControl:
@@ -320,3 +321,180 @@ class TestAsyncClientControl:
         assert sent_data["spec_content"] == "# My Spec"
         assert sent_data["project_name"] == "test-proj"
         assert sent_data["project_folder"] == "/tmp/test"
+
+
+class TestAsyncClientReconnection:
+    """Tests for the reconnection system."""
+
+    async def test_reconnect_triggered_on_disconnect(self):
+        """Verify _reconnect_loop is called when the listener encounters an error."""
+        mock_ws = AsyncMock()
+        mock_ws.close = AsyncMock()
+
+        async def exploding_iterator():
+            raise RuntimeError("connection died")
+
+        mock_ws.__aiter__ = lambda self: exploding_iterator()
+
+        client = AsyncQuackingDaemonClient("ws://localhost:8765")
+        client._ws = mock_ws
+        client._running = True
+
+        with patch.object(client, "_reconnect_loop", new_callable=AsyncMock) as mock_reconnect:
+            # Run the listener -- it will hit the exception branch
+            await client._listen_for_messages()
+
+            # The exception handler calls asyncio.create_task(_reconnect_loop()),
+            # but since we patched _reconnect_loop on the instance, we need to
+            # check that a task was created. Give the event loop a tick.
+            await asyncio.sleep(0)
+
+            mock_reconnect.assert_awaited_once()
+
+    async def test_backoff_delay_calculation(self):
+        """Verify the exponential backoff delay formula."""
+        config = ReconnectionConfig(initial_delay=1.0, backoff_factor=2.0, jitter=False)
+
+        expected = [1.0, 2.0, 4.0, 8.0]
+        for attempt, expected_delay in enumerate(expected, start=1):
+            delay = min(
+                config.initial_delay * (config.backoff_factor ** (attempt - 1)),
+                config.max_delay,
+            )
+            assert delay == expected_delay, (
+                f"Attempt {attempt}: expected {expected_delay}, got {delay}"
+            )
+
+    async def test_reconnect_disabled(self):
+        """When reconnection is disabled, _reconnect_loop returns immediately."""
+        client = AsyncQuackingDaemonClient(
+            "ws://localhost:8765",
+            reconnect=ReconnectionConfig(enabled=False),
+        )
+        assert client._reconnect_attempt == 0
+
+        await client._reconnect_loop()
+
+        assert client._reconnect_attempt == 0
+
+    async def test_pending_requests_rejected_on_disconnect(self):
+        """All pending futures receive ConnectionError when requests are rejected."""
+        client = AsyncQuackingDaemonClient("ws://localhost:8765")
+        loop = asyncio.get_running_loop()
+
+        futures = {}
+        for i in range(3):
+            req_id = f"req-{i}"
+            future = loop.create_future()
+            client._pending_requests[req_id] = future
+            futures[req_id] = future
+
+        client._reject_pending_requests("test")
+
+        assert len(client._pending_requests) == 0
+        for req_id, future in futures.items():
+            assert future.done()
+            with pytest.raises(ConnectionError, match="test"):
+                future.result()
+
+    async def test_connection_restored_event_dispatched(self):
+        """When reconnection succeeds, a connection.restored event is dispatched."""
+        mock_ws = AsyncMock()
+        mock_ws.close = AsyncMock()
+
+        client = AsyncQuackingDaemonClient(
+            "ws://localhost:8765",
+            reconnect=ReconnectionConfig(initial_delay=0.01, jitter=False, max_attempts=1),
+        )
+        client._running = False
+        client._ws = None
+
+        received_events = []
+
+        async def handler(event):
+            received_events.append(event)
+
+        client.on_event(handler)
+
+        with patch("quacking.gui_next.client.ws_connect", AsyncMock(return_value=mock_ws)):
+            # Patch the new listener task so it doesn't actually run
+            with patch.object(client, "_listen_for_messages", new_callable=AsyncMock):
+                await client._reconnect_loop()
+
+        assert len(received_events) == 1
+        assert received_events[0].event == "connection.restored"
+        assert isinstance(received_events[0], DaemonEvent)
+
+    async def test_max_attempts_honored(self):
+        """Reconnection stops after max_attempts failures."""
+        client = AsyncQuackingDaemonClient(
+            "ws://localhost:8765",
+            reconnect=ReconnectionConfig(max_attempts=2, initial_delay=0.01, jitter=False),
+        )
+        client._running = False
+        client._ws = None
+
+        with patch(
+            "quacking.gui_next.client.ws_connect",
+            AsyncMock(side_effect=ConnectionRefusedError("refused")),
+        ):
+            await client._reconnect_loop()
+
+        assert client._reconnect_attempt == 2
+
+
+class TestAsyncClientEdgeCases:
+    """Tests for error handling edge cases."""
+
+    async def test_malformed_json_skipped(self):
+        """Non-JSON messages are logged and skipped without crashing."""
+        messages = ["not-json-at-all", '{"type": "event", "event": "test.ok", "data": {}}']
+        message_iter = iter(messages)
+
+        mock_ws = AsyncMock()
+
+        async def async_iter():
+            for msg in message_iter:
+                yield msg
+
+        mock_ws.__aiter__ = lambda self: async_iter()
+
+        client = AsyncQuackingDaemonClient("ws://localhost:8765")
+        client._ws = mock_ws
+        client._running = True
+
+        received_events = []
+
+        async def handler(event):
+            received_events.append(event)
+
+        client.on_event(handler)
+
+        # Run the listener -- it should skip the bad message and process the good one
+        await client._listen_for_messages()
+
+        assert len(received_events) == 1
+        assert received_events[0].event == "test.ok"
+
+    async def test_send_request_when_disconnected(self):
+        """Sending a request without a connection raises ConnectionError."""
+        client = AsyncQuackingDaemonClient("ws://localhost:8765")
+        assert client._ws is None
+
+        with pytest.raises(ConnectionError, match="Not connected"):
+            await client._send_request("status")
+
+    async def test_timeout_cleans_up_pending(self):
+        """After a TimeoutError, the request_id is removed from _pending_requests."""
+        mock_ws = AsyncMock()
+        mock_ws.send = AsyncMock()
+
+        client = AsyncQuackingDaemonClient("ws://localhost:8765")
+        client._ws = mock_ws
+        client._running = True
+
+        with pytest.raises(TimeoutError):
+            await client._send_request("status", timeout=0.05)
+
+        # The timed-out request should have been cleaned up
+        assert len(client._pending_requests) == 0

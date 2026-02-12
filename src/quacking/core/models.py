@@ -30,6 +30,7 @@ class StepStatus(str, Enum):
     CI_FAILED = "ci_failed"
     REVIEWED = "reviewed"
     BLOCKED = "blocked"
+    SKIPPED = "skipped"
 
 
 class ReviewStatus(str, Enum):

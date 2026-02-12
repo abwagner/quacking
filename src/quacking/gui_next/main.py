@@ -5,33 +5,43 @@ Slim orchestrator that wires event handlers, connection management,
 page routes, and app lifecycle together.
 """
 
-from typing import Any
+import asyncio
 
 from nicegui import app, ui
 
 # Import pages package to register all @ui.page routes
 import quacking.gui_next.pages  # noqa: F401
 import quacking.gui_next.state as _state_mod
-from quacking.gui_next.client import AsyncQuackingDaemonClient
+from quacking.core.logging import get_logger
+from quacking.gui_next.client import AsyncQuackingDaemonClient, AuthConfig, DaemonEvent
 from quacking.gui_next.components.panels import (
     approvals_panel,
     escalations_panel,
+    metrics_panel,
     status_panel,
     worktree_panel,
 )
-from quacking.gui_next.state import disconnect_from_daemon, refresh_all_data, state
+from quacking.gui_next.state import (
+    RateLimitRecord,
+    disconnect_from_daemon,
+    refresh_all_data,
+    state,
+)
+
+logger = get_logger("quacking.gui_next.main")
 
 # =============================================================================
 # Event Handlers
 # =============================================================================
 
 
-async def handle_daemon_event(event: dict[str, Any]) -> None:
+async def handle_daemon_event(event: DaemonEvent) -> None:
     """Handle push events from the daemon.
 
-    The daemon broadcasts: {"type": "event", "event": "<name>", "data": {...}}
+    The daemon broadcasts DaemonEvent with event name and data payload.
     """
-    event_name = event.get("event", "")
+    event_name = event.event
+    logger.debug("daemon_event", event_name=event_name)
 
     if event_name == "step.complete":
         # Refresh step progress
@@ -69,12 +79,34 @@ async def handle_daemon_event(event: dict[str, Any]) -> None:
                 ui.notify("Orchestration complete", type="positive")
 
     elif event_name == "rate_limit.hit":
-        # Show rate limit warning notification
-        data = event.get("data", {})
+        # Track rate limit and show persistent notification
+        data = event.data
         model = data.get("model", "unknown")
         wait = data.get("wait_seconds", 0)
         step_id = data.get("step_id", "")
         agent = data.get("agent_type", "")
+
+        record = RateLimitRecord(
+            agent_type=agent,
+            model=model,
+            wait_seconds=wait,
+            step_id=step_id,
+            timestamp=data.get("timestamp", ""),
+        )
+        state.rate_limit_history.append(record)
+        state.rate_limit_active = True
+        state.rate_limit_message = f"{agent} ({model}) — waiting {wait}s"
+        status_panel.refresh()
+
+        # Schedule clearing the active flag
+        async def _clear_rate_limit() -> None:
+            await asyncio.sleep(wait)
+            state.rate_limit_active = False
+            state.rate_limit_message = ""
+            status_panel.refresh()
+
+        asyncio.create_task(_clear_rate_limit())
+
         ui.notify(
             f"Rate limit hit: {agent} ({model}) — waiting {wait}s"
             + (f" [step {step_id}]" if step_id else ""),
@@ -89,6 +121,17 @@ async def handle_daemon_event(event: dict[str, Any]) -> None:
             state.update_from_status(status)
             status_panel.refresh()
 
+    elif event_name == "connection.restored":
+        # Re-fetch all state after reconnection
+        logger.info("connection_restored")
+        await refresh_all_data()
+        status_panel.refresh()
+        worktree_panel.refresh()
+        escalations_panel.refresh()
+        approvals_panel.refresh()
+        metrics_panel.refresh()
+        ui.notify("Reconnected to daemon", type="positive")
+
 
 async def connect_to_daemon(notify: bool = True) -> None:
     """Connect to the daemon and start listening for events."""
@@ -101,7 +144,8 @@ async def connect_to_daemon(notify: bool = True) -> None:
         if notify:
             ui.notify(f"Connecting to {state.daemon_url}...", type="info")
 
-        _state_mod.client = AsyncQuackingDaemonClient(state.daemon_url)
+        auth = AuthConfig(token=state.auth_token) if state.auth_token else None
+        _state_mod.client = AsyncQuackingDaemonClient(state.daemon_url, auth=auth)
         _state_mod.client.on_event(handle_daemon_event)
 
         connected = await _state_mod.client.connect()
@@ -119,6 +163,7 @@ async def connect_to_daemon(notify: bool = True) -> None:
                 ui.notify("Cannot connect to daemon", type="negative")
             status_panel.refresh()
     except Exception as e:
+        logger.warning("connect_to_daemon_failed", error=str(e))
         state.connected = False
         state.error = str(e)
         if notify:
@@ -148,6 +193,7 @@ def run_app(
     port: int = 8080,
     daemon_url: str = "ws://localhost:8765",
     reload: bool = False,
+    auth_token: str | None = None,
 ) -> None:
     """
     Run the NiceGUI application.
@@ -156,8 +202,17 @@ def run_app(
         port: Port to run on
         daemon_url: WebSocket URL of the Quacking daemon
         reload: Enable auto-reload for development
+        auth_token: Optional auth token for daemon connection
     """
-    state.daemon_url = daemon_url
+    from quacking.gui_next.utils.settings import GUISettings
+
+    # Load persisted settings
+    settings = GUISettings.load()
+
+    # CLI args override persisted settings
+    state.daemon_url = daemon_url or settings.daemon_url
+    state.auth_token = auth_token
+    state.sidebar_collapsed = settings.sidebar_collapsed
 
     ui.run(
         title="Quacking - VDD Dashboard",

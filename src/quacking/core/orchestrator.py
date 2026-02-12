@@ -185,6 +185,7 @@ class VDDOrchestrator:
         # State
         self._phase = "idle"
         self._paused = False
+        self._aborted = False
 
         # Activity tracking for GUI
         self.current_step_id: str | None = None
@@ -203,6 +204,27 @@ class VDDOrchestrator:
         self._logger.warning("rate_limit_hit_orchestrator", **info)
         if self.on_rate_limit:
             self.on_rate_limit(info)
+
+    def abort(self) -> None:
+        """Abort the current orchestration.
+
+        Sets the abort flag which the build loop checks on each tick.
+        The orchestration will stop at the next safe point.
+        """
+        self._aborted = True
+        self._phase = "aborted"
+        self._logger.info("orchestration_aborted")
+
+    def skip_step(self, step_id: str) -> None:
+        """Skip a specific step.
+
+        Delegates to the scheduler which marks the step as SKIPPED
+        and re-evaluates dependent steps.
+        """
+        if self.scheduler is None:
+            raise OrchestratorError("Scheduler not initialized")
+        self.scheduler.skip_step(step_id)
+        self._logger.info("step_skipped", step_id=step_id)
 
     # =========================================================================
     # AGENT PROPERTIES (lazy initialization)
@@ -390,6 +412,9 @@ class VDDOrchestrator:
             if self.scheduler is None:
                 raise OrchestratorError("Scheduler not initialized")
             while not self.scheduler.all_complete():
+                if self._aborted:
+                    raise OrchestratorError("Orchestration aborted by user")
+
                 if self._paused:
                     self._phase = "paused"
                     await asyncio.sleep(1)
@@ -1390,6 +1415,9 @@ class VDDOrchestrator:
         try:
             tick_count = 0
             while not self.scheduler.all_complete():
+                if self._aborted:
+                    raise OrchestratorError("Orchestration aborted by user")
+
                 if self._paused:
                     self._phase = "paused"
                     await asyncio.sleep(1)

@@ -1514,8 +1514,9 @@ def doctor(ctx: click.Context) -> None:
 @main.command()
 @click.option("--port", "-p", type=int, default=8765, help="WebSocket port")
 @click.option("--host", type=str, default="localhost", help="Host to bind to")
+@click.option("--auth-token", type=str, default=None, help="Auth token for client connections")
 @click.pass_context
-def daemon(ctx: click.Context, port: int, host: str) -> None:
+def daemon(ctx: click.Context, port: int, host: str, auth_token: str | None) -> None:
     """
     Run Quacking in daemon mode with WebSocket API.
 
@@ -1561,6 +1562,7 @@ async def _run_daemon(config: QuackingConfig, host: str, port: int) -> None:
     daemon_state: dict[str, Any] = {
         "orchestrator": None,
         "orchestrator_task": None,
+        "auth_token": auth_token,
     }
 
     # Initialize daemon-level persistence for approvals
@@ -1759,6 +1761,14 @@ async def _run_daemon(config: QuackingConfig, host: str, port: int) -> None:
             daemon_state["orchestrator_task"] = None
 
     async def handler(websocket: Any) -> None:
+        # Validate auth token if configured
+        if auth_token:
+            auth_header = websocket.request.headers.get("Authorization", "")
+            expected = f"Bearer {auth_token}"
+            if auth_header != expected:
+                await websocket.close(4001, "Unauthorized")
+                return
+
         clients.add(websocket)
         try:
             async for message in websocket:
@@ -1961,6 +1971,30 @@ async def _handle_daemon_message(
         if signal_file.exists():
             signal_file.unlink()
         return {"type": "ack", "action": "resume"}
+
+    elif action == "abort":
+        orchestrator = daemon_state.get("orchestrator")
+        if orchestrator:
+            orchestrator.abort()
+        else:
+            # Write abort signal file for a not-yet-started orchestration
+            signal_file = project_dir / "abort_signal"
+            signal_file.parent.mkdir(parents=True, exist_ok=True)
+            signal_file.write_text(datetime.now().isoformat())
+        return {"type": "ack", "action": "abort"}
+
+    elif action == "skip_step":
+        step_id = data.get("step_id")
+        if not step_id:
+            return {"type": "error", "message": "step_id is required"}
+        orchestrator = daemon_state.get("orchestrator")
+        if orchestrator:
+            try:
+                orchestrator.skip_step(step_id)
+                return {"type": "ack", "action": "skip_step", "step_id": step_id}
+            except Exception as e:
+                return {"type": "error", "message": str(e)}
+        return {"type": "error", "message": "No active orchestration"}
 
     elif action == "escalations":
         handler = EscalationHandler(project_dir / "escalations")

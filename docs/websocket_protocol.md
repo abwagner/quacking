@@ -28,10 +28,15 @@ Default: `ws://localhost:8765`
 
 ### Authentication
 
-**Note:** The current implementation does not require authentication for local connections. For production deployments with network exposure, implement authentication via:
+When the daemon is started with `--auth-token`, clients must provide a Bearer token in the WebSocket connection headers:
 
-- Bearer token in connection URL: `ws://localhost:8765?token=<token>`
-- First message authentication handshake
+```
+Authorization: Bearer <token>
+```
+
+Connections without a valid token are closed with code `4001 Unauthorized`.
+
+For local development without `--auth-token`, no authentication is required.
 
 ## Message Format
 
@@ -171,6 +176,50 @@ Resume a paused orchestration.
 {
   "type": "ack",
   "action": "resume"
+}
+```
+
+### `abort` - Abort Orchestration
+
+Abort the running orchestration. The orchestration stops at the next safe point (between steps). Projects can be recovered via WAL recovery.
+
+**Request:**
+
+```json
+{
+  "action": "abort"
+}
+```
+
+**Response:**
+
+```json
+{
+  "type": "ack",
+  "action": "abort"
+}
+```
+
+### `skip_step` - Skip a Build Step
+
+Skip a specific step. The step is marked as SKIPPED and dependent steps can proceed. If the builder is currently working on this step, it is freed.
+
+**Request:**
+
+```json
+{
+  "action": "skip_step",
+  "step_id": "step-3"
+}
+```
+
+**Response:**
+
+```json
+{
+  "type": "ack",
+  "action": "skip_step",
+  "step_id": "step-3"
 }
 ```
 

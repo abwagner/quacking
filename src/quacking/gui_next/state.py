@@ -13,10 +13,30 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from quacking.gui_next.client import DaemonStatus, Escalation, Metrics, StepProgress
+from quacking.core.logging import get_logger
+from quacking.gui_next.client import (
+    DaemonStatus,
+    Escalation,
+    Metrics,
+    PendingApproval,
+    StepProgress,
+)
 
 if TYPE_CHECKING:
     from quacking.gui_next.client import AsyncQuackingDaemonClient
+
+logger = get_logger("quacking.gui_next.state")
+
+
+@dataclass
+class RateLimitRecord:
+    """Record of a rate limit event."""
+
+    agent_type: str
+    model: str
+    wait_seconds: int
+    step_id: str
+    timestamp: str
 
 
 @dataclass
@@ -31,6 +51,7 @@ class AppState:
     connected: bool = False
     daemon_url: str = "ws://localhost:8765"
     error: str | None = None
+    auth_token: str | None = None
 
     # Project state
     project_name: str | None = None
@@ -47,9 +68,14 @@ class AppState:
     # Data collections
     steps: list[StepProgress] = field(default_factory=list)
     escalations: list[Escalation] = field(default_factory=list)
-    pending_approvals: list[dict[str, Any]] = field(default_factory=list)
+    pending_approvals: list[PendingApproval] = field(default_factory=list)
     metrics: Metrics = field(default_factory=Metrics)
     history: dict[str, Any] = field(default_factory=lambda: {"nodes": [], "edges": []})
+
+    # Rate limit tracking
+    rate_limit_history: list[RateLimitRecord] = field(default_factory=list)
+    rate_limit_active: bool = False
+    rate_limit_message: str = ""
 
     # UI state
     current_page: str = "dashboard"
@@ -76,7 +102,7 @@ class AppState:
         """Update escalations list."""
         self.escalations = escalations
 
-    def update_approvals(self, approvals: list[dict[str, Any]]) -> None:
+    def update_approvals(self, approvals: list[PendingApproval]) -> None:
         """Update pending approvals list."""
         self.pending_approvals = approvals
 
@@ -126,13 +152,15 @@ client: AsyncQuackingDaemonClient | None = None
 def reset_state() -> None:
     """Reset state to defaults (e.g., when disconnecting)."""
     global state
-    state = AppState(daemon_url=state.daemon_url)
+    state = AppState(daemon_url=state.daemon_url, auth_token=state.auth_token)
 
 
 async def refresh_all_data() -> None:
     """Fetch all data from the daemon and update state."""
     if not client:
         return
+
+    logger.debug("refresh_all_data")
 
     status = await client.get_status()
     state.update_from_status(status)
@@ -157,3 +185,4 @@ async def disconnect_from_daemon() -> None:
         await client.disconnect()
         client = None
     reset_state()
+    logger.info("disconnected_from_daemon")

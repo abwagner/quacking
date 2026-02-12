@@ -220,6 +220,58 @@ uv sync
 
 2. **Try different browser:** Some browsers have stricter security.
 
+### NiceGUI: Connection Lost / Reconnection
+
+**Cause:** Daemon restarted, network interruption, or process crash.
+
+**Behavior:** The NiceGUI client automatically reconnects with exponential backoff (1s → 2s → 4s → ... → 60s max). During reconnection:
+
+- All pending API requests are rejected with `ConnectionError`
+- A `connection.restored` event is dispatched when reconnection succeeds
+- All panels auto-refresh after reconnection
+
+**If auto-reconnect fails:**
+
+1. **Check daemon is running:**
+
+   ```bash
+   quacking daemon --port 8765
+   ```
+
+2. **Change daemon URL in sidebar:** Update the Daemon URL field in the sidebar Settings and click Apply.
+
+3. **Restart the GUI:**
+
+   ```bash
+   uv run quacking gui-next --port 8080
+   ```
+
+### NiceGUI: Rate Limit Warning Persists
+
+**Cause:** The daemon is hitting Anthropic API rate limits.
+
+**Behavior:** A yellow warning badge appears in the status panel and auto-clears after the wait period.
+
+**Solutions:**
+
+1. **Wait:** Rate limits are temporary; the badge clears automatically.
+2. **Check your API plan:** Higher tiers have higher rate limits.
+3. **Pause orchestration** to let rate limits reset.
+
+### NiceGUI: Authentication Failed
+
+**Cause:** Auth token mismatch between GUI and daemon.
+
+**Solutions:**
+
+1. **Start daemon with token:**
+
+   ```bash
+   quacking daemon --auth-token my-secret-token
+   ```
+
+2. **Set token in GUI:** Pass `--auth-token` when starting the GUI, or set it programmatically before connecting.
+
 ---
 
 ## Orchestration Issues

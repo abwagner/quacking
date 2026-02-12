@@ -125,9 +125,10 @@ class WorkScheduler:
             if item.status != StepStatus.PENDING:
                 continue
 
-            # Check all dependencies are reviewed
+            # Check all dependencies are reviewed or skipped
             deps_satisfied = all(
-                self.get_step_status(dep) == StepStatus.REVIEWED for dep in item.dependencies
+                self.get_step_status(dep) in (StepStatus.REVIEWED, StepStatus.SKIPPED)
+                for dep in item.dependencies
             )
 
             if deps_satisfied:
@@ -481,9 +482,28 @@ class WorkScheduler:
     # STATUS AND PROGRESS
     # =========================================================================
 
+    def skip_step(self, step_id: str) -> None:
+        """Skip a step and re-evaluate dependents.
+
+        A skipped step is treated as complete for dependency resolution,
+        allowing dependent steps to proceed.
+        """
+        item = self.get_build_item(step_id)
+        if item.status in (StepStatus.REVIEWED, StepStatus.SKIPPED):
+            return  # Already done
+
+        # If builder is working on this step, free it
+        if item.status == StepStatus.IN_PROGRESS and self.current_step_id == step_id:
+            self.builder_busy = False
+            self.current_step_id = None
+
+        item.status = StepStatus.SKIPPED
+
     def all_complete(self) -> bool:
-        """Check if all steps are complete."""
-        return all(item.status == StepStatus.REVIEWED for item in self.build_queue)
+        """Check if all steps are complete (reviewed or skipped)."""
+        return all(
+            item.status in (StepStatus.REVIEWED, StepStatus.SKIPPED) for item in self.build_queue
+        )
 
     def get_progress(self) -> dict[str, int | float]:
         """Get progress summary."""
@@ -494,7 +514,9 @@ class WorkScheduler:
         ci_passed = sum(1 for i in self.build_queue if i.status == StepStatus.CI_PASSED)
         reviewed = sum(1 for i in self.build_queue if i.status == StepStatus.REVIEWED)
         failed = sum(1 for i in self.build_queue if i.status == StepStatus.CI_FAILED)
+        skipped = sum(1 for i in self.build_queue if i.status == StepStatus.SKIPPED)
 
+        complete = reviewed + skipped
         return {
             "total": total,
             "pending": pending,
@@ -503,7 +525,8 @@ class WorkScheduler:
             "ci_passed": ci_passed,
             "reviewed": reviewed,
             "failed": failed,
-            "complete_percent": (reviewed / total * 100) if total > 0 else 0,
+            "skipped": skipped,
+            "complete_percent": (complete / total * 100) if total > 0 else 0,
         }
 
     def get_state(self) -> SchedulerState:
@@ -527,7 +550,9 @@ class WorkScheduler:
                 continue
 
             missing_deps = [
-                dep for dep in item.dependencies if self.get_step_status(dep) != StepStatus.REVIEWED
+                dep
+                for dep in item.dependencies
+                if self.get_step_status(dep) not in (StepStatus.REVIEWED, StepStatus.SKIPPED)
             ]
 
             if missing_deps:

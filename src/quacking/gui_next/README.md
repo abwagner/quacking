@@ -81,6 +81,13 @@ Navigate to `http://localhost:8081`.
 | File Picker | Text input | Native OS dialog (AppleScript/zenity) |
 | Framework | Streamlit | NiceGUI (FastAPI + Starlette) |
 
+## Related Documentation
+
+- [NiceGUI GUI Documentation](../../docs/Quacking_GUI_NiceGUI.md) - Complete NiceGUI GUI documentation
+- [GUI Design](../../docs/Quacking_GUI_Design.md) - Conceptual design and shared concepts
+- [Streamlit GUI](../../docs/Quacking_GUI_Streamlit.md) - Legacy GUI implementation
+- [WebSocket Protocol](../../docs/websocket_protocol.md) - Full daemon API specification
+
 ## Development
 
 ### Directory Structure

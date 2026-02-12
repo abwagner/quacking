@@ -1,8 +1,8 @@
 # VDD GUI Design
 
 **Parent Document:** [Quacking_TDD.md](./Quacking_TDD.md)
-**Version:** 0.6
-**Last Updated:** January 18, 2026
+**Version:** 0.7
+**Last Updated:** February 6, 2026
 
 ---
 
@@ -228,7 +228,7 @@ flowchart LR
     Inputs --> Agent --> Outputs
 ```
 
-### 3.3 Building Mode Detail
+### 3.4 Building Mode Detail
 
 ```mermaid
 flowchart TB
@@ -320,284 +320,138 @@ stateDiagram-v2
 
 ---
 
-## 5. Technology Stack
+## 5. Orchestrator API Interface
 
-### 5.1 Initial Implementation (Streamlit)
+The GUI communicates with the orchestrator through a WebSocket interface. All communication is WebSocket-based; there is no REST API.
 
-The first implementation uses Streamlit for rapid development:
+### 5.1 WebSocket Events (Real-time)
 
-| Component | Technology | Rationale |
-|-----------|-----------|-----------|
-| Framework | Streamlit | Python-native, rapid development, built-in widgets |
-| Real-time Updates | WebSocket (polling) | Connects to existing daemon |
-| State | Streamlit session_state | Built-in state management |
-| Styling | Streamlit + Custom CSS | Quick theming |
+The daemon broadcasts events to all connected clients. Events follow this format:
 
-**Advantages:**
+```json
+{
+  "type": "event",
+  "event": "<event_name>",
+  "data": { ... },
+  "timestamp": "ISO 8601 timestamp"
+}
+```
 
-- Single language (Python) - matches rest of codebase
-- No build step required
-- Easy deployment
-- Built-in widgets for common UI patterns
+**Event Types:**
 
-**Launch:** `quacking gui` or `streamlit run src/quacking/gui/app.py`
+| Event | Description | Payload |
+|-------|-------------|---------|
+| `step.complete` | A build step has completed | `step_id`, `status`, `commit_hash`, `metrics` |
+| `escalation.new` | A new escalation requires human decision | `escalation_id`, `question`, `context`, `options` |
+| `approval.needed` | Token budget approval required | `request_id`, `tokens_requested`, `reason` |
+| `orchestration.started` | Orchestration has begun | `project_id`, `phase` |
+| `orchestration.complete` | Orchestration finished successfully | `status`, `steps_completed` |
+| `orchestration.failed` | Orchestration failed | `error`, `phase` |
+| `phase.changed` | Orchestration phase changed | `phase`, `previous_phase` |
+| `rate_limit.hit` | API rate limit encountered | `retry_after`, `limit_type` |
+| `connection.restored` | WebSocket connection restored after disconnect | (no payload) |
 
-### 5.2 Future Implementation (React)
+See `docs/websocket_protocol.md` for the complete protocol specification.
 
-For a more sophisticated UI, consider React:
+### 5.2 Communication Protocol
 
-| Component | Recommended Technology | Rationale |
-|-----------|----------------------|-----------|
-| Framework | React + TypeScript | Rich component ecosystem, type safety |
-| State Management | Zustand or Redux | Handle complex agent state |
-| Real-time Updates | WebSocket | Live agent activity feed |
-| Visualization | D3.js or React Flow | Work tree, DAG visualization |
-| Git Integration | isomorphic-git | Browser-based git operations |
-| Styling | Tailwind CSS | Rapid UI development |
-| Backend | FastAPI (Python) | Matches orchestrator language |
+**WebSocket-Only Communication:**
 
----
+- All daemon communication goes through `ws://localhost:8765` (default)
+- Request/response pattern with `action` field
+- Server broadcasts events to all connected clients
+- No REST endpoints exist
 
-## 6. Orchestrator API Interface
+**Request Format:**
 
-The GUI communicates with the orchestrator through the following interface:
+```json
+{
+  "action": "status|start|pause|resume|progress|metrics|escalations|history|...",
+  "request_id": "optional-client-id",
+  ... // action-specific fields
+}
+```
 
-### 6.1 WebSocket Events (Real-time)
+**Response Format:**
 
-| Event | Direction | Payload |
-|-------|-----------|---------|
-| `agent.status` | Server -> Client | Agent ID, status, current task, tokens |
-| `step.progress` | Server -> Client | Step ID, phase, metrics |
-| `escalation.new` | Server -> Client | Escalation details, options |
-| `metrics.update` | Server -> Client | Updated session metrics |
+```json
+{
+  "type": "ack|status|progress|metrics|error|...",
+  "request_id": "echoed-from-request",
+  ... // response-specific fields
+}
+```
 
-### 6.2 REST Endpoints
+See `docs/websocket_protocol.md` for full protocol specification including all actions and their request/response formats.
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/projects` | GET | List all projects |
-| `/api/projects/{id}` | GET | Get project details |
-| `/api/projects/{id}/start` | POST | Start build process |
-| `/api/projects/{id}/pause` | POST | Pause build process |
-| `/api/projects/{id}/escalations` | GET | Get pending escalations |
-| `/api/projects/{id}/escalations/{eid}` | POST | Resolve escalation |
-| `/api/projects/{id}/metrics` | GET | Get project metrics |
-| `/api/projects/{id}/history` | GET | Get process history DAG |
+### 5.3 Data Models
 
-### 6.3 Data Models
+**Metrics:**
 
 See `pseudocode/metrics.py` for:
 
-- `StepMetrics` - Per-step metrics
+- `StepMetrics` - Per-step metrics (timing, tokens, cost, quality indicators)
 - `ProjectMetrics` - Aggregate project metrics
-- `AgentMetrics` - Per-agent tracking
+- `AgentMetrics` - Per-agent tracking (Builder, Code Reviewer, Spec Reviewer, Spec Manager)
+
+**History:**
 
 See `pseudocode/history_manager.py` for:
 
 - `HistoryNode` - Process history DAG nodes
-- `NodeType` - Event types in the history
+- `NodeType` - Event types in the history (plan_created, step_assigned, step_committed, step_reviewed, spec_eval, code_eval, spec_update, feedback_gen, human_decision, context_reset)
+
+**Escalations:**
+
+- `Escalation` - Human decision points with question, context, and options
+- Escalation types: spec_change_request, finding_dispute, approval_request
+
+**Approvals:**
+
+- `ApprovalRequest` - Token budget approval requests with thresholds and modes
+- Approval modes: auto, prompt, manual
 
 ---
 
-## 7. Implementation Status
+## 6. GUI Implementations
 
-### 7.1 Current Implementation (Streamlit)
+Quacking provides two GUI implementations:
 
-The initial GUI is implemented using Streamlit and provides:
+### 6.1 Streamlit GUI (`gui`)
 
-**Features Implemented:**
+**Status:** Legacy/Current Implementation
 
-- Dashboard with phase indicator and progress
-- **Conversational spec creation** with natural language input
-- **Markdown/Mermaid rendering** for spec preview
-- Work tree view with step details
-- Escalation management (view, resolve)
-- Metrics display (tokens, cost, per-agent)
-- History timeline
-- Settings/configuration view
-- Control buttons (start, pause, resume)
-- Auto-refresh with configurable interval
-- Connection status indicator
-- Spec download and save functionality
+The Streamlit GUI is the initial implementation, using polling for updates.
 
-**File Structure:**
+**Documentation:** See [Quacking_GUI_Streamlit.md](./Quacking_GUI_Streamlit.md) for complete documentation.
 
-```
-src/quacking/gui/
-├── __init__.py      # Package exports
-├── app.py           # Main Streamlit application
-├── client.py        # WebSocket client for daemon
-└── README.md        # GUI documentation
-```
+**Key Characteristics:**
 
-**Spec Writing Integration:**
+- Framework: Streamlit
+- Update Model: Polling (configurable interval)
+- Client: Synchronous `QuackingDaemonClient`
+- UI Updates: Full page rerender
 
-```
-src/quacking/skills/
-└── spec_writing.py   # SpecWriterSkill for conversational spec generation
-```
+### 6.2 NiceGUI GUI (`gui_next`)
 
-**Launch Commands:**
+**Status:** Primary/Future Implementation
 
-```bash
-# Start daemon first
-quacking daemon
+The NiceGUI GUI is the next-generation implementation, using WebSocket push updates for real-time responsiveness.
 
-# Then start GUI
-quacking gui
+**Documentation:** See [Quacking_GUI_NiceGUI.md](./Quacking_GUI_NiceGUI.md) for complete documentation.
 
-# Or run directly with Streamlit
-streamlit run src/quacking/gui/app.py
-```
+**Key Characteristics:**
 
-### 7.2 API Implementation Notes
-
-The current implementation uses **WebSocket-only** communication (no REST):
-
-- All daemon communication goes through `ws://localhost:8765`
-- Request/response pattern with `action` field
-- See `docs/websocket_protocol.md` for full protocol specification
-
-### 7.3 Future Enhancements
-
-Planned improvements for subsequent versions:
-
-1. **Real-time Push Updates**: Replace polling with WebSocket event subscriptions
-2. **Interactive Work Tree**: D3.js-based DAG visualization
-3. **Code Diff Viewer**: Show changes for each step
-4. **Spec Editor**: Inline canonical/builder spec editing
-5. **Export Reports**: PDF/HTML build reports
-6. **Multi-project Support**: Dashboard for multiple concurrent projects
-7. **Authentication**: Token-based auth for network deployments
-
-### 7.4 Building a Standalone Application
-
-The GUI can be packaged as a standalone desktop application using PyInstaller or similar tools:
-
-**Option 1: PyInstaller (Desktop App)**
-
-```bash
-# Install PyInstaller
-pip install pyinstaller
-
-# Create spec file for Streamlit app
-# Note: Streamlit apps require special handling
-pyinstaller --onefile --add-data "src/quacking/gui:quacking/gui" \
-    --hidden-import streamlit \
-    --name "QuackingGUI" \
-    src/quacking/gui/app.py
-```
-
-**Option 2: Docker (Containerized)**
-
-```dockerfile
-# Dockerfile.gui
-FROM python:3.11-slim
-
-WORKDIR /app
-COPY . .
-
-RUN pip install -e ".[gui]"
-
-EXPOSE 8501 8765
-
-CMD ["sh", "-c", "quacking daemon & quacking gui --no-browser"]
-```
-
-```bash
-docker build -f Dockerfile.gui -t quacking-gui .
-docker run -p 8501:8501 -p 8765:8765 quacking-gui
-```
-
-**Option 3: Electron Wrapper (Native Desktop)**
-
-For a native desktop experience, wrap the Streamlit server with Electron:
-
-```javascript
-// main.js (Electron)
-const { app, BrowserWindow } = require('electron');
-const { spawn } = require('child_process');
-
-let streamlit;
-
-app.on('ready', () => {
-  // Start Streamlit server
-  streamlit = spawn('quacking', ['gui', '--no-browser']);
-
-  // Wait for server to start
-  setTimeout(() => {
-    const win = new BrowserWindow({ width: 1200, height: 800 });
-    win.loadURL('http://localhost:8501');
-  }, 3000);
-});
-
-app.on('quit', () => {
-  if (streamlit) streamlit.kill();
-});
-```
-
-**Option 4: Stlite (WebAssembly)**
-
-For browser-only deployment without a backend:
-
-```bash
-pip install stlite
-stlite hello src/quacking/gui/app.py
-```
-
-Note: Stlite requires modifications to work without WebSocket (offline mode).
-
-### 7.5 Deployment Options
-
-| Method | Use Case | Pros | Cons |
-|--------|----------|------|------|
-| `quacking gui` | Local development | Simple, integrated | Requires terminal |
-| Docker | Server deployment | Isolated, reproducible | Container overhead |
-| Electron | Desktop app | Native feel, offline | Larger bundle |
-| Streamlit Cloud | Public sharing | Free hosting | Limited customization |
+- Framework: NiceGUI (FastAPI + Starlette)
+- Update Model: WebSocket push (instant updates)
+- Client: Async `AsyncQuackingDaemonClient`
+- UI Updates: `@ui.refreshable` partial updates
 
 ---
 
-## 8. NiceGUI Implementation (`gui_next`)
+## Related Documentation
 
-A next-generation GUI built with [NiceGUI](https://nicegui.io/), providing real-time push updates via WebSocket instead of polling.
-
-### 8.1 Running
-
-Both GUIs can run simultaneously against the same daemon:
-
-```bash
-quacking daemon                    # WebSocket API on port 8765
-quacking gui                       # Streamlit GUI on port 8501
-quacking gui-next --port 8081      # NiceGUI GUI on port 8081
-```
-
-### 8.2 Architecture
-
-- **`src/quacking/gui_next/client.py`** -- `AsyncQuackingDaemonClient` using `websockets.asyncio`
-- **`src/quacking/gui_next/state.py`** -- Centralized `AppState` dataclass
-- **`src/quacking/gui_next/main.py`** -- NiceGUI app with pages, panels, and event handlers
-
-### 8.3 Key Differences from Streamlit
-
-| Aspect | Streamlit (`gui`) | NiceGUI (`gui_next`) |
-|--------|-------------------|----------------------|
-| Update model | Polling (configurable interval) | WebSocket push (instant) |
-| Client | Sync `QuackingDaemonClient` | Async `AsyncQuackingDaemonClient` |
-| UI updates | Full page rerender | `@ui.refreshable` partial updates |
-| Event handling | Poll-based queue drain | Push-based `on_event()` handlers |
-| Framework | Streamlit | NiceGUI (FastAPI + Starlette) |
-
-### 8.4 Event Handling
-
-The daemon pushes events to the GUI over the same WebSocket used for requests:
-
-```
-Daemon -> {"type": "event", "event": "step.complete", "data": {...}}
-       -> {"type": "event", "event": "escalation.new", "data": {...}}
-       -> {"type": "event", "event": "orchestration.complete"}
-```
-
-The `handle_daemon_event` function in `main.py` routes events to the appropriate panel refreshes and user notifications.
-
-See `src/quacking/gui_next/README.md` for full documentation.
+- [Quacking_GUI_Streamlit.md](./Quacking_GUI_Streamlit.md) - Streamlit GUI implementation details
+- [Quacking_GUI_NiceGUI.md](./Quacking_GUI_NiceGUI.md) - NiceGUI GUI implementation details
+- [websocket_protocol.md](./websocket_protocol.md) - Complete WebSocket API specification
+- [Quacking_TDD.md](./Quacking_TDD.md) - Technical Design Document

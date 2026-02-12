@@ -26,7 +26,9 @@ Quacking is a Verification-Driven Development (VDD) Framework - a multi-agent or
 
 ### GUI
 
-- [GUI Design](Quacking_GUI_Design.md) - Dashboard and interface design
+- [GUI Design](Quacking_GUI_Design.md) - Conceptual design and shared concepts
+- [Streamlit GUI](Quacking_GUI_Streamlit.md) - Streamlit GUI implementation (legacy)
+- [NiceGUI GUI](Quacking_GUI_NiceGUI.md) - NiceGUI GUI implementation (primary)
 - [Troubleshooting](Troubleshooting.md) - Common issues and solutions
 
 ### Integrations

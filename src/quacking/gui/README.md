@@ -286,6 +286,8 @@ Planned features (see `docs/Quacking_GUI_Design.md`):
 
 ## Related Documentation
 
+- [Streamlit GUI Documentation](../../docs/Quacking_GUI_Streamlit.md) - Complete Streamlit GUI documentation
+- [GUI Design](../../docs/Quacking_GUI_Design.md) - Conceptual design and shared concepts
+- [NiceGUI GUI](../../docs/Quacking_GUI_NiceGUI.md) - Next-generation GUI implementation
 - [WebSocket Protocol](../../docs/websocket_protocol.md) - Full daemon API specification
-- [GUI Design](../../docs/Quacking_GUI_Design.md) - Design document and mockups
 - [Main README](../../README.md) - Project overview

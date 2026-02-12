@@ -5,16 +5,28 @@ Designed for use with NiceGUI's async event loop. Provides:
 - Async request/response methods
 - Background event listener for push updates
 - Event handler registration for real-time UI updates
+- Automatic reconnection with exponential backoff
+- Structured logging via structlog
 """
 
 import asyncio
 import json
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
+
+from quacking.core.logging import get_logger
+
+logger = get_logger("quacking.gui_next.client")
+
+
+# =============================================================================
+# Data Models
+# =============================================================================
 
 
 @dataclass
@@ -69,17 +81,126 @@ class StepProgress:
 
 
 @dataclass
+class AgentMetricsSummary:
+    """Per-agent metrics summary for GUI display."""
+
+    agent_type: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    cost: float = 0.0
+    invocations: int = 0
+
+
+@dataclass
 class Metrics:
     """Metrics summary from the daemon."""
 
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cost: float = 0.0
-    by_agent: dict[str, Any] = field(default_factory=dict)
+    by_agent: dict[str, AgentMetricsSummary] = field(default_factory=dict)
+
+
+@dataclass
+class DaemonEvent:
+    """Typed wrapper for a push event from the daemon."""
+
+    type: str = "event"
+    event: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "DaemonEvent":
+        """Parse a raw dict into a DaemonEvent."""
+        return cls(
+            type=raw.get("type", "event"),
+            event=raw.get("event", ""),
+            data=raw.get("data", {}),
+        )
+
+
+@dataclass
+class ApprovalTokenEstimate:
+    """Token estimate for an approval request."""
+
+    input_tokens: int = 0
+    cached_tokens: int = 0
+    estimated_output_tokens: int = 0
+    estimated_cost: float = 0.0
+    total_input: int = 0
+
+
+@dataclass
+class PendingApproval:
+    """A pending approval request as seen by the GUI."""
+
+    id: str
+    agent_type: str
+    step_id: str | None = None
+    project_id: str | None = None
+    phase: str | None = None
+    model: str = ""
+    system_prompt_preview: str = ""
+    user_message_preview: str = ""
+    token_estimate: ApprovalTokenEstimate = field(default_factory=ApprovalTokenEstimate)
+    messages_count: int = 0
+    created_at: str | None = None
+    status: str = "pending"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "PendingApproval":
+        """Parse a raw dict into a PendingApproval."""
+        te = data.get("token_estimate", {})
+        return cls(
+            id=data.get("id", ""),
+            agent_type=data.get("agent_type", ""),
+            step_id=data.get("step_id"),
+            project_id=data.get("project_id"),
+            phase=data.get("phase"),
+            model=data.get("model", ""),
+            system_prompt_preview=data.get("system_prompt_preview", ""),
+            user_message_preview=data.get("user_message_preview", ""),
+            token_estimate=ApprovalTokenEstimate(
+                input_tokens=te.get("input_tokens", 0),
+                cached_tokens=te.get("cached_tokens", 0),
+                estimated_output_tokens=te.get("estimated_output_tokens", 0),
+                estimated_cost=te.get("estimated_cost", 0.0),
+                total_input=te.get("total_input", 0),
+            ),
+            messages_count=data.get("messages_count", 0),
+            created_at=data.get("created_at"),
+            status=data.get("status", "pending"),
+        )
+
+
+# =============================================================================
+# Configuration
+# =============================================================================
+
+
+@dataclass
+class ReconnectionConfig:
+    """Configuration for automatic reconnection."""
+
+    enabled: bool = True
+    initial_delay: float = 1.0
+    max_delay: float = 60.0
+    backoff_factor: float = 2.0
+    max_attempts: int = 0  # 0 = unlimited
+    jitter: bool = True
+
+
+@dataclass
+class AuthConfig:
+    """Authentication configuration for daemon connection."""
+
+    token: str | None = None
+    header_name: str = "Authorization"
 
 
 # Type alias for event handlers
-EventHandler = Callable[[dict[str, Any]], Awaitable[None] | None]
+EventHandler = Callable[[DaemonEvent], Awaitable[None] | None]
 
 
 class AsyncQuackingDaemonClient:
@@ -90,14 +211,22 @@ class AsyncQuackingDaemonClient:
     - Async request/response pattern
     - Background event listener
     - Event handler registration for push updates
+    - Automatic reconnection with exponential backoff
     """
 
-    def __init__(self, url: str = "ws://localhost:8765"):
+    def __init__(
+        self,
+        url: str = "ws://localhost:8765",
+        reconnect: ReconnectionConfig | None = None,
+        auth: AuthConfig | None = None,
+    ):
         """
         Initialize the daemon client.
 
         Args:
             url: WebSocket URL of the daemon
+            reconnect: Reconnection configuration (defaults to enabled)
+            auth: Authentication configuration
         """
         self.url = url
         self._ws: ClientConnection | None = None
@@ -106,6 +235,10 @@ class AsyncQuackingDaemonClient:
         self._event_handlers: list[EventHandler] = []
         self._listener_task: asyncio.Task[None] | None = None
         self._running = False
+        self._reconnect_config = reconnect or ReconnectionConfig()
+        self._reconnect_attempt = 0
+        self._reconnecting = False
+        self._auth = auth or AuthConfig()
 
     async def connect(self) -> bool:
         """
@@ -115,17 +248,30 @@ class AsyncQuackingDaemonClient:
             True if connected successfully
         """
         try:
-            self._ws = await ws_connect(self.url, open_timeout=2, close_timeout=2)
+            extra_headers: dict[str, str] = {}
+            if self._auth.token:
+                extra_headers[self._auth.header_name] = f"Bearer {self._auth.token}"
+
+            self._ws = await ws_connect(
+                self.url,
+                open_timeout=2,
+                close_timeout=2,
+                additional_headers=extra_headers if extra_headers else None,
+            )
             self._running = True
+            self._reconnect_attempt = 0
             self._listener_task = asyncio.create_task(self._listen_for_messages())
+            logger.info("connected", url=self.url)
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("connect_failed", url=self.url, error=str(e))
             self._ws = None
             return False
 
     async def disconnect(self) -> None:
         """Disconnect from the daemon."""
         self._running = False
+        self._reject_pending_requests("Disconnecting")
         if self._listener_task:
             self._listener_task.cancel()
             try:
@@ -136,9 +282,10 @@ class AsyncQuackingDaemonClient:
         if self._ws:
             try:
                 await self._ws.close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("disconnect_close_error", error=str(e))
             self._ws = None
+        logger.info("disconnected")
 
     def is_connected(self) -> bool:
         """Check if connected to daemon."""
@@ -149,7 +296,7 @@ class AsyncQuackingDaemonClient:
         Register an event handler for push updates.
 
         Args:
-            handler: Async or sync callable that receives event dict
+            handler: Async or sync callable that receives a DaemonEvent
         """
         self._event_handlers.append(handler)
 
@@ -162,6 +309,81 @@ class AsyncQuackingDaemonClient:
         """
         if handler in self._event_handlers:
             self._event_handlers.remove(handler)
+
+    # =========================================================================
+    # Connection Internals
+    # =========================================================================
+
+    def _reject_pending_requests(self, reason: str = "Connection lost") -> None:
+        """Reject all pending request futures with ConnectionError."""
+        count = len(self._pending_requests)
+        for future in self._pending_requests.values():
+            if not future.done():
+                future.set_exception(ConnectionError(reason))
+        self._pending_requests.clear()
+        if count:
+            logger.info("pending_requests_rejected", count=count, reason=reason)
+
+    async def _reconnect_loop(self) -> None:
+        """Attempt to reconnect with exponential backoff."""
+        if not self._reconnect_config.enabled or self._reconnecting:
+            return
+        self._reconnecting = True
+        try:
+            while True:
+                if (
+                    self._reconnect_config.max_attempts > 0
+                    and self._reconnect_attempt >= self._reconnect_config.max_attempts
+                ):
+                    logger.warning(
+                        "reconnect_max_attempts",
+                        attempts=self._reconnect_attempt,
+                    )
+                    break
+
+                self._reconnect_attempt += 1
+                delay = min(
+                    self._reconnect_config.initial_delay
+                    * (self._reconnect_config.backoff_factor ** (self._reconnect_attempt - 1)),
+                    self._reconnect_config.max_delay,
+                )
+                if self._reconnect_config.jitter:
+                    delay *= 0.5 + random.random()
+
+                logger.info(
+                    "reconnecting",
+                    attempt=self._reconnect_attempt,
+                    delay=round(delay, 1),
+                )
+                await asyncio.sleep(delay)
+
+                try:
+                    extra_headers: dict[str, str] = {}
+                    if self._auth.token:
+                        extra_headers[self._auth.header_name] = f"Bearer {self._auth.token}"
+
+                    self._ws = await ws_connect(
+                        self.url,
+                        open_timeout=2,
+                        close_timeout=2,
+                        additional_headers=extra_headers if extra_headers else None,
+                    )
+                    self._running = True
+                    self._reconnect_attempt = 0
+                    self._listener_task = asyncio.create_task(self._listen_for_messages())
+                    logger.info("reconnected", url=self.url)
+                    await self._dispatch_event(
+                        DaemonEvent(type="event", event="connection.restored", data={})
+                    )
+                    return
+                except Exception as e:
+                    logger.warning(
+                        "reconnect_failed",
+                        attempt=self._reconnect_attempt,
+                        error=str(e),
+                    )
+        finally:
+            self._reconnecting = False
 
     async def _listen_for_messages(self) -> None:
         """Background task to receive and dispatch messages."""
@@ -176,6 +398,7 @@ class AsyncQuackingDaemonClient:
                 try:
                     data = json.loads(message)
                 except json.JSONDecodeError:
+                    logger.warning("malformed_json", message=message[:100])
                     continue
 
                 # Check if this is a response to a pending request
@@ -188,21 +411,29 @@ class AsyncQuackingDaemonClient:
 
                 # Otherwise, dispatch as an event
                 if data.get("type") == "event":
-                    await self._dispatch_event(data)
+                    await self._dispatch_event(DaemonEvent.from_dict(data))
 
-        except Exception:
-            # Connection closed or error
+        except Exception as e:
+            logger.error("listener_connection_lost", error=str(e))
             self._running = False
+            self._ws = None
+            self._reject_pending_requests("Connection lost")
+            asyncio.create_task(self._reconnect_loop())
 
-    async def _dispatch_event(self, event: dict[str, Any]) -> None:
+    async def _dispatch_event(self, event: DaemonEvent) -> None:
         """Dispatch event to all registered handlers."""
         for handler in self._event_handlers:
             try:
                 result = handler(event)
                 if asyncio.iscoroutine(result):
                     await result
-            except Exception:
-                pass  # Don't let handler errors crash the listener
+            except Exception as e:
+                logger.warning(
+                    "event_handler_error",
+                    handler=getattr(handler, "__name__", "unknown"),
+                    event_name=event.event,
+                    error=str(e),
+                )
 
     async def _send_request(
         self, action: str, timeout: float = 5.0, **params: Any
@@ -273,6 +504,7 @@ class AsyncQuackingDaemonClient:
                 github_url=data.get("github_url"),
             )
         except Exception as e:
+            logger.warning("get_status_failed", error=str(e))
             await self.disconnect()
             return DaemonStatus(connected=False, error=str(e))
 
@@ -302,7 +534,8 @@ class AsyncQuackingDaemonClient:
                 )
                 for s in steps
             ]
-        except Exception:
+        except Exception as e:
+            logger.warning("get_progress_failed", error=str(e))
             return []
 
     async def get_escalations(self) -> list[Escalation]:
@@ -324,7 +557,8 @@ class AsyncQuackingDaemonClient:
                 )
                 for e in data
             ]
-        except Exception:
+        except Exception as e:
+            logger.warning("get_escalations_failed", error=str(e))
             return []
 
     async def resolve_escalation(
@@ -344,7 +578,8 @@ class AsyncQuackingDaemonClient:
 
             await self._send_request("resolve", **params)
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("resolve_escalation_failed", escalation_id=escalation_id, error=str(e))
             return False
 
     async def get_metrics(self) -> Metrics:
@@ -353,13 +588,25 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("metrics")
             data = response.get("data", {})
 
+            by_agent: dict[str, AgentMetricsSummary] = {}
+            for agent_type, agent_data in data.get("by_agent", {}).items():
+                by_agent[agent_type] = AgentMetricsSummary(
+                    agent_type=agent_type,
+                    input_tokens=agent_data.get("input_tokens", 0),
+                    output_tokens=agent_data.get("output_tokens", 0),
+                    total_tokens=agent_data.get("total_tokens", 0),
+                    cost=agent_data.get("cost", 0.0),
+                    invocations=agent_data.get("invocations", 0),
+                )
+
             return Metrics(
                 total_input_tokens=data.get("total_input_tokens", 0),
                 total_output_tokens=data.get("total_output_tokens", 0),
                 total_cost=data.get("total_cost", 0.0),
-                by_agent=data.get("by_agent", {}),
+                by_agent=by_agent,
             )
-        except Exception:
+        except Exception as e:
+            logger.warning("get_metrics_failed", error=str(e))
             return Metrics()
 
     async def get_history(self, limit: int = 50) -> dict[str, Any]:
@@ -368,7 +615,8 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("history", limit=limit)
             data: dict[str, Any] = response.get("data", {"nodes": [], "edges": []})
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_history_failed", error=str(e))
             return {"nodes": [], "edges": []}
 
     # =========================================================================
@@ -380,7 +628,8 @@ class AsyncQuackingDaemonClient:
         try:
             await self._send_request("pause")
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("pause_failed", error=str(e))
             return False
 
     async def resume(self) -> bool:
@@ -388,7 +637,26 @@ class AsyncQuackingDaemonClient:
         try:
             await self._send_request("resume")
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("resume_failed", error=str(e))
+            return False
+
+    async def abort(self) -> bool:
+        """Abort the current orchestration."""
+        try:
+            await self._send_request("abort")
+            return True
+        except Exception as e:
+            logger.warning("abort_failed", error=str(e))
+            return False
+
+    async def skip_step(self, step_id: str) -> bool:
+        """Skip a specific step."""
+        try:
+            await self._send_request("skip_step", step_id=step_id)
+            return True
+        except Exception as e:
+            logger.warning("skip_step_failed", step_id=step_id, error=str(e))
             return False
 
     async def start(
@@ -413,6 +681,7 @@ class AsyncQuackingDaemonClient:
             await self._send_request("start", **params)
             return True, None
         except Exception as e:
+            logger.warning("start_failed", error=str(e))
             return False, str(e)
 
     async def get_config(self) -> dict[str, Any]:
@@ -421,7 +690,8 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("config")
             data: dict[str, Any] = response.get("data", {})
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_config_failed", error=str(e))
             return {}
 
     # =========================================================================
@@ -434,7 +704,8 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("list_recoverable")
             data: list[dict[str, Any]] = response.get("data", [])
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_recoverable_projects_failed", error=str(e))
             return []
 
     async def resume_project(self, project_id: str) -> tuple[bool, str | None]:
@@ -443,6 +714,7 @@ class AsyncQuackingDaemonClient:
             await self._send_request("resume_project", project_id=project_id)
             return True, None
         except Exception as e:
+            logger.warning("resume_project_failed", project_id=project_id, error=str(e))
             return False, str(e)
 
     async def load_project(self, project_path: str) -> tuple[bool, str | None]:
@@ -451,6 +723,7 @@ class AsyncQuackingDaemonClient:
             await self._send_request("load_project", project_path=project_path)
             return True, None
         except Exception as e:
+            logger.warning("load_project_failed", project_path=project_path, error=str(e))
             return False, str(e)
 
     async def start_planning(self) -> tuple[bool, str | None]:
@@ -459,6 +732,7 @@ class AsyncQuackingDaemonClient:
             await self._send_request("start_planning")
             return True, None
         except Exception as e:
+            logger.warning("start_planning_failed", error=str(e))
             return False, str(e)
 
     async def get_project_info(self) -> dict[str, Any]:
@@ -467,20 +741,22 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("project_info")
             data: dict[str, Any] = response.get("data", {})
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_project_info_failed", error=str(e))
             return {}
 
     # =========================================================================
     # Approval Methods
     # =========================================================================
 
-    async def get_pending_approvals(self) -> list[dict[str, Any]]:
+    async def get_pending_approvals(self) -> list[PendingApproval]:
         """Get list of pending approval requests."""
         try:
             response = await self._send_request("approval_pending")
             data: list[dict[str, Any]] = response.get("data", [])
-            return data
-        except Exception:
+            return [PendingApproval.from_dict(d) for d in data]
+        except Exception as e:
+            logger.warning("get_pending_approvals_failed", error=str(e))
             return []
 
     async def approve_request(self, approval_id: str) -> bool:
@@ -488,7 +764,8 @@ class AsyncQuackingDaemonClient:
         try:
             await self._send_request("approval_approve", approval_id=approval_id)
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("approve_request_failed", approval_id=approval_id, error=str(e))
             return False
 
     async def reject_request(self, approval_id: str, reason: str = "Rejected via GUI") -> bool:
@@ -496,7 +773,8 @@ class AsyncQuackingDaemonClient:
         try:
             await self._send_request("approval_reject", approval_id=approval_id, reason=reason)
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("reject_request_failed", approval_id=approval_id, error=str(e))
             return False
 
     async def get_approval_history(self, limit: int = 50) -> dict[str, Any]:
@@ -505,7 +783,8 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("approval_history", limit=limit)
             data: dict[str, Any] = response.get("data", {"history": [], "stats": {}, "trend": []})
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_approval_history_failed", error=str(e))
             return {"history": [], "stats": {}, "trend": []}
 
     async def get_approval_config(self) -> dict[str, Any]:
@@ -514,7 +793,8 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("approval_config")
             data: dict[str, Any] = response.get("data", {"mode": "always", "threshold": 10000})
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_approval_config_failed", error=str(e))
             return {"mode": "always", "threshold": 10000}
 
     async def set_approval_config(
@@ -529,7 +809,8 @@ class AsyncQuackingDaemonClient:
                 params["threshold"] = threshold
             await self._send_request("approval_config", **params)
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning("set_approval_config_failed", error=str(e))
             return False
 
     # =========================================================================
@@ -554,7 +835,8 @@ class AsyncQuackingDaemonClient:
                 "data", {"entries": [], "total": 0, "has_more": False}
             )
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_step_transcript_failed", step_id=step_id, error=str(e))
             return {"entries": [], "total": 0, "has_more": False}
 
     async def get_step_approvals(self, step_id: str | None = None) -> list[dict[str, Any]]:
@@ -566,7 +848,8 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("step_approvals", **params)
             data: list[dict[str, Any]] = response.get("data", [])
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_step_approvals_failed", error=str(e))
             return []
 
     async def get_step_invocations(self, step_id: str) -> dict[str, Any]:
@@ -577,7 +860,8 @@ class AsyncQuackingDaemonClient:
                 "data", {"step_id": step_id, "invocations": [], "total": 0}
             )
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_step_invocations_failed", step_id=step_id, error=str(e))
             return {"step_id": step_id, "invocations": [], "total": 0}
 
     async def get_activity_timeline(self, limit: int = 30) -> dict[str, Any]:
@@ -586,5 +870,6 @@ class AsyncQuackingDaemonClient:
             response = await self._send_request("activity_timeline", limit=limit)
             data: dict[str, Any] = response.get("data", {"entries": [], "total": 0})
             return data
-        except Exception:
+        except Exception as e:
+            logger.warning("get_activity_timeline_failed", error=str(e))
             return {"entries": [], "total": 0}
