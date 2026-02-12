@@ -9,6 +9,23 @@ import quacking.gui_next.state as _state_mod
 from quacking.gui_next.state import state
 
 
+def format_approval_label(approval: dict[str, Any]) -> str:
+    """Build a display label for a pending approval request.
+
+    Handles None values gracefully — phase and project_id may be None
+    when the approval is created before step context is set (e.g. during planning).
+    """
+    agent = approval.get("agent_type") or "Agent"
+    phase = approval.get("phase") or ""
+    project = approval.get("project_id") or ""
+    parts = [agent]
+    if phase:
+        parts.append(phase)
+    if project:
+        parts.append(f"({project})")
+    return " - ".join(parts)
+
+
 @ui.refreshable
 def status_panel() -> None:
     """Status panel showing current phase and progress."""
@@ -325,9 +342,7 @@ def approvals_panel() -> None:
             with ui.card().classes("w-full mb-2"):
                 with ui.row().classes("justify-between items-start"):
                     with ui.column():
-                        ui.label(
-                            f"{approval.get('agent_type', 'Agent')} - {approval.get('phase', '')}"
-                        ).classes("font-medium")
+                        ui.label(format_approval_label(approval)).classes("font-medium")
                         token_est = approval.get("token_estimate", {})
                         ui.label(
                             f"~{token_est.get('total_input', 0):,} tokens, ${token_est.get('estimated_cost', 0):.3f}"
