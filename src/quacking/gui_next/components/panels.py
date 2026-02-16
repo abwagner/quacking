@@ -26,7 +26,8 @@ def format_approval_label(approval: PendingApproval) -> str:
     if phase:
         parts.append(phase)
     if project:
-        parts.append(f"({project})")
+        # Display slug as title case (e.g. "my-project" -> "My Project")
+        parts.append(f"({project.replace('-', ' ').title()})")
     return " - ".join(parts)
 
 

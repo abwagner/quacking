@@ -333,6 +333,7 @@ class TestAsyncClientReconnection:
 
         async def exploding_iterator():
             raise RuntimeError("connection died")
+            yield  # noqa: RET503 -- makes this an async generator so async-for works
 
         mock_ws.__aiter__ = lambda self: exploding_iterator()
 

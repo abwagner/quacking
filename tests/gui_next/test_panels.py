@@ -30,12 +30,12 @@ class TestFormatApprovalLabel:
             phase="review",
             project_id="my-app",
         )
-        assert format_approval_label(approval) == "code_reviewer - review - (my-app)"
+        assert format_approval_label(approval) == "code_reviewer - review - (My App)"
 
     def test_with_project_no_phase(self):
         """When only project is set, label shows agent and project."""
         approval = PendingApproval(id="1", agent_type="planning", phase=None, project_id="my-app")
-        assert format_approval_label(approval) == "planning - (my-app)"
+        assert format_approval_label(approval) == "planning - (My App)"
 
     def test_empty_agent_type(self):
         """Empty agent_type falls back to 'Agent'."""
