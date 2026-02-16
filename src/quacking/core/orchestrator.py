@@ -538,7 +538,7 @@ class VDDOrchestrator:
 
             # Use code reviewer (Opus) for plan review
             reviewer = self.code_reviewer
-            reviewer.set_step_context(None, phase="plan_review")
+            reviewer.set_step_context(None, phase="plan_review", project_id=self.project_id)
             response_text, review_metrics = await reviewer.invoke(review_prompt)
             reviewer.clear_step_context()
 
@@ -983,7 +983,9 @@ class VDDOrchestrator:
         context.spec_changes = spec_changes
 
         # Run Code Reviewer (set context for transcript routing)
-        self.code_reviewer.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+        self.code_reviewer.set_step_context(
+            step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
+        )
         review_result = await self.code_reviewer.evaluate(context)
         self.code_reviewer.clear_step_context()
 
@@ -1002,7 +1004,9 @@ class VDDOrchestrator:
         spec_eval = None
         if spec_changes:
             spec_context = self.context_mgr.get_spec_reviewer_context(spec_changes, step_id)
-            self.spec_reviewer.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+            self.spec_reviewer.set_step_context(
+                step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
+            )
             spec_result = await self.spec_reviewer.evaluate(spec_context)
             self.spec_reviewer.clear_step_context()
             spec_eval = spec_result.output
@@ -1029,7 +1033,9 @@ class VDDOrchestrator:
                     self.on_escalation(escalation)
 
         # Run Spec Manager (set context for transcript routing)
-        self.spec_manager.set_step_context(step_id, phase="review", subtask_id=subtask_id)
+        self.spec_manager.set_step_context(
+            step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
+        )
         spec_mgr_context = self.context_mgr.get_spec_manager_context(
             spec_eval, review_result.output, step_id
         )
