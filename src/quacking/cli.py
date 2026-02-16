@@ -1535,12 +1535,14 @@ def daemon(ctx: click.Context, port: int, host: str, auth_token: str | None) -> 
     console.print("Press Ctrl+C to stop")
 
     try:
-        asyncio.run(_run_daemon(config, host, port))
+        asyncio.run(_run_daemon(config, host, port, auth_token=auth_token))
     except KeyboardInterrupt:
         console.print("\n[yellow]Daemon stopped.[/yellow]")
 
 
-async def _run_daemon(config: QuackingConfig, host: str, port: int) -> None:
+async def _run_daemon(
+    config: QuackingConfig, host: str, port: int, *, auth_token: str | None = None
+) -> None:
     """Run the WebSocket daemon."""
     try:
         import websockets
@@ -2557,11 +2559,12 @@ async def _handle_daemon_message(
         else:
             current_project_id = daemon_state.get("project_name")
 
-        # Only filter if we have a current project - otherwise show all approvals
-        # Use strict matching - only show approvals that explicitly match this project
-        # This filters out old approvals with project_id=None from previous runs
-        if current_project_id:
-            pending_requests = [p for p in pending_requests if p.project_id == current_project_id]
+        # No project loaded — no approvals to show
+        if not current_project_id:
+            return {"type": "approval_pending", "data": []}
+
+        # Strict matching — only show approvals for the current project
+        pending_requests = [p for p in pending_requests if p.project_id == current_project_id]
 
         return {
             "type": "approval_pending",
@@ -2815,9 +2818,12 @@ async def _handle_daemon_message(
         else:
             current_proj_id = daemon_state.get("project_name")
 
-        # Use strict matching - only show approvals that explicitly match this project
-        if current_proj_id:
-            pending_approvals = [p for p in pending_approvals if p.project_id == current_proj_id]
+        # No project loaded — no approvals to show
+        if not current_proj_id:
+            return {"type": "step_approvals", "data": []}
+
+        # Strict matching — only show approvals for the current project
+        pending_approvals = [p for p in pending_approvals if p.project_id == current_proj_id]
 
         # Filter by step_id if provided
         if filter_step_id:
