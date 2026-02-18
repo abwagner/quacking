@@ -449,6 +449,22 @@ class HistoryManager:
             step_id=step_id,
         )
 
+    def record_step_decomposed(
+        self,
+        step_id: str,
+        sub_task_count: int,
+        reason: str,
+    ) -> str:
+        """Record that a step was decomposed into sub-tasks by the planner."""
+        return self.record(
+            HistoryNodeType.STEP_DECOMPOSED,
+            {
+                "sub_task_count": sub_task_count,
+                "reason": reason,
+            },
+            step_id=step_id,
+        )
+
     def record_context_reset(
         self,
         step_id: str,

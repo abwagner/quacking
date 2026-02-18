@@ -90,6 +90,7 @@ class EscalationType(str, Enum):
     SCOPE_CHANGE = "scope_change"
     DEADLOCK = "deadlock"
     RESOURCE_LIMIT = "resource_limit"
+    REVIEW_ESCALATION = "review_escalation"
 
 
 class EscalationUrgency(str, Enum):
@@ -113,6 +114,7 @@ class HistoryNodeType(str, Enum):
     FEEDBACK_GEN = "feedback_gen"
     HUMAN_DECISION = "human_decision"
     STEP_REVIEWED = "step_reviewed"
+    STEP_DECOMPOSED = "step_decomposed"
     CONTEXT_RESET = "context_reset"
 
 
@@ -408,6 +410,7 @@ class BuildQueueItem:
     commit_hash: str | None = None
     ci_results: CIResults | None = None
     retry_count: int = 0
+    review_round_count: int = 0
     subtask_commits: list[dict[str, Any]] | None = None
 
 
@@ -614,6 +617,7 @@ class Escalation:
     question: str
     options: list[EscalationOption]
     recommendation: str | None = None
+    attachments: list[dict[str, str]] | None = None  # [{title, content}, ...]
 
     # Resolution
     resolved_at: datetime | None = None

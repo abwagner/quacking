@@ -112,6 +112,7 @@ class EscalationHandler:
                 {"id": o.id, "label": o.label, "description": o.description} for o in esc.options
             ],
             "recommendation": esc.recommendation,
+            "attachments": esc.attachments,
             "resolved_at": esc.resolved_at.isoformat() if esc.resolved_at else None,
             "decision": esc.decision,
             "rationale": esc.rationale,
@@ -137,6 +138,7 @@ class EscalationHandler:
                 for o in data.get("options", [])
             ],
             recommendation=data.get("recommendation"),
+            attachments=data.get("attachments"),
             resolved_at=(
                 datetime.fromisoformat(data["resolved_at"]) if data.get("resolved_at") else None
             ),
@@ -158,6 +160,7 @@ class EscalationHandler:
         question: str,
         options: list[EscalationOption],
         recommendation: str | None = None,
+        attachments: list[dict[str, str]] | None = None,
     ) -> Escalation:
         """
         Create a new escalation.
@@ -170,6 +173,7 @@ class EscalationHandler:
             question: The question to answer
             options: Available options
             recommendation: Optional recommended option
+            attachments: Optional list of {title, content} documents
 
         Returns:
             The created escalation
@@ -184,6 +188,7 @@ class EscalationHandler:
             question=question,
             options=options,
             recommendation=recommendation,
+            attachments=attachments,
         )
 
         self._escalations[escalation.id] = escalation
@@ -521,6 +526,16 @@ class EscalationHandler:
             rec_marker = " (RECOMMENDED)" if escalation.recommendation == opt.id else ""
             lines.append(f"  [{i}] {opt.label}{rec_marker}")
             lines.append(f"      {opt.description}")
+
+        if escalation.attachments:
+            for attachment in escalation.attachments:
+                lines.extend(
+                    [
+                        "",
+                        f"--- {attachment.get('title', 'Attachment')} ---",
+                        attachment.get("content", ""),
+                    ]
+                )
 
         if escalation.resolved_at:
             lines.extend(
