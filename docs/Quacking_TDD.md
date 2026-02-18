@@ -408,6 +408,157 @@ See Section 4 for detailed design.
 
 Human-readable system for tracking findings, resolutions, and patterns. See Section 5 for implementation options.
 
+### 2.6 Workflow Reference
+
+The complete VDD pipeline proceeds through the following phases. Each phase produces data recorded in the history DAG and WAL for auditability and crash recovery.
+
+#### Phase 0: Specification (Pre-Pipeline)
+
+The canonical specification is the human-authored source of truth. It can be created through:
+
+1. **Manual authoring** using the TDD format (Section 3.2.1)
+2. **SpecWriterSkill** (`src/quacking/skills/spec_writing.py`) — LLM-assisted conversational spec creation with phases: INIT → CONVERSATION → GENERATING → REVIEW → FINALIZE
+3. **Pre-written spec handoff** — pass an existing spec file directly
+
+The spec is copied to `.quacking/specs/canonical.md` via `quacking init --spec <path>`.
+
+#### Phase 1: Planning
+
+Entry point: `orchestrator.run_project(canonical_spec)`
+
+1. PlanningAgent creates build plan + builder spec + CI config
+2. Build plan saved as JSON, builder spec saved, scheduler initialized
+3. `PLAN_CREATED` recorded in history DAG
+4. Planning metrics recorded to tracking DB
+
+#### Phase 1.5: Plan Review (max 3 rounds → escalate)
+
+1. CodeReviewer evaluates plan quality (scope, dependencies, granularity)
+2. `PLAN_REVIEWED` recorded in history DAG
+3. If "revise": planner revises, re-save plan, loop back to step 1
+4. If "approve": proceed to Phase 2
+5. If max 3 rounds exhausted: **escalate to human** with two document attachments:
+   - **Document A:** Current build plan (JSON)
+   - **Document B:** All reviewer feedback across rounds
+
+#### Phase 2: Build Loop (per step)
+
+1. Scheduler selects next eligible step (dependency-aware)
+2. WAL: `begin_builder_step`
+3. `STEP_ASSIGNED` recorded in history
+4. Builder analyzes step → structured recommendation with explicit `needs_decomposition` flag
+5. If `needs_decomposition`:
+    - Orchestrator routes to PlanningAgent
+    - PlanningAgent creates sub-tasks
+    - `STEP_DECOMPOSED` recorded in history
+6. Builder executes step (or per-subtask execution)
+7. File changes applied to disk
+8. GitManager creates commit
+9. CIManager runs post-commit runners
+10. `STEP_COMMITTED` recorded in history
+11. WAL: `complete_builder_step`
+12. Step queued for review
+
+#### Phase 3: Review (per step, max 3 rounds → escalate)
+
+1. WAL: `begin_review`
+2. CodeReviewer evaluates → findings + verdict
+3. `CODE_EVAL` recorded in history
+4. If spec changes proposed: SpecReviewer evaluates → `SPEC_EVAL` recorded
+5. SpecManager generates feedback document → `FEEDBACK_GEN` recorded
+6. If verdict = "fail" with blocking findings AND round < 3:
+    - Raw reviewer findings routed to builder
+    - Builder rebuilds (addresses findings)
+    - Re-commit, re-run CI
+    - Loop back to step 2 (re-review)
+7. If verdict = "fail" AND round ≥ 3: **escalate to human** with two document attachments:
+    - **Document A:** Builder's latest code/commit
+    - **Document B:** Reviewer's accumulated findings across all rounds
+8. If verdict = "pass":
+    - `STEP_REVIEWED` recorded
+    - WAL: `complete_review`
+
+#### Phase 4: Completion
+
+1. All steps reviewed → `ProjectResult` returned
+2. Full history DAG exportable via `export_dag()` / `export_for_visualization()`
+3. Metrics report available via `metrics_tracker.format_report()`
+
+#### Pipeline Flowchart
+
+```mermaid
+flowchart TB
+    subgraph "Phase 0: Specification"
+        S0[Human writes canonical spec]
+        S0a[Manual Authoring]
+        S0b[SpecWriterSkill]
+        S0c[Pre-written Spec]
+        S0 --> S0a & S0b & S0c
+        S0a & S0b & S0c --> S0d[quacking init --spec]
+    end
+
+    subgraph "Phase 1: Planning"
+        P1[PlanningAgent creates plan]
+        P1a[Save build plan + builder spec]
+        P1b[Record PLAN_CREATED]
+        S0d --> P1 --> P1a --> P1b
+    end
+
+    subgraph "Phase 1.5: Plan Review"
+        PR1[CodeReviewer evaluates plan]
+        PR2{Verdict?}
+        PR3[Planner revises plan]
+        PR4{Round < 3?}
+        PR5[ESCALATE to human]
+        P1b --> PR1 --> PR2
+        PR2 -- approve --> B1
+        PR2 -- revise --> PR4
+        PR4 -- yes --> PR3 --> PR1
+        PR4 -- no --> PR5
+        PR5 --> B1
+    end
+
+    subgraph "Phase 2: Build Loop"
+        B1[Scheduler selects next step]
+        B2[Builder analyzes step]
+        B3{needs_decomposition?}
+        B4[PlanningAgent creates sub-tasks]
+        B5[Builder executes]
+        B6[Commit + CI]
+        B7[Queue for review]
+        B1 --> B2 --> B3
+        B3 -- yes --> B4 --> B5
+        B3 -- no --> B5
+        B5 --> B6 --> B7
+    end
+
+    subgraph "Phase 3: Review"
+        R1[CodeReviewer evaluates]
+        R2{Verdict?}
+        R3{Round < 3?}
+        R4[Builder addresses findings]
+        R5[Re-commit + CI]
+        R6[ESCALATE to human]
+        R7[Step complete]
+        B7 --> R1 --> R2
+        R2 -- pass --> R7
+        R2 -- fail --> R3
+        R3 -- yes --> R4 --> R5 --> R1
+        R3 -- no --> R6
+        R7 --> B1
+    end
+
+    subgraph "Phase 4: Completion"
+        C1[All steps reviewed]
+        C2[ProjectResult + DAG export]
+        R7 -. all done .-> C1 --> C2
+    end
+
+    style PR5 fill:#ffcccc
+    style R6 fill:#ffcccc
+    style C2 fill:#ccffcc
+```
+
 ---
 
 ## 3. Dual Specification Architecture
