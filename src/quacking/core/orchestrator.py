@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from quacking.agents.base import AgentMetrics, set_transcript_dir
+from quacking.agents.base import AgentError, AgentMetrics, set_transcript_dir
 from quacking.agents.builder import BuilderAgent
 from quacking.agents.code_reviewer import CodeReviewerAgent
 from quacking.agents.planning import PlanningAgent, PlanningResult
@@ -38,9 +38,10 @@ from quacking.core.models import (
     Finding,
     HistoryNodeType,
     ProjectMetrics,
+    ReviewQueueItem,
     StepStatus,
 )
-from quacking.core.persistence import PersistentOrchestrator
+from quacking.core.persistence import PersistentOrchestrator, WALEntry
 from quacking.core.work_scheduler import SchedulerError, WorkScheduler
 from quacking.tracking.database import TrackingDatabase
 from quacking.tracking.metrics import MetricsTracker
@@ -269,6 +270,7 @@ class VDDOrchestrator:
             model=self.config.models.reviewer,
             api_key=self.config.anthropic_api_key,
             temperature=self.config.reviewer.temperature,
+            max_tokens=16384,
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
         )
@@ -282,6 +284,7 @@ class VDDOrchestrator:
             model=self.config.models.reviewer,
             api_key=self.config.anthropic_api_key,
             temperature=self.config.reviewer.temperature,
+            max_tokens=16384,
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
         )
@@ -413,6 +416,9 @@ class VDDOrchestrator:
             self._phase = "building"
             log("Entering build loop...")
             tick_count = 0
+            consecutive_errors = 0
+            max_consecutive_errors = 3
+
             if self.scheduler is None:
                 raise OrchestratorError("Scheduler not initialized")
             while not self.scheduler.all_complete():
@@ -430,7 +436,15 @@ class VDDOrchestrator:
                     progress = self.scheduler.get_progress()
                     log(f"Progress: {progress['reviewed']}/{progress['total']} steps complete")
 
-                await self._tick()
+                try:
+                    await self._tick()
+                    consecutive_errors = 0
+                except AgentError as e:
+                    consecutive_errors += 1
+                    log(f"Agent error (attempt {consecutive_errors}/{max_consecutive_errors}): {e}")
+                    if consecutive_errors >= max_consecutive_errors:
+                        raise
+                    await asyncio.sleep(5)
 
             # Complete
             self._phase = "complete"
@@ -1557,8 +1571,13 @@ class VDDOrchestrator:
         """
         Restore scheduler step statuses from completed WAL operations.
 
-        Scans the WAL for completed builder_step_start and review_start operations
-        and updates the scheduler's step statuses accordingly.
+        The WAL uses a two-entry pattern per operation:
+        1. Start entry: operation="builder_step_start", status="pending", data={step_id, ...}
+        2. Completion entry: operation="", status="complete", result={commit_hash, ...}
+        Both entries share the same ID.
+
+        This method correlates start and completion entries by ID to determine
+        which steps have been completed.
 
         Args:
             log: Progress logging callback
@@ -1572,26 +1591,40 @@ class VDDOrchestrator:
         # Read WAL entries to find completed steps
         entries = self.persistence.wal.list_entries(limit=1000)
 
-        # Build a map of step_id -> completion info
-        # We need to track the latest status for each step
-        step_completions: dict[str, dict[str, Any]] = {}
+        # Phase 1: Index start entries by ID (they carry the operation type and step_id)
+        start_entries: dict[str, WALEntry] = {}
+        # Phase 2: Index completion entries by ID (they carry the result)
+        completion_entries: dict[str, WALEntry] = {}
 
         for entry in entries:
-            if entry.operation == "builder_step_start" and entry.status == "complete":
-                step_id = entry.data.get("step_id")
-                if step_id and entry.result:
+            if entry.operation and entry.status == "pending":
+                start_entries[entry.id] = entry
+            elif entry.status == "complete":
+                completion_entries[entry.id] = entry
+
+        # Phase 3: Correlate start + completion by ID to build step completions
+        step_completions: dict[str, dict[str, Any]] = {}
+
+        for op_id, start in start_entries.items():
+            completion = completion_entries.get(op_id)
+            if completion is None:
+                continue  # Operation still pending
+
+            if start.operation == "builder_step_start":
+                step_id = start.data.get("step_id")
+                if step_id and completion.result:
                     step_completions[step_id] = {
-                        "commit_hash": entry.result.get("commit_hash"),
-                        "files_changed": entry.result.get("files_changed", []),
+                        "commit_hash": completion.result.get("commit_hash"),
+                        "files_changed": completion.result.get("files_changed", []),
                         "reviewed": False,
                     }
 
-            elif entry.operation == "review_start" and entry.status == "complete":
-                step_id = entry.data.get("step_id")
+            elif start.operation == "review_start":
+                step_id = start.data.get("step_id")
                 if step_id and step_id in step_completions:
                     step_completions[step_id]["reviewed"] = True
-                    if entry.result:
-                        step_completions[step_id]["verdict"] = entry.result.get("verdict")
+                    if completion.result:
+                        step_completions[step_id]["verdict"] = completion.result.get("verdict")
 
         # Apply to scheduler
         restored_count = 0
@@ -1604,9 +1637,17 @@ class VDDOrchestrator:
                     item.status = StepStatus.REVIEWED
                     log(f"  Restored {step_id}: REVIEWED")
                 elif completion.get("commit_hash"):
-                    # Step was committed but not yet reviewed
+                    # Step was committed but not yet reviewed — queue for review
                     item.status = StepStatus.CI_PASSED
-                    log(f"  Restored {step_id}: CI_PASSED (pending review)")
+                    item.commit_hash = completion["commit_hash"]
+                    self.scheduler.review_queue.append(
+                        ReviewQueueItem(
+                            step_id=step_id,
+                            commit_hash=completion["commit_hash"],
+                            queued_at=datetime.now(),
+                        )
+                    )
+                    log(f"  Restored {step_id}: CI_PASSED (queued for review)")
 
                 # Restore commit hash
                 if completion.get("commit_hash"):
@@ -1675,6 +1716,9 @@ class VDDOrchestrator:
 
         try:
             tick_count = 0
+            consecutive_errors = 0
+            max_consecutive_errors = 3
+
             while not self.scheduler.all_complete():
                 if self._aborted:
                     raise OrchestratorError("Orchestration aborted by user")
@@ -1690,7 +1734,16 @@ class VDDOrchestrator:
                     progress = self.scheduler.get_progress()
                     log(f"Progress: {progress['reviewed']}/{progress['total']} steps complete")
 
-                await self._tick()
+                try:
+                    await self._tick()
+                    consecutive_errors = 0  # Reset on success
+                except AgentError as e:
+                    consecutive_errors += 1
+                    log(f"Agent error (attempt {consecutive_errors}/{max_consecutive_errors}): {e}")
+                    if consecutive_errors >= max_consecutive_errors:
+                        raise
+                    # Wait before retrying (the code reviewer is ephemeral, so retry gets a fresh instance)
+                    await asyncio.sleep(5)
 
             self._phase = "complete"
             self.metrics.completed_at = datetime.now()
