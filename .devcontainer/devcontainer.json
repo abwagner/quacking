@@ -1,0 +1,25 @@
+{
+    "name": "Quacking VDD Sandbox",
+    "build": {
+      "dockerfile": "Dockerfile",
+      "context": ".."
+    },
+    "remoteUser": "vscode",
+    "containerUser": "vscode",
+    "mounts": [
+      "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+    ],
+    "containerEnv": {
+      "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+      "ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}"
+    },
+    "postCreateCommand": "cd /workspaces/quacking && pip install -e '.[dev]'",
+    "customizations": {
+      "vscode": {
+        "extensions": [
+          "ms-python.python",
+          "charliermarsh.ruff"
+        ]
+      }
+    }
+  }
