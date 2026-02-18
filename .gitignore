@@ -12,6 +12,7 @@ database.db
 
 # Coverage
 coverage/
+coverage.xml
 .coverage
 htmlcov/
 
