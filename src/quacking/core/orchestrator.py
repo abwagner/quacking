@@ -32,7 +32,11 @@ from quacking.core.models import (
     BuildPlan,
     BuildQueueItem,
     CIResults,
+    EscalationOption,
+    EscalationType,
+    EscalationUrgency,
     Finding,
+    HistoryNodeType,
     ProjectMetrics,
     StepStatus,
 )
@@ -511,6 +515,9 @@ class VDDOrchestrator:
         missing dependencies, scope mismatch, etc.). If issues are found,
         the planner revises and the review loops (max 3 rounds).
 
+        If 3 rounds are exhausted without approval, escalates to human with
+        the current plan and all reviewer feedback as separate documents.
+
         Returns:
             Possibly revised PlanningResult
         """
@@ -518,6 +525,7 @@ class VDDOrchestrator:
 
         log = getattr(self, "_log", lambda x: None)
         max_rounds = 3
+        all_round_feedback: list[str] = []
 
         for round_num in range(max_rounds):
             # Build review prompt with plan JSON, builder spec, and canonical spec
@@ -559,9 +567,13 @@ class VDDOrchestrator:
             issues = review_data.get("issues", [])
             summary = review_data.get("summary", "")
 
-            # Record in history
-            from quacking.core.models import HistoryNodeType
+            # Track feedback for escalation context
+            round_feedback = [f"--- Round {round_num + 1} ---", f"Summary: {summary}"]
+            for issue in issues:
+                round_feedback.append(f"  - {issue}")
+            all_round_feedback.append("\n".join(round_feedback))
 
+            # Record in history
             self.history_mgr.record(
                 HistoryNodeType.PLAN_REVIEWED,
                 {
@@ -592,8 +604,44 @@ class VDDOrchestrator:
 
             self._record_agent_metrics(plan_result.metrics)
 
-        # Max rounds exceeded — proceed with warning
-        log(f"Plan review: max {max_rounds} rounds reached, proceeding with current plan")
+        # Max rounds exceeded — escalate to human
+        log(f"Plan review: max {max_rounds} rounds reached, escalating to human")
+
+        plan_json = json_module.dumps(plan_result.build_plan.to_dict(), indent=2)
+        escalation = self.escalation_handler.create_escalation(
+            esc_type=EscalationType.REVIEW_ESCALATION,
+            urgency=EscalationUrgency.HIGH,
+            step_id="plan_review",
+            context=(
+                f"Plan review failed to reach approval after {max_rounds} rounds. "
+                "Human intervention required."
+            ),
+            question="The build plan has not been approved after 3 review rounds. How should we proceed?",
+            options=[
+                EscalationOption(
+                    "approve", "Approve As-Is", "Approve the current plan and proceed with building"
+                ),
+                EscalationOption(
+                    "revise", "Revise Manually", "Provide manual revisions to the plan"
+                ),
+                EscalationOption(
+                    "abort", "Abort", "Stop the pipeline — plan needs fundamental rework"
+                ),
+            ],
+            recommendation="approve",
+            attachments=[
+                {"title": "Current Build Plan", "content": plan_json},
+                {
+                    "title": "Reviewer Feedback (All Rounds)",
+                    "content": "\n\n".join(all_round_feedback),
+                },
+            ],
+        )
+
+        log(f"Created plan review escalation: {escalation.id}")
+        if self.on_escalation:
+            self.on_escalation(escalation)
+
         return plan_result
 
     def _get_project_dir(self) -> Path:
@@ -720,14 +768,26 @@ class VDDOrchestrator:
         # Mark analysis complete
         self.current_sub_tasks[0]["status"] = "done"
 
-        # Phase 2: Planner creates sub-tasks if needed
+        # Phase 2: Planner creates sub-tasks if builder recommends decomposition
         sub_tasks: list[dict[str, Any]] = []
-        if len(proposed_files) > 3 or complexity == "high":
+        needs_decomposition = analysis.get("needs_decomposition", False)
+        decomposition_reason = analysis.get(
+            "decomposition_reason", "Builder recommended decomposition"
+        )
+
+        # Fallback: also decompose if builder didn't set the flag but indicators suggest it
+        if not needs_decomposition and (len(proposed_files) > 5 or complexity == "high"):
+            needs_decomposition = True
+            decomposition_reason = (
+                f"Auto-detected: {len(proposed_files)} files, complexity={complexity}"
+            )
+
+        if needs_decomposition:
             self.current_activity = "Planning sub-tasks for complex step..."
             self.planning_agent.set_step_context(
                 step_id, phase="plan_subtasks", project_id=self.project_id
             )
-            log("Phase 2: Planner creating sub-tasks...")
+            log(f"Phase 2: Planner creating sub-tasks (reason: {decomposition_reason})")
             sub_tasks, planner_metrics = await self.planning_agent.create_sub_tasks(
                 step, analysis, max_files_per_task=3
             )
@@ -735,6 +795,13 @@ class VDDOrchestrator:
             self._record_agent_metrics(planner_metrics, step_id)
             if sub_tasks:
                 log(f"Created {len(sub_tasks)} sub-tasks")
+
+                # Record decomposition in history DAG
+                self.history_mgr.record_step_decomposed(
+                    step_id=step_id,
+                    sub_task_count=len(sub_tasks),
+                    reason=decomposition_reason,
+                )
                 # Update sub-tasks list with actual sub-tasks from planner
                 self.current_sub_tasks = (
                     [
@@ -947,144 +1014,332 @@ class VDDOrchestrator:
     async def _run_review(
         self, step_id: str, commit_hash: str, subtask_id: str | None = None
     ) -> None:
-        """Run reviewer evaluation on a committed step or subtask."""
+        """
+        Run reviewer evaluation on a committed step or subtask.
+
+        Supports a build→review→rebuild loop: if the review finds blocking
+        issues, the builder addresses them and re-commits, then the reviewer
+        re-evaluates. After 3 rounds of failure, escalates to human.
+        """
         if self.scheduler is None:
             raise OrchestratorError("Scheduler not initialized")
 
-        # WAL: Log review start for crash recovery
-        wal_op_id = self.persistence.begin_review(step_id, commit_hash)
-        self._logger.debug(
-            "wal_review_start",
-            step_id=step_id,
-            subtask_id=subtask_id,
-            commit_hash=commit_hash,
-            wal_op_id=wal_op_id,
-        )
-
-        # Get CI results -- for subtask reviews, look up from subtask_commits
+        log = getattr(self, "_log", lambda x: None)
+        max_review_rounds = 3
         build_item = self.scheduler.get_build_item(step_id)
-        ci_results = None
-        if subtask_id and build_item.subtask_commits:
-            for sc in build_item.subtask_commits:
-                if sc["subtask_id"] == subtask_id:
-                    ci_results = sc.get("ci_results")
-                    break
-        if ci_results is None:
-            ci_results = build_item.ci_results or CIResults(
-                commit_hash=commit_hash, timestamp=datetime.now()
+        current_commit = commit_hash
+
+        # Track accumulated findings across rounds for escalation context
+        all_round_findings: list[str] = []
+
+        for review_round in range(1, max_review_rounds + 1):
+            log(f"Review round {review_round}/{max_review_rounds} for {step_id}")
+
+            # WAL: Log review start for crash recovery
+            wal_op_id = self.persistence.begin_review(step_id, current_commit)
+            self._logger.debug(
+                "wal_review_start",
+                step_id=step_id,
+                subtask_id=subtask_id,
+                commit_hash=current_commit,
+                wal_op_id=wal_op_id,
+                review_round=review_round,
             )
 
-        # Get review queue item (contains spec_changes from builder)
-        review_item = self.scheduler.get_review_item(step_id, subtask_id)
-        spec_changes = review_item.spec_changes
+            # Get CI results -- for subtask reviews, look up from subtask_commits
+            ci_results = None
+            if subtask_id and build_item.subtask_commits:
+                for sc in build_item.subtask_commits:
+                    if sc["subtask_id"] == subtask_id:
+                        ci_results = sc.get("ci_results")
+                        break
+            if ci_results is None:
+                ci_results = build_item.ci_results or CIResults(
+                    commit_hash=current_commit, timestamp=datetime.now()
+                )
 
-        # Get context and attach spec changes for code reviewer
-        context = self.context_mgr.get_code_reviewer_context(commit_hash, ci_results, step_id)
-        context.spec_changes = spec_changes
+            # Get review queue item (contains spec_changes from builder)
+            review_item = self.scheduler.get_review_item(step_id, subtask_id)
+            spec_changes = review_item.spec_changes
 
-        # Run Code Reviewer (set context for transcript routing)
-        self.code_reviewer.set_step_context(
-            step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
-        )
-        review_result = await self.code_reviewer.evaluate(context)
-        self.code_reviewer.clear_step_context()
+            # Get context and attach spec changes for code reviewer
+            context = self.context_mgr.get_code_reviewer_context(
+                current_commit, ci_results, step_id
+            )
+            context.spec_changes = spec_changes
 
-        # Record code reviewer metrics
-        self._record_agent_metrics(review_result.metrics, step_id)
-
-        # Record in history
-        self.history_mgr.record_code_evaluation(
-            step_id,
-            len(review_result.output.findings),
-            sum(1 for f in review_result.output.findings if f.blocking),
-            review_result.output.verdict,
-        )
-
-        # Evaluate spec changes alongside the code review (if any were proposed)
-        spec_eval = None
-        if spec_changes:
-            spec_context = self.context_mgr.get_spec_reviewer_context(spec_changes, step_id)
-            self.spec_reviewer.set_step_context(
+            # Run Code Reviewer (set context for transcript routing)
+            self.code_reviewer.set_step_context(
                 step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
             )
-            spec_result = await self.spec_reviewer.evaluate(spec_context)
-            self.spec_reviewer.clear_step_context()
-            spec_eval = spec_result.output
+            review_result = await self.code_reviewer.evaluate(context)
+            self.code_reviewer.clear_step_context()
 
-            # Record spec reviewer metrics
-            self._record_agent_metrics(spec_result.metrics, step_id)
+            # Record code reviewer metrics
+            self._record_agent_metrics(review_result.metrics, step_id)
 
             # Record in history
-            decisions_for_history: list[tuple[str, str, str | None]] = [
-                (change_id, decision.value, reason)
-                for change_id, decision, reason in spec_eval.decisions
-            ]
-            self.history_mgr.record_spec_evaluation(
+            blocking_count = sum(1 for f in review_result.output.findings if f.blocking)
+            self.history_mgr.record_code_evaluation(
                 step_id,
-                decisions_for_history,
-                len(spec_eval.escalations),
+                len(review_result.output.findings),
+                blocking_count,
+                review_result.output.verdict,
             )
 
-            # Handle escalations from spec review
-            for escalation in spec_eval.escalations:
-                self.escalation_handler._escalations[escalation.id] = escalation
-                self.escalation_handler._persist_escalation(escalation)
-                if self.on_escalation:
-                    self.on_escalation(escalation)
+            # Accumulate findings summary for escalation context
+            round_findings_text = [f"--- Round {review_round} ---"]
+            for f in review_result.output.findings:
+                blocking_label = " [BLOCKING]" if f.blocking else ""
+                round_findings_text.append(
+                    f"  [{f.severity.value}] {f.category.value}{blocking_label}: {f.description}"
+                )
+            all_round_findings.append("\n".join(round_findings_text))
 
-        # Run Spec Manager (set context for transcript routing)
-        self.spec_manager.set_step_context(
-            step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
-        )
-        spec_mgr_context = self.context_mgr.get_spec_manager_context(
-            spec_eval, review_result.output, step_id
-        )
-        feedback_result = await self.spec_manager.process(spec_mgr_context)
-        self.spec_manager.clear_step_context()
+            # Evaluate spec changes alongside the code review (if any were proposed)
+            spec_eval = None
+            if spec_changes:
+                spec_context = self.context_mgr.get_spec_reviewer_context(spec_changes, step_id)
+                self.spec_reviewer.set_step_context(
+                    step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
+                )
+                spec_result = await self.spec_reviewer.evaluate(spec_context)
+                self.spec_reviewer.clear_step_context()
+                spec_eval = spec_result.output
 
-        # Record spec manager metrics
-        self._record_agent_metrics(feedback_result.metrics, step_id)
+                # Record spec reviewer metrics
+                self._record_agent_metrics(spec_result.metrics, step_id)
 
-        # Save feedback document
-        self.context_mgr.save_feedback_doc(feedback_result.feedback_document)
+                # Record in history
+                decisions_for_history: list[tuple[str, str, str | None]] = [
+                    (change_id, decision.value, reason)
+                    for change_id, decision, reason in spec_eval.decisions
+                ]
+                self.history_mgr.record_spec_evaluation(
+                    step_id,
+                    decisions_for_history,
+                    len(spec_eval.escalations),
+                )
 
-        # Record in history
-        self.history_mgr.record_feedback_generated(
-            step_id,
-            feedback_result.output.verdict,
-            feedback_result.output.proceed_to,
-        )
+                # Handle escalations from spec review
+                for escalation in spec_eval.escalations:
+                    self.escalation_handler._escalations[escalation.id] = escalation
+                    self.escalation_handler._persist_escalation(escalation)
+                    if self.on_escalation:
+                        self.on_escalation(escalation)
 
-        # Update scheduler
-        self.scheduler.on_review_complete(
-            step_id,
-            review_result.output.findings,
-            feedback_result.output.verdict,
-            subtask_id=subtask_id,
-        )
+            # Run Spec Manager (set context for transcript routing)
+            self.spec_manager.set_step_context(
+                step_id, phase="review", project_id=self.project_id, subtask_id=subtask_id
+            )
+            spec_mgr_context = self.context_mgr.get_spec_manager_context(
+                spec_eval, review_result.output, step_id
+            )
+            feedback_result = await self.spec_manager.process(spec_mgr_context)
+            self.spec_manager.clear_step_context()
 
-        # Update metrics (only count step as completed when build item is REVIEWED)
-        build_item_updated = self.scheduler.get_build_item(step_id)
-        if build_item_updated.status == StepStatus.REVIEWED:
-            self.metrics.completed_steps += 1
-        self.metrics.total_findings += len(review_result.output.findings)
+            # Record spec manager metrics
+            self._record_agent_metrics(feedback_result.metrics, step_id)
 
-        # Callback
-        if self.on_step_complete:
-            self.on_step_complete(step_id, feedback_result.output.verdict)
+            # Save feedback document
+            self.context_mgr.save_feedback_doc(feedback_result.feedback_document)
 
-        # WAL: Mark review as complete
-        self.persistence.complete_review(
-            wal_op_id,
-            findings_count=len(review_result.output.findings),
-            verdict=feedback_result.output.verdict,
-        )
-        self._logger.debug(
-            "wal_review_complete",
+            # Record in history
+            self.history_mgr.record_feedback_generated(
+                step_id,
+                feedback_result.output.verdict,
+                feedback_result.output.proceed_to,
+            )
+
+            # WAL: Mark this review round as complete
+            self.persistence.complete_review(
+                wal_op_id,
+                findings_count=len(review_result.output.findings),
+                verdict=feedback_result.output.verdict,
+            )
+
+            # Track total findings
+            self.metrics.total_findings += len(review_result.output.findings)
+
+            # Check if review passed — if so, we're done
+            has_blocking = blocking_count > 0
+            if not has_blocking or feedback_result.output.verdict != "fail":
+                # Review passed — complete the step
+                log(f"Review passed for {step_id} (round {review_round})")
+                self.scheduler.on_review_complete(
+                    step_id,
+                    review_result.output.findings,
+                    feedback_result.output.verdict,
+                    subtask_id=subtask_id,
+                )
+
+                build_item_updated = self.scheduler.get_build_item(step_id)
+                if build_item_updated.status == StepStatus.REVIEWED:
+                    self.metrics.completed_steps += 1
+
+                if self.on_step_complete:
+                    self.on_step_complete(step_id, feedback_result.output.verdict)
+                return
+
+            # Review failed with blocking findings — attempt rebuild if rounds remain
+            build_item.review_round_count = review_round
+
+            if review_round >= max_review_rounds:
+                # Max rounds exhausted — escalate to human
+                log(f"Review escalation: {step_id} failed after {max_review_rounds} rounds")
+                self._escalate_review(
+                    step_id=step_id,
+                    commit_hash=current_commit,
+                    all_round_findings=all_round_findings,
+                    subtask_id=subtask_id,
+                )
+
+                # Mark review as complete with fail verdict so pipeline doesn't stall
+                self.scheduler.on_review_complete(
+                    step_id,
+                    review_result.output.findings,
+                    "escalated",
+                    subtask_id=subtask_id,
+                )
+                return
+
+            # Route findings back to builder for rebuild
+            log(
+                f"Review round {review_round} failed for {step_id} "
+                f"({blocking_count} blocking findings), routing to builder for rebuild"
+            )
+
+            # Convert findings to dicts for builder
+            findings_dicts = [
+                {
+                    "severity": f.severity.value,
+                    "category": f.category.value,
+                    "description": f.description,
+                    "blocking": f.blocking,
+                    "file_path": f.code_location.file_path if f.code_location else None,
+                    "suggestion": f.evidence,
+                }
+                for f in review_result.output.findings
+                if f.blocking
+            ]
+
+            # Get builder context for rebuild
+            step = self.build_plan.get_step(step_id) if self.build_plan else None
+            if step is None:
+                raise OrchestratorError(f"Step not found for rebuild: {step_id}")
+
+            builder_context = self.context_mgr.get_builder_context(step)
+
+            # Builder addresses findings
+            self.builder_agent.set_step_context(
+                step_id, phase="rebuild", project_id=self.project_id, subtask_id=subtask_id
+            )
+            rebuild_result = await self.builder_agent.address_findings(
+                builder_context, findings_dicts, review_round
+            )
+            self.builder_agent.clear_step_context()
+
+            self._record_agent_metrics(rebuild_result.metrics, step_id)
+
+            if not rebuild_result.success or not rebuild_result.file_changes:
+                log(f"Rebuild failed for {step_id}: {rebuild_result.error}")
+                # Escalate since builder couldn't fix the issues
+                self._escalate_review(
+                    step_id=step_id,
+                    commit_hash=current_commit,
+                    all_round_findings=all_round_findings,
+                    subtask_id=subtask_id,
+                )
+                self.scheduler.on_review_complete(
+                    step_id,
+                    review_result.output.findings,
+                    "escalated",
+                    subtask_id=subtask_id,
+                )
+                return
+
+            # Apply rebuild changes and re-commit
+            modified_files = self.builder_agent.apply_file_changes(
+                rebuild_result.file_changes, self.proj_repo
+            )
+            rebuild_commit_msg = f"{step_id}: Address review findings (round {review_round})"
+            new_commit_hash = self.git_mgr.create_commit(rebuild_commit_msg, modified_files)
+            current_commit = new_commit_hash
+
+            # Run CI on the rebuild commit
+            ci_results = await self.ci_mgr.run_post_commit_runners(new_commit_hash)
+
+            # Update build item with new commit
+            build_item.commit_hash = new_commit_hash
+            build_item.ci_results = ci_results
+
+            log(f"Rebuild committed: {new_commit_hash[:8]}, looping to re-review")
+
+    def _escalate_review(
+        self,
+        step_id: str,
+        commit_hash: str,
+        all_round_findings: list[str],
+        subtask_id: str | None = None,
+    ) -> None:
+        """Create an escalation when review rounds are exhausted."""
+        log = getattr(self, "_log", lambda x: None)
+
+        # Get the builder's latest code as an attachment
+        builder_code_summary = f"Latest commit: {commit_hash}"
+        try:
+            # Collect modified files from the commit for context
+            commit_info = self.git_mgr.get_commit_info(commit_hash)
+            modified = commit_info.files_changed
+            code_parts = [f"Commit: {commit_hash}", f"Modified files: {', '.join(modified)}"]
+            for fpath in modified[:10]:  # Limit to 10 files
+                full_path = self.proj_repo / fpath
+                if full_path.exists() and full_path.stat().st_size < 10000:
+                    code_parts.append(f"\n--- {fpath} ---\n{full_path.read_text()}")
+            builder_code_summary = "\n".join(code_parts)
+        except Exception:
+            pass  # Fall back to just the commit hash
+
+        # Create escalation with both documents as attachments
+        escalation = self.escalation_handler.create_escalation(
+            esc_type=EscalationType.REVIEW_ESCALATION,
+            urgency=EscalationUrgency.HIGH,
             step_id=step_id,
-            wal_op_id=wal_op_id,
-            verdict=feedback_result.output.verdict,
+            context=(
+                f"Code review for step {step_id} failed after 3 rounds of "
+                f"build→review→rebuild. Human intervention required."
+            ),
+            question=(
+                f"Step {step_id} has not passed code review after 3 attempts. "
+                "How should we proceed?"
+            ),
+            options=[
+                EscalationOption(
+                    "accept", "Accept Current Code", "Accept the code as-is despite review findings"
+                ),
+                EscalationOption(
+                    "guidance",
+                    "Provide Manual Guidance",
+                    "Provide specific guidance for the builder to follow",
+                ),
+                EscalationOption(
+                    "skip", "Skip Step", "Skip this step and continue with the rest of the plan"
+                ),
+            ],
+            recommendation="guidance",
+            attachments=[
+                {"title": "Builder's Latest Code", "content": builder_code_summary},
+                {
+                    "title": "Reviewer Findings (All Rounds)",
+                    "content": "\n\n".join(all_round_findings),
+                },
+            ],
         )
+
+        log(f"Created review escalation: {escalation.id}")
+
+        if self.on_escalation:
+            self.on_escalation(escalation)
 
     async def _process_batch(self, batch: Any) -> None:
         """Process a batch of reviews."""
