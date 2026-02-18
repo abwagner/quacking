@@ -1,19 +1,9 @@
 {
   "permissions": {
-    "allow": [
-      "Bash(uv sync:*)",
-      "Bash(uv run quacking formula --help:*)",
-      "Bash(uv pip install:*)",
-      "Bash(uv run:*)",
-      "Bash(python3:*)",
-      "Bash(.venv/bin/quacking formula show:*)",
-      "Bash(uv pip list:*)",
-      "Bash(.venv/bin/python:*)",
-      "Bash(ls:*)",
-      "Bash(find:*)",
-      "Bash(uv venv:*)",
-      "Bash(.venv/bin/quacking formula cook:*)",
-      "Bash(.venv/bin/quacking formula apply:*)"
-    ]
+    "allow": []
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true
   }
 }
