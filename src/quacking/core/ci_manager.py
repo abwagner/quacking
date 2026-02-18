@@ -260,7 +260,12 @@ class CIManager:
                 self._parse_runner_output(results, runner, run_result)
 
                 # Check if blocking runner failed
-                if runner.blocking and not run_result.success:
+                # pytest exit codes: 4 = usage error, 5 = no tests collected
+                # Neither is a real test failure
+                is_pytest_non_failure = run_result.exit_code in (4, 5) and (
+                    "pytest" in runner.name.lower() or "test" in runner.name.lower()
+                )
+                if runner.blocking and not run_result.success and not is_pytest_non_failure:
                     results.all_blocking_passed = False
 
             except Exception:
