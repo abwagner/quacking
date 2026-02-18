@@ -438,7 +438,7 @@ class Agent(ABC):
     async def _call_api(
         self,
         messages: list[dict[str, Any]],
-        max_retries: int = 3,
+        max_retries: int = 6,
     ) -> tuple[str, int, int, int, int]:
         """
         Make an API call with retries using streaming and prompt caching.
@@ -681,8 +681,43 @@ class Agent(ABC):
                 wait_time = (2**attempt) * 1
                 await asyncio.sleep(wait_time)
 
+            except anthropic.APIStatusError as e:
+                if getattr(e, "status_code", 0) in (529, 503, 500):
+                    # Overloaded or server error — retry with longer waits
+                    last_error = e
+                    wait_time = 30 * (attempt + 1)  # 30s, 60s, 90s, ...
+                    logger.warning(
+                        "api_server_error",
+                        agent_type=self.agent_type,
+                        model=self.model,
+                        attempt=attempt + 1,
+                        max_retries=max_retries,
+                        wait_seconds=wait_time,
+                        status_code=getattr(e, "status_code", None),
+                        step_id=self._current_step_id,
+                    )
+                    await asyncio.sleep(wait_time)
+                else:
+                    raise AgentError(f"API call failed: {e}")
+
             except Exception as e:
-                raise AgentError(f"API call failed: {e}")
+                error_str = str(e)
+                if "overloaded" in error_str.lower() or "529" in error_str:
+                    # Catch overloaded errors that bypass SDK exception hierarchy
+                    last_error = e
+                    wait_time = 30 * (attempt + 1)  # 30s, 60s, 90s, ...
+                    logger.warning(
+                        "api_overloaded_fallback",
+                        agent_type=self.agent_type,
+                        model=self.model,
+                        attempt=attempt + 1,
+                        max_retries=max_retries,
+                        wait_seconds=wait_time,
+                        step_id=self._current_step_id,
+                    )
+                    await asyncio.sleep(wait_time)
+                else:
+                    raise AgentError(f"API call failed: {e}")
 
         raise AgentError(f"API call failed after {max_retries} retries: {last_error}")
 
