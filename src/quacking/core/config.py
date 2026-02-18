@@ -3,7 +3,7 @@ Configuration management for Quacking VDD Framework.
 
 Supports configuration via:
 - Configuration file (.quacking/config.toml)
-- Environment variables
+- Environment variables (loaded from .env if present)
 - Programmatic configuration
 """
 
@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import toml
+from dotenv import find_dotenv, load_dotenv
 
 # =============================================================================
 # MODEL SPECIFICATIONS (Single Source of Truth)
@@ -563,7 +564,10 @@ class QuackingConfig:
 
     @classmethod
     def _apply_env_overrides(cls, config: "QuackingConfig") -> "QuackingConfig":
-        """Apply environment variable overrides."""
+        """Apply environment variable overrides (loads .env if present)."""
+        # Load .env — search upward from CWD (won't override existing env vars)
+        load_dotenv(find_dotenv(usecwd=True))
+
         # API key
         if api_key := os.environ.get("ANTHROPIC_API_KEY"):
             config.anthropic_api_key = api_key
