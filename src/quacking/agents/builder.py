@@ -67,9 +67,8 @@ class BuilderAgent(PersistentAgent):
     - Project source code (read/write)
 
     It does NOT have access to:
-    - Canonical Specification
+    - Canonical Specification (works from Builder Spec)
     - Orchestrator Repository
-    - Raw reviewer findings
     """
 
     @property
@@ -89,7 +88,6 @@ You have access to:
 You do NOT have access to:
 - The Canonical Specification (you work from the Builder Spec)
 - The Orchestrator Repository
-- Raw review findings
 
 ## Your Responsibilities
 
@@ -592,7 +590,14 @@ When you receive feedback:
                 "- `components`: Logical components/modules being built",
                 "- `dependencies`: Which proposed files depend on others",
                 "- `complexity`: 'low', 'medium', or 'high'",
+                "- `needs_decomposition`: true if this step should be broken into sub-tasks by the planner",
+                "- `decomposition_reason`: If needs_decomposition is true, explain why (e.g., 'Multiple independent components', 'Too many files for a single pass')",
                 "- `notes`: Any concerns or clarifications needed",
+                "",
+                "Set `needs_decomposition` to true if:",
+                "- The step involves more than 3 files",
+                "- The step has multiple independent components that could be built separately",
+                "- The complexity is high and would benefit from structured sub-task planning",
                 "",
                 "DO NOT generate any code yet. Just analyze and plan.",
                 "Respond ONLY with the JSON object.",
@@ -1094,6 +1099,85 @@ When you receive feedback:
         if commit_match:
             result["commit_message"] = commit_match.group(1)
 
+        return result
+
+    async def address_findings(
+        self,
+        context: BuilderContext,
+        findings: list[dict[str, Any]],
+        round_num: int,
+    ) -> BuilderStepResult:
+        """
+        Address review findings by rebuilding the step.
+
+        Called during the review loop when the code reviewer finds blocking
+        issues. The builder receives the raw findings and produces updated
+        file changes.
+
+        Args:
+            context: The builder context with spec and step info
+            findings: Raw reviewer findings (list of finding dicts)
+            round_num: Which rebuild round this is (1-based)
+
+        Returns:
+            BuilderStepResult with updated file changes
+        """
+        step = context.current_step
+
+        # Format findings for the prompt
+        findings_text = []
+        for i, f in enumerate(findings, 1):
+            severity = f.get("severity", "medium")
+            category = f.get("category", "unknown")
+            blocking = " [BLOCKING]" if f.get("blocking", False) else ""
+            findings_text.append(
+                f"{i}. [{severity.upper()}] {category}{blocking}: {f.get('description', '')}"
+            )
+            if f.get("file_path"):
+                findings_text.append(f"   File: {f['file_path']}")
+            if f.get("suggestion"):
+                findings_text.append(f"   Suggestion: {f['suggestion']}")
+
+        prompt_parts = [
+            f"# Address Review Findings: {step.step_id} (Round {round_num})",
+            "",
+            "## Review Findings to Address",
+            "",
+            "\n".join(findings_text),
+            "",
+            "## Requirements",
+            f"This step addresses: {', '.join(step.requirements)}",
+            "",
+            "## Specification",
+            self._extract_relevant_spec(context.specification, step.requirements),
+            "",
+            "## Instructions",
+            "Address ALL blocking findings listed above. For each finding:",
+            "1. Fix the issue in the relevant file(s)",
+            "2. Ensure tests cover the fix",
+            "3. Do not introduce new issues",
+            "",
+            "Respond with JSON containing:",
+            "- `files`: Array of {path, action, content} for each file change",
+            "- `tests`: Array of test file paths created/updated",
+            "- `commit_message`: Clear commit message describing the fixes",
+            "- `notes`: Any observations about the fixes",
+            "",
+            "Respond ONLY with the JSON object.",
+        ]
+
+        prompt = "\n".join(prompt_parts)
+
+        logger.info(
+            "builder_addressing_findings",
+            step_id=step.step_id,
+            round_num=round_num,
+            findings_count=len(findings),
+        )
+
+        response, metrics = await self.invoke(prompt)
+
+        result = self._parse_step_response(step.step_id, response, metrics)
         return result
 
     async def process_feedback(
