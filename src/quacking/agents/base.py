@@ -578,12 +578,15 @@ class Agent(ABC):
                     )
 
                 # Log service tier and token usage
+                effective_input = input_tokens + cache_creation_tokens + cache_read_tokens
                 logger.info(
                     "api_response_meta",
                     agent_type=self.agent_type,
                     service_tier=service_tier,
-                    input_tokens=input_tokens,
+                    input_tokens=effective_input,
                     output_tokens=output_tokens,
+                    cache_write=cache_creation_tokens,
+                    cache_read=cache_read_tokens,
                     step_id=self._current_step_id,
                 )
 

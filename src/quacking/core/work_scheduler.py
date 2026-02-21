@@ -6,6 +6,7 @@ The scheduler determines which steps are eligible for the Builder and when
 reviews should be batched for cost efficiency.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -191,13 +192,20 @@ class WorkScheduler:
 
         if ci_results.all_blocking_passed:
             item.status = StepStatus.CI_PASSED
+            item.ci_feedback = None  # Clear on success
             self._queue_for_review(item, spec_changes=spec_changes)
             return True
         else:
             item.status = StepStatus.CI_FAILED
             item.retry_count += 1
-            if ci_results.runner_output:
-                item.ci_feedback = ci_results.runner_output
+            new_output = ci_results.runner_output
+            if new_output and item.ci_feedback and self._is_same_failure(
+                item.ci_feedback, new_output
+            ):
+                # Same failure repeated — exhaust retries to force escalation
+                item.retry_count = max(item.retry_count, 100)
+            if new_output:
+                item.ci_feedback = new_output
             return False
 
     def on_subtask_committed(
@@ -261,6 +269,27 @@ class WorkScheduler:
         item = self.get_build_item(step_id)
         item.status = StepStatus.CI_FAILED
         item.retry_count += 1
+
+    @staticmethod
+    def _is_same_failure(prev_output: str, new_output: str) -> bool:
+        """Check if two CI failure outputs represent the same failure.
+
+        Compares the *error-relevant* lines (ignoring timestamps, durations,
+        and blank lines) so that superficial differences don't mask a
+        genuinely identical failure pattern.
+        """
+        def _normalise(text: str) -> list[str]:
+            lines = []
+            for line in text.strip().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                # Strip timing info like "in 1.23s" or "0.45s"
+                line = re.sub(r"\b\d+\.\d+s\b", "", line)
+                lines.append(line)
+            return lines
+
+        return _normalise(prev_output) == _normalise(new_output)
 
     def retry_step(self, step_id: str) -> None:
         """Reset a step for retry."""

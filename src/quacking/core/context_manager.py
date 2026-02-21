@@ -487,6 +487,7 @@ class ContextManager:
         current_step: BuildStep,
         previous_steps_summary: str | None = None,
         ci_feedback: str | None = None,
+        broken_file_contents: dict[str, str] | None = None,
     ) -> BuilderContext:
         """
         Assemble context for the Builder Agent.
@@ -497,6 +498,7 @@ class ContextManager:
         - Project source code (read/write)
         - Own conversation history
         - CI failure output (on retry)
+        - Contents of files causing import errors (on retry)
 
         Builder CANNOT see:
         - Canonical Specification
@@ -510,6 +512,7 @@ class ContextManager:
             current_step=current_step,
             previous_steps_summary=previous_steps_summary,
             ci_feedback=ci_feedback,
+            broken_file_contents=broken_file_contents,
         )
 
     def get_spec_reviewer_context(
@@ -541,6 +544,8 @@ class ContextManager:
         ci_results: CIResults,
         step_id: str,
         base_commit: str | None = None,
+        step_description: str | None = None,
+        step_requirements: list[str] | None = None,
     ) -> CodeReviewerContext:
         """
         Assemble context for the Code Reviewer.
@@ -550,6 +555,7 @@ class ContextManager:
         - Builder Specification (read-only, for drift detection)
         - Code diff at commit
         - CI/CD results
+        - Step scope (description and requirements)
 
         Code Reviewer CANNOT see:
         - Builder's reasoning or conversation history
@@ -576,6 +582,8 @@ class ContextManager:
             ci_results=ci_results,
             step_id=step_id,
             commit_hash=commit_hash,
+            step_description=step_description,
+            step_requirements=step_requirements,
         )
 
     def get_spec_manager_context(

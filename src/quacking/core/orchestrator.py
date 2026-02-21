@@ -9,7 +9,7 @@ The orchestrator coordinates all agents and manages the build process:
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -73,6 +73,7 @@ class ProjectResult:
     metrics: ProjectMetrics
     history: dict[str, Any]
     findings: list[Finding]
+    warnings: list[str] = field(default_factory=list)
 
 
 class VDDOrchestrator:
@@ -450,11 +451,31 @@ class VDDOrchestrator:
             self._phase = "complete"
             self.metrics.completed_at = datetime.now()
 
+            # Check for systemic issues
+            warnings: list[str] = []
+            progress = self.scheduler.get_progress()
+            skipped = progress["skipped"]
+            reviewed = progress["reviewed"]
+            total = progress["total"]
+
+            if skipped > 0 and reviewed == 0:
+                warnings.append(
+                    f"All {total} steps were skipped — no step passed CI and review. "
+                    f"The generated code has not been validated."
+                )
+                log(f"WARNING: All {total} steps skipped, none passed CI+review")
+            elif skipped > 0:
+                warnings.append(
+                    f"{skipped}/{total} steps were skipped due to CI failures."
+                )
+                log(f"WARNING: {skipped}/{total} steps skipped")
+
             return ProjectResult(
                 status="complete",
                 metrics=self.metrics,
                 history=self.history_mgr.export_dag(),
                 findings=self._collect_all_findings(),
+                warnings=warnings,
             )
 
         except Exception as e:
@@ -733,12 +754,21 @@ class VDDOrchestrator:
 
         # Escalate permanently failed steps
         for failed_item in self.scheduler.get_permanently_failed_steps(max_retries):
-            log(f"Step {failed_item.step_id} failed CI {failed_item.retry_count} times, escalating")
+            actual_retries = min(failed_item.retry_count, max_retries)
+            is_same_failure = failed_item.retry_count > max_retries * 2
+            reason = (
+                f"Step {failed_item.step_id} produced the same CI failure on "
+                f"consecutive retries (identical output detected)."
+                if is_same_failure
+                else f"Step {failed_item.step_id} has failed CI "
+                f"{actual_retries} times."
+            )
+            log(f"{reason} Escalating.")
             self.escalation_handler.create_escalation(
                 esc_type=EscalationType.RESOURCE_LIMIT,
                 urgency=EscalationUrgency.HIGH,
                 step_id=failed_item.step_id,
-                context=f"Step {failed_item.step_id} has failed CI {failed_item.retry_count} times.",
+                context=reason,
                 question="How should we proceed?",
                 options=[
                     EscalationOption(id="retry", label="Retry again", description="Reset and try once more"),
@@ -789,7 +819,12 @@ class VDDOrchestrator:
         )
 
         # Get context (includes CI failure output if this is a retry)
-        context = self.context_mgr.get_builder_context(step, ci_feedback=item.ci_feedback)
+        broken_files = None
+        if item.ci_feedback:
+            broken_files = self._read_broken_files(item.ci_feedback)
+        context = self.context_mgr.get_builder_context(
+            step, ci_feedback=item.ci_feedback, broken_file_contents=broken_files
+        )
 
         # WAL: Log operation start for crash recovery
         wal_op_id = self.persistence.begin_builder_step(
@@ -1125,9 +1160,23 @@ class VDDOrchestrator:
             review_item = self.scheduler.get_review_item(step_id, subtask_id)
             spec_changes = review_item.spec_changes
 
+            # Look up step scope for the reviewer
+            step_desc = None
+            step_reqs = None
+            if self.build_plan:
+                for s in self.build_plan.steps:
+                    if s.step_id == step_id:
+                        step_desc = s.description
+                        step_reqs = s.requirements
+                        break
+
             # Get context and attach spec changes for code reviewer
             context = self.context_mgr.get_code_reviewer_context(
-                current_commit, ci_results, step_id
+                current_commit,
+                ci_results,
+                step_id,
+                step_description=step_desc,
+                step_requirements=step_reqs,
             )
             context.spec_changes = spec_changes
 
@@ -1354,6 +1403,62 @@ class VDDOrchestrator:
                     f"re-reviewing existing commit"
                 )
 
+    def _read_broken_files(self, ci_output: str) -> dict[str, str] | None:
+        """Extract file paths from ImportError / ModuleNotFoundError in CI output,
+        then read their contents so the builder can fix them.
+
+        Patterns matched:
+        - "ImportError while importing test module '.../test_foo.py'"
+        - "ModuleNotFoundError: No module named 'textstats.counter'"
+        - "E   ImportError: cannot import name 'foo' from 'bar.baz' (/path/bar/baz.py)"
+        """
+        import re as _re
+
+        broken: dict[str, str] = {}
+
+        # Pattern 1: module-level import failure in test files
+        for m in _re.finditer(
+            r"importing test module '([^']+)'", ci_output
+        ):
+            path = m.group(1)
+            full = self.proj_repo / path if not Path(path).is_absolute() else Path(path)
+            if full.exists():
+                try:
+                    broken[str(path)] = full.read_text()
+                except Exception:
+                    pass
+
+        # Pattern 2: ModuleNotFoundError with dotted module name
+        for m in _re.finditer(
+            r"No module named '([^']+)'", ci_output
+        ):
+            module = m.group(1).replace(".", "/")
+            for suffix in [".py", "/__init__.py"]:
+                candidate = self.proj_repo / (module + suffix)
+                if candidate.exists():
+                    rel = str(candidate.relative_to(self.proj_repo))
+                    if rel not in broken:
+                        try:
+                            broken[rel] = candidate.read_text()
+                        except Exception:
+                            pass
+
+        # Pattern 3: explicit path in "from 'pkg.mod' (/path/to/mod.py)"
+        for m in _re.finditer(
+            r"from '([^']+)' \(([^)]+\.py)\)", ci_output
+        ):
+            path = m.group(2)
+            full = Path(path)
+            if full.exists():
+                try:
+                    rel = str(full.relative_to(self.proj_repo))
+                except ValueError:
+                    rel = path
+                if rel not in broken:
+                    broken[rel] = full.read_text()
+
+        return broken if broken else None
+
     def _escalate_review(
         self,
         step_id: str,
@@ -1432,7 +1537,19 @@ class VDDOrchestrator:
             ci_results = build_item.ci_results or CIResults(
                 commit_hash=commit_hash, timestamp=datetime.now()
             )
-            context = self.context_mgr.get_code_reviewer_context(commit_hash, ci_results, step_id)
+            step_desc = None
+            step_reqs = None
+            if self.build_plan:
+                for s in self.build_plan.steps:
+                    if s.step_id == step_id:
+                        step_desc = s.description
+                        step_reqs = s.requirements
+                        break
+            context = self.context_mgr.get_code_reviewer_context(
+                commit_hash, ci_results, step_id,
+                step_description=step_desc,
+                step_requirements=step_reqs,
+            )
             contexts.append(context)
 
         # Batch review

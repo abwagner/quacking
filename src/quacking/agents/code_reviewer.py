@@ -183,6 +183,24 @@ The builder proposed the following specification changes during implementation. 
 
 """
 
+        # Build step scope section
+        step_scope_section = ""
+        if context.step_description or context.step_requirements:
+            step_scope_section = "\n## Step Scope\n\n"
+            step_scope_section += (
+                "**IMPORTANT**: This review is for a single step in a multi-step "
+                "build plan. Only evaluate the code against this step's scope. "
+                "Do NOT raise findings about functionality that belongs to other "
+                "steps (not yet implemented).\n\n"
+            )
+            if context.step_description:
+                step_scope_section += f"**Description**: {context.step_description}\n"
+            if context.step_requirements:
+                step_scope_section += (
+                    f"**Requirements**: {', '.join(context.step_requirements)}\n"
+                )
+            step_scope_section += "\n"
+
         return f"""Review the following code implementation against the canonical specification.
 
 ## Canonical Specification
@@ -192,7 +210,7 @@ The builder proposed the following specification changes during implementation. 
 ## Builder Specification (for drift detection)
 
 {context.builder_spec}
-
+{step_scope_section}
 ## Code Changes (Step: {context.step_id}, Commit: {context.commit_hash})
 
 ```diff
@@ -206,9 +224,10 @@ The builder proposed the following specification changes during implementation. 
 ## Instructions
 
 1. Review the code against the CANONICAL specification (not Builder spec)
-2. Note any drift between Builder Spec and Canonical
-3. Generate review test cases for edge cases CI likely missed
-4. Provide findings with evidence and severity
+2. **Only review against this step's scope** — do not demand implementation of requirements assigned to other steps
+3. Note any drift between Builder Spec and Canonical
+4. Generate review test cases for edge cases CI likely missed
+5. Provide findings with evidence and severity
 
 Respond with JSON:
 ```json

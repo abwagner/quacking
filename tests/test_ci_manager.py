@@ -430,12 +430,13 @@ class TestCoverageRequirements:
         assert passed is True
 
     def test_coverage_enforced_when_source_files_present(self, project_dir):
-        """Test that coverage check fails when source files exist but coverage is low."""
+        """Test that coverage check fails when source files have low per-file coverage."""
         config = CIConfig(
             pre_commit_hooks=[],
             post_commit_runners=[],
             coverage_requirements=CoverageRequirements(
                 minimum_overall=80.0,
+                minimum_new_code=90.0,
             ),
         )
         manager = CIManager(project_dir, config=config)
@@ -445,9 +446,13 @@ class TestCoverageRequirements:
         from quacking.core.models import CIResults
 
         results = CIResults(commit_hash="abc", timestamp=datetime.now())
-        results.coverage_overall = 0.0
+        results.coverage_overall = 50.0
+        results.coverage_per_file = {
+            "textstats/tokenizer.py": 60.0,
+            "textstats/__init__.py": 100.0,
+        }
 
-        # Step with actual source code
+        # Per-file coverage (60%) is below minimum_new_code (90%)
         source_files = ["textstats/tokenizer.py", "tests/test_tokenizer.py"]
         passed = manager._check_coverage(results, source_files)
         assert passed is False
@@ -478,9 +483,108 @@ class TestCoverageRequirements:
 
         results = CIResults(commit_hash="abc", timestamp=datetime.now())
         results.coverage_overall = 70.0
+        # Need per-file data so the "no data collected" bypass doesn't trigger
+        results.coverage_per_file = {"src/app.py": 70.0}
 
         passed = manager._check_coverage(results)
         assert passed is False
+
+    def test_coverage_skipped_when_no_data_collected(self, project_dir):
+        """Test that coverage passes when no data was collected (no --cov)."""
+        config = CIConfig(
+            pre_commit_hooks=[],
+            post_commit_runners=[],
+            coverage_requirements=CoverageRequirements(minimum_overall=80.0),
+        )
+        manager = CIManager(project_dir, config=config)
+
+        from datetime import datetime
+
+        from quacking.core.models import CIResults
+
+        results = CIResults(commit_hash="abc", timestamp=datetime.now())
+        # 0.0 coverage with no per-file data means no data was collected
+        results.coverage_overall = 0.0
+
+        passed = manager._check_coverage(results)
+        assert passed is True
+
+    def test_per_file_coverage_passes_when_modified_files_above_threshold(self, project_dir):
+        """Test per-file coverage check passes when modified files meet threshold."""
+        config = CIConfig(
+            pre_commit_hooks=[],
+            post_commit_runners=[],
+            coverage_requirements=CoverageRequirements(
+                minimum_overall=80.0,
+                minimum_new_code=90.0,
+            ),
+        )
+        manager = CIManager(project_dir, config=config)
+
+        from datetime import datetime
+
+        from quacking.core.models import CIResults
+
+        results = CIResults(commit_hash="abc", timestamp=datetime.now())
+        results.coverage_overall = 60.0  # Overall is low
+        results.coverage_per_file = {
+            "textstats/counter.py": 95.0,  # Modified file is high
+            "textstats/tokenizer.py": 30.0,  # Not modified, low
+        }
+
+        # Only counter.py was modified — its 95% exceeds 90% threshold
+        modified = ["textstats/counter.py", "tests/test_counter.py"]
+        passed = manager._check_coverage(results, modified)
+        assert passed is True
+
+    def test_extract_per_file_coverage(self, project_dir):
+        """Test parsing per-file coverage from pytest-cov output."""
+        output = """
+Name                      Stmts   Miss  Cover
+----------------------------------------------
+textstats/__init__.py         0      0   100%
+textstats/counter.py         20      5    75%
+textstats/tokenizer.py       15      0   100%
+----------------------------------------------
+TOTAL                        35      5    86%
+"""
+        per_file = CIManager._extract_per_file_coverage(output)
+        assert per_file == {
+            "textstats/__init__.py": 100.0,
+            "textstats/counter.py": 75.0,
+            "textstats/tokenizer.py": 100.0,
+        }
+
+    def test_extract_per_file_coverage_empty(self, project_dir):
+        """Test per-file extraction returns empty dict when no coverage lines."""
+        assert CIManager._extract_per_file_coverage("no coverage here") == {}
+
+    def test_get_source_files(self, project_dir):
+        """Test _get_source_files filters correctly."""
+        files = [
+            "textstats/counter.py",
+            "textstats/__init__.py",
+            "tests/test_counter.py",
+            "pyproject.toml",
+            "conftest.py",
+        ]
+        assert CIManager._get_source_files(files) == ["textstats/counter.py"]
+
+    def test_check_per_file_coverage_suffix_matching(self, project_dir):
+        """Test that per-file coverage uses suffix matching."""
+        per_file = {"src/textstats/counter.py": 95.0}
+        # Modified file path doesn't have src/ prefix but should still match
+        assert CIManager._check_per_file_coverage(
+            per_file, ["textstats/counter.py"], threshold=90.0
+        ) is True
+
+    def test_check_per_file_coverage_missing_file_passes(self, project_dir):
+        """Test that files without coverage data are not penalized."""
+        per_file = {"textstats/counter.py": 95.0}
+        # brand_new.py has no coverage entry — should not fail
+        assert CIManager._check_per_file_coverage(
+            per_file, ["textstats/brand_new.py"], threshold=90.0
+        ) is True
 
 
 class TestGitHookInstallation:

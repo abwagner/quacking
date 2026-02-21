@@ -398,6 +398,91 @@ class TestMaximumRetryLimit:
 
 
 # =============================================================================
+# Same-Failure Detection Tests
+# =============================================================================
+
+
+class TestSameFailureDetection:
+    """Tests for identical CI failure detection."""
+
+    def test_is_same_failure_identical(self):
+        """Identical output is detected as the same failure."""
+        output = "FAILED tests/test_foo.py::test_bar - ImportError: No module named 'baz'"
+        assert WorkScheduler._is_same_failure(output, output) is True
+
+    def test_is_same_failure_timing_differs(self):
+        """Same failure with different timing is still detected."""
+        a = "FAILED tests/test_foo.py::test_bar\n1 failed in 1.23s"
+        b = "FAILED tests/test_foo.py::test_bar\n1 failed in 2.45s"
+        assert WorkScheduler._is_same_failure(a, b) is True
+
+    def test_is_same_failure_different_errors(self):
+        """Different errors are not detected as the same failure."""
+        a = "FAILED tests/test_foo.py::test_bar - ImportError"
+        b = "FAILED tests/test_foo.py::test_baz - AssertionError"
+        assert WorkScheduler._is_same_failure(a, b) is False
+
+    def test_same_failure_exhausts_retries(self, simple_plan, batching_config):
+        """Same failure on retry exhausts retry budget immediately."""
+        scheduler = WorkScheduler(simple_plan, batching_config)
+        ci_fail = CIResults(
+            commit_hash="c1",
+            timestamp=datetime.now(),
+            all_blocking_passed=False,
+            runner_output="FAILED tests/test_foo.py - ImportError\n",
+        )
+
+        # First failure
+        scheduler.assign_to_builder("step-001")
+        scheduler.on_step_committed("step-001", "commit-1")
+        scheduler.on_ci_complete("step-001", ci_fail)
+        item = scheduler.get_build_item("step-001")
+        assert item.retry_count == 1
+        scheduler.retry_step("step-001")
+
+        # Second failure with identical output — should exhaust retries
+        ci_fail2 = CIResults(
+            commit_hash="c2",
+            timestamp=datetime.now(),
+            all_blocking_passed=False,
+            runner_output="FAILED tests/test_foo.py - ImportError\n",
+        )
+        scheduler.assign_to_builder("step-001")
+        scheduler.on_step_committed("step-001", "commit-2")
+        scheduler.on_ci_complete("step-001", ci_fail2)
+        item = scheduler.get_build_item("step-001")
+        assert item.retry_count >= 100  # Exhausted
+
+    def test_different_failure_does_not_exhaust(self, simple_plan, batching_config):
+        """Different failure on retry does NOT exhaust retries."""
+        scheduler = WorkScheduler(simple_plan, batching_config)
+        ci_fail1 = CIResults(
+            commit_hash="c1",
+            timestamp=datetime.now(),
+            all_blocking_passed=False,
+            runner_output="FAILED tests/test_foo.py - ImportError\n",
+        )
+
+        scheduler.assign_to_builder("step-001")
+        scheduler.on_step_committed("step-001", "commit-1")
+        scheduler.on_ci_complete("step-001", ci_fail1)
+        scheduler.retry_step("step-001")
+
+        # Different failure
+        ci_fail2 = CIResults(
+            commit_hash="c2",
+            timestamp=datetime.now(),
+            all_blocking_passed=False,
+            runner_output="FAILED tests/test_bar.py - AssertionError\n",
+        )
+        scheduler.assign_to_builder("step-001")
+        scheduler.on_step_committed("step-001", "commit-2")
+        scheduler.on_ci_complete("step-001", ci_fail2)
+        item = scheduler.get_build_item("step-001")
+        assert item.retry_count == 2  # Normal increment
+
+
+# =============================================================================
 # Builder Busy State Tests
 # =============================================================================
 

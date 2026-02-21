@@ -90,7 +90,7 @@ class CIManager:
             post_commit_runners=[
                 RunnerConfig(
                     "pytest",
-                    "pytest --tb=short -q",
+                    "pytest --tb=short -q --cov --cov-report=term-missing",
                     blocking=True,
                     timeout_seconds=300,
                     produces_coverage=True,
@@ -285,11 +285,25 @@ class CIManager:
         if self.config.coverage_requirements:
             coverage_passed = self._check_coverage(results, modified_files)
             if not coverage_passed:
-                results.runner_output += (
-                    f"--- Coverage Check ---\n"
-                    f"Coverage {results.coverage_overall:.1f}% is below minimum "
-                    f"{self.config.coverage_requirements.minimum_overall:.1f}%\n"
-                )
+                req = self.config.coverage_requirements
+                # Build informative failure message
+                cov_lines = ["--- Coverage Check ---"]
+                if results.coverage_per_file and modified_files:
+                    mod_src = self._get_source_files(modified_files)
+                    for src in mod_src:
+                        for k, v in results.coverage_per_file.items():
+                            if k.endswith(src) or src.endswith(k):
+                                cov_lines.append(f"  {k}: {v:.0f}%")
+                                break
+                    cov_lines.append(
+                        f"Threshold for modified files: {req.minimum_new_code:.0f}%"
+                    )
+                else:
+                    cov_lines.append(
+                        f"Overall coverage {results.coverage_overall:.1f}% "
+                        f"is below minimum {req.minimum_overall:.1f}%"
+                    )
+                results.runner_output += "\n".join(cov_lines) + "\n"
             results.all_blocking_passed &= coverage_passed
 
         return results
@@ -323,6 +337,9 @@ class CIManager:
                 coverage = self._extract_coverage(output)
                 if coverage is not None:
                     results.coverage_overall = coverage
+                per_file = self._extract_per_file_coverage(output)
+                if per_file:
+                    results.coverage_per_file.update(per_file)
 
         # Parse linter output
         elif any(x in name for x in ["ruff", "lint", "flake8", "pylint"]):
@@ -392,6 +409,23 @@ class CIManager:
             return float(match.group(1))
         return None
 
+    @staticmethod
+    def _extract_per_file_coverage(output: str) -> dict[str, float]:
+        """Extract per-file coverage from pytest-cov output.
+
+        Parses lines like:
+            textstats/counter.py       20      5    75%
+            textstats/__init__.py       0      0   100%
+        """
+        per_file: dict[str, float] = {}
+        for match in re.finditer(
+            r"^(\S+\.py)\s+\d+\s+\d+\s+(\d+)%", output, re.MULTILINE
+        ):
+            filepath = match.group(1)
+            coverage = float(match.group(2))
+            per_file[filepath] = coverage
+        return per_file
+
     def _parse_security_output(self, scanner: str, output: str) -> SecurityScanResults:
         """Parse security scanner output."""
         findings: list[dict[str, Any]] = []
@@ -429,7 +463,14 @@ class CIManager:
     def _check_coverage(
         self, results: CIResults, modified_files: list[str] | None = None
     ) -> bool:
-        """Check if coverage meets requirements."""
+        """Check if coverage meets requirements.
+
+        When per-file coverage data and modified_files are available,
+        checks coverage only on the modified source files rather than
+        the entire package.  This prevents incremental build steps from
+        failing because unrelated (or not-yet-implemented) files drag
+        the overall percentage down.
+        """
         req = self.config.coverage_requirements
         if req is None:
             return True
@@ -440,18 +481,68 @@ class CIManager:
         if modified_files is not None and not self._has_source_files(modified_files):
             return True
 
-        # Check overall coverage
-        if results.coverage_overall < req.minimum_overall:
-            return False
+        # If no coverage data was collected at all (e.g. no --cov flag),
+        # skip enforcement rather than failing on the 0.0 default
+        if results.coverage_overall == 0.0 and not results.coverage_per_file:
+            return True
 
-        # Check new code coverage (if available)
-        if results.coverage_new_code > 0 and results.coverage_new_code < req.minimum_new_code:
+        # Prefer per-file coverage scoped to modified source files
+        if results.coverage_per_file and modified_files:
+            modified_source = self._get_source_files(modified_files)
+            if modified_source:
+                return self._check_per_file_coverage(
+                    results.coverage_per_file, modified_source, req.minimum_new_code
+                )
+
+        # Fall back to overall coverage
+        if results.coverage_overall < req.minimum_overall:
             return False
 
         # Check for coverage decrease
         if req.fail_on_decrease and results.coverage_diff < 0:
             return False
 
+        return True
+
+    @staticmethod
+    def _get_source_files(modified_files: list[str]) -> list[str]:
+        """Return only the source .py files from modified_files (no tests/init/config)."""
+        sources = []
+        for f in modified_files:
+            if not f.endswith(".py"):
+                continue
+            basename = f.rsplit("/", 1)[-1]
+            if basename == "__init__.py":
+                continue
+            if basename.startswith("test_") or "/tests/" in f or f.startswith("tests/"):
+                continue
+            if basename in ("conftest.py", "setup.py"):
+                continue
+            sources.append(f)
+        return sources
+
+    @staticmethod
+    def _check_per_file_coverage(
+        per_file: dict[str, float],
+        modified_source: list[str],
+        threshold: float,
+    ) -> bool:
+        """Check coverage for specific modified source files.
+
+        Matches modified file paths against per-file coverage keys
+        using suffix matching (e.g. 'textstats/counter.py' matches
+        'src/textstats/counter.py').
+        """
+        for src_file in modified_source:
+            # Find matching coverage entry (suffix match)
+            file_cov = None
+            for cov_key, cov_val in per_file.items():
+                if cov_key.endswith(src_file) or src_file.endswith(cov_key):
+                    file_cov = cov_val
+                    break
+            # If the file has coverage data and it's below threshold, fail
+            if file_cov is not None and file_cov < threshold:
+                return False
         return True
 
     # =========================================================================

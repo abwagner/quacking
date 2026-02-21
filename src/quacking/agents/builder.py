@@ -659,6 +659,27 @@ When you receive feedback:
                 ]
             )
 
+            # Include contents of files involved in import errors
+            if context.broken_file_contents:
+                prompt_parts.extend(
+                    [
+                        "## Files Involved in Import Errors",
+                        "The following files are referenced in the CI errors above.",
+                        "You may modify these files if needed to fix import issues.",
+                        "",
+                    ]
+                )
+                for fpath, content in context.broken_file_contents.items():
+                    prompt_parts.extend(
+                        [
+                            f"### {fpath}",
+                            "```python",
+                            content,
+                            "```",
+                            "",
+                        ]
+                    )
+
         # Add relevant spec section
         prompt_parts.extend(
             [

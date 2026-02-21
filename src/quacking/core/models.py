@@ -372,6 +372,7 @@ class CIResults:
     coverage_overall: float = 0.0
     coverage_new_code: float = 0.0
     coverage_diff: float = 0.0
+    coverage_per_file: dict[str, float] = field(default_factory=dict)  # file -> coverage%
 
     # Overall
     all_blocking_passed: bool = True
@@ -753,6 +754,7 @@ class BuilderContext:
     current_step: BuildStep
     previous_steps_summary: str | None = None
     ci_feedback: str | None = None  # CI failure output from previous attempt
+    broken_file_contents: dict[str, str] | None = None  # path -> content for import errors
 
 
 @dataclass
@@ -775,6 +777,10 @@ class CodeReviewerContext:
     ci_results: CIResults
     step_id: str
     commit_hash: str
+
+    # Step scope — tells the reviewer what this step is supposed to do
+    step_description: str | None = None
+    step_requirements: list[str] | None = None
 
     # For batched reviews
     batch_contexts: list["CodeReviewerContext"] | None = None
