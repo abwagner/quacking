@@ -230,7 +230,9 @@ class CIManager:
     # POST-COMMIT RUNNERS
     # =========================================================================
 
-    async def run_post_commit_runners(self, commit_hash: str) -> CIResults:
+    async def run_post_commit_runners(
+        self, commit_hash: str, modified_files: list[str] | None = None
+    ) -> CIResults:
         """
         Run all post-commit runners and collect results.
 
@@ -239,6 +241,8 @@ class CIManager:
 
         Args:
             commit_hash: The commit being tested
+            modified_files: Files changed in this commit (used to determine
+                whether coverage requirements apply)
 
         Returns:
             CIResults with all test and scan results
@@ -267,6 +271,10 @@ class CIManager:
                 )
                 if runner.blocking and not run_result.success and not is_pytest_non_failure:
                     results.all_blocking_passed = False
+                    results.runner_output += (
+                        f"--- {runner.name} ---\n"
+                        f"{run_result.stdout}\n{run_result.stderr}\n"
+                    )
 
             except Exception:
                 # Record error but continue
@@ -275,7 +283,14 @@ class CIManager:
 
         # Check coverage requirements
         if self.config.coverage_requirements:
-            results.all_blocking_passed &= self._check_coverage(results)
+            coverage_passed = self._check_coverage(results, modified_files)
+            if not coverage_passed:
+                results.runner_output += (
+                    f"--- Coverage Check ---\n"
+                    f"Coverage {results.coverage_overall:.1f}% is below minimum "
+                    f"{self.config.coverage_requirements.minimum_overall:.1f}%\n"
+                )
+            results.all_blocking_passed &= coverage_passed
 
         return results
 
@@ -394,10 +409,35 @@ class CIManager:
             severity_counts=severity_counts,
         )
 
-    def _check_coverage(self, results: CIResults) -> bool:
+    @staticmethod
+    def _has_source_files(modified_files: list[str]) -> bool:
+        """Check if the modified files include source code (not just config/tests/init)."""
+        for f in modified_files:
+            if not f.endswith(".py"):
+                continue
+            # Skip test files, __init__.py, and config
+            basename = f.rsplit("/", 1)[-1]
+            if basename == "__init__.py":
+                continue
+            if basename.startswith("test_") or "/tests/" in f or f.startswith("tests/"):
+                continue
+            if basename in ("conftest.py", "setup.py"):
+                continue
+            return True
+        return False
+
+    def _check_coverage(
+        self, results: CIResults, modified_files: list[str] | None = None
+    ) -> bool:
         """Check if coverage meets requirements."""
         req = self.config.coverage_requirements
         if req is None:
+            return True
+
+        # If we know what files were modified and none are source code,
+        # skip coverage enforcement (e.g. scaffold steps with only
+        # config, tests, and __init__.py)
+        if modified_files is not None and not self._has_source_files(modified_files):
             return True
 
         # Check overall coverage

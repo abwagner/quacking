@@ -375,6 +375,7 @@ class CIResults:
 
     # Overall
     all_blocking_passed: bool = True
+    runner_output: str = ""  # Raw output from failed CI runners (pytest stdout/stderr)
 
     def to_summary(self) -> str:
         """Generate a human-readable summary."""
@@ -411,6 +412,7 @@ class BuildQueueItem:
     ci_results: CIResults | None = None
     retry_count: int = 0
     review_round_count: int = 0
+    ci_feedback: str | None = None  # CI failure output for builder retry
     subtask_commits: list[dict[str, Any]] | None = None
 
 
@@ -750,6 +752,7 @@ class BuilderContext:
     codebase_path: Path  # Path to source code
     current_step: BuildStep
     previous_steps_summary: str | None = None
+    ci_feedback: str | None = None  # CI failure output from previous attempt
 
 
 @dataclass

@@ -486,6 +486,7 @@ class ContextManager:
         self,
         current_step: BuildStep,
         previous_steps_summary: str | None = None,
+        ci_feedback: str | None = None,
     ) -> BuilderContext:
         """
         Assemble context for the Builder Agent.
@@ -495,6 +496,7 @@ class ContextManager:
         - Feedback Document (read)
         - Project source code (read/write)
         - Own conversation history
+        - CI failure output (on retry)
 
         Builder CANNOT see:
         - Canonical Specification
@@ -507,6 +509,7 @@ class ContextManager:
             codebase_path=self.proj_repo / "src",
             current_step=current_step,
             previous_steps_summary=previous_steps_summary,
+            ci_feedback=ci_feedback,
         )
 
     def get_spec_reviewer_context(
@@ -553,10 +556,18 @@ class ContextManager:
         """
         # Determine base commit for diff
         if base_commit is None:
-            # Use parent commit
-            base_commit = self.proj_git._run_git("rev-parse", f"{commit_hash}^")
+            try:
+                # Use parent commit
+                base_commit = self.proj_git._run_git("rev-parse", f"{commit_hash}^")
+            except Exception:
+                # Root commit has no parent — show full diff with diff-tree --root
+                code_diff = self.proj_git._run_git(
+                    "diff-tree", "--root", "-p", commit_hash
+                )
+                base_commit = None
 
-        code_diff = self.get_code_diff(base_commit, commit_hash)
+        if base_commit is not None:
+            code_diff = self.get_code_diff(base_commit, commit_hash)
 
         return CodeReviewerContext(
             canonical_spec=self.read_canonical_spec(),

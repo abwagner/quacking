@@ -117,7 +117,7 @@ class VDDOrchestrator:
 
         # Paths - project repo and its .quacking data directory
         self.orch_repo = config.orchestrator_repo  # Keep for backwards compat
-        self.proj_repo = config.project_repo / self.project_id
+        self.proj_repo = config.project_repo
         self.quacking_data_dir = self.proj_repo / ".quacking"  # Project-specific data
 
         # Ensure directories exist
@@ -675,6 +675,24 @@ class VDDOrchestrator:
             await asyncio.sleep(1)
             return
 
+        # Process resolved escalations for BLOCKED steps
+        if self.scheduler is not None:
+            for esc in self.escalation_handler.get_resolved_escalations():
+                if esc.step_id and esc.type == EscalationType.RESOURCE_LIMIT:
+                    item = self.scheduler.get_build_item(esc.step_id)
+                    if item and item.status == StepStatus.BLOCKED:
+                        if esc.decision == "retry":
+                            log(f"Escalation resolved: retrying {esc.step_id}")
+                            item.status = StepStatus.PENDING
+                            item.retry_count = 0
+                        elif esc.decision == "skip":
+                            log(f"Escalation resolved: skipping {esc.step_id}")
+                            item.status = StepStatus.SKIPPED
+                        elif esc.decision == "abort":
+                            log(f"Escalation resolved: aborting project")
+                            self._phase = "complete"
+                            return
+
         # Scheduler should always be initialized before _tick is called
         if self.scheduler is None or self.build_plan is None:
             raise OrchestratorError("Scheduler or build plan not initialized")
@@ -703,6 +721,33 @@ class VDDOrchestrator:
         if batch:
             log(f"Processing batch: {batch.batch_id}")
             await self._process_batch(batch)
+
+        # Retry CI-failed steps (with limit)
+        max_retries = 3
+        for failed_item in self.scheduler.get_failed_steps(max_retries):
+            log(
+                f"Retrying CI-failed step: {failed_item.step_id} "
+                f"(attempt {failed_item.retry_count}/{max_retries})"
+            )
+            self.scheduler.retry_step(failed_item.step_id)
+
+        # Escalate permanently failed steps
+        for failed_item in self.scheduler.get_permanently_failed_steps(max_retries):
+            log(f"Step {failed_item.step_id} failed CI {failed_item.retry_count} times, escalating")
+            self.escalation_handler.create_escalation(
+                esc_type=EscalationType.RESOURCE_LIMIT,
+                urgency=EscalationUrgency.HIGH,
+                step_id=failed_item.step_id,
+                context=f"Step {failed_item.step_id} has failed CI {failed_item.retry_count} times.",
+                question="How should we proceed?",
+                options=[
+                    EscalationOption(id="retry", label="Retry again", description="Reset and try once more"),
+                    EscalationOption(id="skip", label="Skip this step", description="Mark as skipped and continue"),
+                    EscalationOption(id="abort", label="Abort the project", description="Stop the orchestration"),
+                ],
+            )
+            # Mark as blocked so we don't re-escalate every tick
+            failed_item.status = StepStatus.BLOCKED
 
         # Small delay to prevent tight loop
         await asyncio.sleep(0.1)
@@ -743,8 +788,8 @@ class VDDOrchestrator:
             self.context_mgr.get_builder_spec_snapshot(),
         )
 
-        # Get context
-        context = self.context_mgr.get_builder_context(step)
+        # Get context (includes CI failure output if this is a retry)
+        context = self.context_mgr.get_builder_context(step, ci_feedback=item.ci_feedback)
 
         # WAL: Log operation start for crash recovery
         wal_op_id = self.persistence.begin_builder_step(
@@ -904,7 +949,9 @@ class VDDOrchestrator:
                     self.scheduler.on_subtask_committed(step_id, subtask_id, commit_hash)
 
                 # Run CI on this subtask's commit
-                ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+                ci_results = await self.ci_mgr.run_post_commit_runners(
+                    commit_hash, modified_files
+                )
 
                 # Pass spec_changes to review queue (evaluated during review)
                 subtask_spec_changes = getattr(subtask_result, "spec_changes", None)
@@ -996,7 +1043,9 @@ class VDDOrchestrator:
                 self.current_sub_tasks[3]["status"] = "done"
                 self.current_activity = "Running CI checks..."
 
-                ci_results = await self.ci_mgr.run_post_commit_runners(commit_hash)
+                ci_results = await self.ci_mgr.run_post_commit_runners(
+                    commit_hash, modified_files
+                )
                 # Pass spec_changes to review queue (evaluated during review, not here)
                 self.scheduler.on_ci_complete(
                     step_id, ci_results, spec_changes=result.output.spec_changes or None
@@ -1276,18 +1325,34 @@ class VDDOrchestrator:
             modified_files = self.builder_agent.apply_file_changes(
                 rebuild_result.file_changes, self.proj_repo
             )
-            rebuild_commit_msg = f"{step_id}: Address review findings (round {review_round})"
-            new_commit_hash = self.git_mgr.create_commit(rebuild_commit_msg, modified_files)
-            current_commit = new_commit_hash
 
-            # Run CI on the rebuild commit
-            ci_results = await self.ci_mgr.run_post_commit_runners(new_commit_hash)
+            # Check if files actually changed (builder may return identical content)
+            has_changes = bool(self.git_mgr._run_git("status", "--porcelain").strip())
 
-            # Update build item with new commit
-            build_item.commit_hash = new_commit_hash
-            build_item.ci_results = ci_results
+            if has_changes:
+                rebuild_commit_msg = (
+                    f"{step_id}: Address review findings (round {review_round})"
+                )
+                new_commit_hash = self.git_mgr.create_commit(
+                    rebuild_commit_msg, modified_files
+                )
+                current_commit = new_commit_hash
 
-            log(f"Rebuild committed: {new_commit_hash[:8]}, looping to re-review")
+                # Run CI on the rebuild commit
+                ci_results = await self.ci_mgr.run_post_commit_runners(
+                    new_commit_hash, modified_files
+                )
+
+                # Update build item with new commit
+                build_item.commit_hash = new_commit_hash
+                build_item.ci_results = ci_results
+
+                log(f"Rebuild committed: {new_commit_hash[:8]}, looping to re-review")
+            else:
+                log(
+                    f"Rebuild produced no changes for {step_id} round {review_round}, "
+                    f"re-reviewing existing commit"
+                )
 
     def _escalate_review(
         self,

@@ -642,6 +642,23 @@ When you receive feedback:
                 ]
             )
 
+        # Add CI failure feedback if this is a retry
+        if context.ci_feedback:
+            prompt_parts.extend(
+                [
+                    "## Previous CI Failure",
+                    "Your previous implementation failed CI. Here is the output:",
+                    "",
+                    "```",
+                    context.ci_feedback,
+                    "```",
+                    "",
+                    "Fix the failing tests. Focus on making the implementation pass"
+                    " these specific test failures.",
+                    "",
+                ]
+            )
+
         # Add relevant spec section
         prompt_parts.extend(
             [

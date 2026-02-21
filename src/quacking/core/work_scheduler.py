@@ -195,6 +195,9 @@ class WorkScheduler:
             return True
         else:
             item.status = StepStatus.CI_FAILED
+            item.retry_count += 1
+            if ci_results.runner_output:
+                item.ci_feedback = ci_results.runner_output
             return False
 
     def on_subtask_committed(
@@ -265,6 +268,22 @@ class WorkScheduler:
         item.status = StepStatus.PENDING
         item.commit_hash = None
         item.ci_results = None
+
+    def get_failed_steps(self, max_retries: int = 3) -> list[BuildQueueItem]:
+        """Get CI_FAILED steps that haven't exceeded the retry limit."""
+        return [
+            item
+            for item in self.build_queue
+            if item.status == StepStatus.CI_FAILED and item.retry_count <= max_retries
+        ]
+
+    def get_permanently_failed_steps(self, max_retries: int = 3) -> list[BuildQueueItem]:
+        """Get CI_FAILED steps that have exceeded the retry limit."""
+        return [
+            item
+            for item in self.build_queue
+            if item.status == StepStatus.CI_FAILED and item.retry_count > max_retries
+        ]
 
     # =========================================================================
     # REVIEW QUEUE MANAGEMENT

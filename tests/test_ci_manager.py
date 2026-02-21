@@ -398,6 +398,69 @@ class TestCoverageRequirements:
         passed = manager._check_coverage(results)
         assert passed is True
 
+    def test_coverage_skipped_when_no_source_files(self, project_dir):
+        """Test that coverage check passes when step has no source files."""
+        config = CIConfig(
+            pre_commit_hooks=[],
+            post_commit_runners=[],
+            coverage_requirements=CoverageRequirements(
+                minimum_overall=80.0,
+                minimum_new_code=90.0,
+                fail_on_decrease=True,
+            ),
+        )
+        manager = CIManager(project_dir, config=config)
+
+        from datetime import datetime
+
+        from quacking.core.models import CIResults
+
+        results = CIResults(commit_hash="abc", timestamp=datetime.now())
+        results.coverage_overall = 0.0
+
+        # Scaffold step: only config, __init__.py, and tests
+        scaffold_files = [
+            "pyproject.toml",
+            "textstats/__init__.py",
+            "tests/__init__.py",
+            "tests/test_smoke.py",
+            ".gitignore",
+        ]
+        passed = manager._check_coverage(results, scaffold_files)
+        assert passed is True
+
+    def test_coverage_enforced_when_source_files_present(self, project_dir):
+        """Test that coverage check fails when source files exist but coverage is low."""
+        config = CIConfig(
+            pre_commit_hooks=[],
+            post_commit_runners=[],
+            coverage_requirements=CoverageRequirements(
+                minimum_overall=80.0,
+            ),
+        )
+        manager = CIManager(project_dir, config=config)
+
+        from datetime import datetime
+
+        from quacking.core.models import CIResults
+
+        results = CIResults(commit_hash="abc", timestamp=datetime.now())
+        results.coverage_overall = 0.0
+
+        # Step with actual source code
+        source_files = ["textstats/tokenizer.py", "tests/test_tokenizer.py"]
+        passed = manager._check_coverage(results, source_files)
+        assert passed is False
+
+    def test_has_source_files(self, project_dir):
+        """Test _has_source_files correctly identifies source code."""
+        assert CIManager._has_source_files(["src/app.py"]) is True
+        assert CIManager._has_source_files(["textstats/tokenizer.py"]) is True
+        assert CIManager._has_source_files(["pyproject.toml", "tests/test_foo.py"]) is False
+        assert CIManager._has_source_files(["pkg/__init__.py"]) is False
+        assert CIManager._has_source_files(["conftest.py", ".gitignore"]) is False
+        assert CIManager._has_source_files([]) is False
+
     def test_coverage_below_minimum(self, project_dir):
         """Test when overall coverage is below minimum."""
         config = CIConfig(
