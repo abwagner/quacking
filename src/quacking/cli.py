@@ -47,7 +47,7 @@ logger = get_logger(__name__)
     help="Log level",
 )
 @click.option(
-    "--log-dir", type=click.Path(), help="Directory for log files (defaults to .quacking/logs)"
+    "--log-dir", type=click.Path(), help="Directory for log files (defaults to .logs)"
 )
 @click.pass_context
 def main(ctx: click.Context, config: str | None, log_level: str, log_dir: str | None) -> None:
@@ -60,7 +60,7 @@ def main(ctx: click.Context, config: str | None, log_level: str, log_dir: str | 
     ctx.ensure_object(dict)
 
     # Configure logging
-    log_path = Path(log_dir) if log_dir else Path.cwd() / ".quacking" / "logs"
+    log_path = Path(log_dir) if log_dir else Path.cwd() / ".logs"
     configure_logging(log_dir=log_path, level=log_level)
 
     if config:
@@ -548,7 +548,7 @@ def escalations(
         sys.exit(1)
 
     handler = EscalationHandler(
-        config.orchestrator_repo / "projects" / config.project_id / "escalations"
+        config.orchestrator_repo / "escalations"
     )
 
     # Resolve mode
@@ -567,7 +567,14 @@ def escalations(
             sys.exit(1)
 
         selected = esc.options[decision]
-        handler.resolve(resolve, selected.id, rationale)
+        # Write a response file that the running orchestrator can poll for
+        import json as _json
+
+        response_file = handler.escalation_dir / f"{resolve}.response.json"
+        response_data = {"decision": selected.id}
+        if rationale:
+            response_data["rationale"] = rationale
+        response_file.write_text(_json.dumps(response_data))
         console.print(f"[green]✓[/green] Resolved {resolve} with: {selected.label}")
         return
 

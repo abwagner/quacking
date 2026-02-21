@@ -262,7 +262,7 @@ class TestCLIEscalationsIntegration:
                 "rationale": None,
                 "resolved_by": None,
             }
-            Path(".quacking/projects/test-project/escalations/ESC-12345678.json").write_text(
+            Path(".quacking/escalations/ESC-12345678.json").write_text(
                 json.dumps(escalation_data)
             )
 
@@ -299,7 +299,7 @@ class TestCLIEscalationsIntegration:
                 "rationale": None,
                 "resolved_by": None,
             }
-            esc_path = Path(".quacking/projects/test-project/escalations/ESC-RESOLVE1.json")
+            esc_path = Path(".quacking/escalations/ESC-RESOLVE1.json")
             esc_path.write_text(json.dumps(escalation_data))
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
@@ -311,10 +311,11 @@ class TestCLIEscalationsIntegration:
 
             assert result.exit_code == 0
 
-            # Verify escalation was resolved (decision "1" maps to second option "reject")
-            updated_data = json.loads(esc_path.read_text())
-            assert updated_data["decision"] == "reject"
-            assert updated_data["resolved_at"] is not None
+            # Verify a response file was written for the orchestrator to poll
+            response_path = Path(".quacking/escalations/ESC-RESOLVE1.response.json")
+            assert response_path.exists()
+            response_data = json.loads(response_path.read_text())
+            assert response_data["decision"] == "reject"
 
     def test_escalations_resolve_invalid_decision(self):
         """Escalations --resolve with invalid decision shows error."""
@@ -341,7 +342,7 @@ class TestCLIEscalationsIntegration:
                 "rationale": None,
                 "resolved_by": None,
             }
-            Path(".quacking/projects/test-project/escalations/ESC-INVALID1.json").write_text(
+            Path(".quacking/escalations/ESC-INVALID1.json").write_text(
                 json.dumps(escalation_data)
             )
 
@@ -550,7 +551,7 @@ class TestEndToEndFlows:
             setup_quacking_project()
 
             # Create handler and blocking escalation
-            esc_dir = Path(".quacking/projects/test-project/escalations")
+            esc_dir = Path(".quacking/escalations")
             handler = EscalationHandler(esc_dir)
             esc = handler.create_escalation(
                 esc_type=EscalationType.SECURITY_CONCERN,
@@ -567,7 +568,7 @@ class TestEndToEndFlows:
             # Verify blocked
             assert handler.has_blocking_escalations()
 
-            # Resolve via CLI
+            # Resolve via CLI (writes a .response.json file)
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(
                     main,
@@ -576,8 +577,9 @@ class TestEndToEndFlows:
 
             assert result.exit_code == 0
 
-            # Verify unblocked (reload handler to get fresh state)
+            # Verify unblocked (reload handler, poll for response file)
             handler2 = EscalationHandler(esc_dir)
+            handler2.poll_for_responses()
             assert not handler2.has_blocking_escalations()
 
     @pytest.mark.asyncio

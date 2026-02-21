@@ -44,8 +44,7 @@ class TestInitCommand:
     def test_init_creates_directories(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            # Use --log-dir to avoid creating .quacking during logging setup
-            result = runner.invoke(main, ["--log-dir", "/tmp/quacking-test-logs", "init"])
+            result = runner.invoke(main, ["init"])
 
             assert result.exit_code == 0
             assert Path(".quacking").is_dir()
@@ -57,7 +56,7 @@ class TestInitCommand:
     def test_init_creates_config(self):
         runner = CliRunner()
         with runner.isolated_filesystem():
-            result = runner.invoke(main, ["--log-dir", "/tmp/quacking-test-logs", "init"])
+            result = runner.invoke(main, ["init"])
 
             assert result.exit_code == 0
             config_path = Path(".quacking/config.toml")
@@ -82,7 +81,7 @@ class TestInitCommand:
             Path("spec.md").write_text("# My Spec\n\nREQ-001: Test")
 
             result = runner.invoke(
-                main, ["--log-dir", "/tmp/quacking-test-logs", "init", "--spec", "spec.md"]
+                main, ["init", "--spec", "spec.md"]
             )
 
             assert result.exit_code == 0
@@ -246,7 +245,7 @@ project_repo = "."
 
             with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}):
                 result = runner.invoke(
-                    main, ["--log-dir", "/tmp/quacking-test-logs", "status", "--json"]
+                    main, ["status", "--json"]
                 )
 
             assert result.exit_code == 0
@@ -439,7 +438,7 @@ project_repo = "."
                 with patch("quacking.core.history_manager.HistoryManager") as mock_mgr:
                     mock_mgr.return_value.export_dag.return_value = {"nodes": [], "edges": []}
                     result = runner.invoke(
-                        main, ["--log-dir", "/tmp/quacking-test-logs", "history"]
+                        main, ["history"]
                     )
 
             assert result.exit_code == 0
@@ -474,7 +473,7 @@ project_repo = "."
                     mock_mgr.return_value.export_dag.return_value = mock_dag
                     result = runner.invoke(
                         main,
-                        ["--log-dir", "/tmp/quacking-test-logs", "history", "--format", "json"],
+                        ["history", "--format", "json"],
                     )
 
             assert result.exit_code == 0
