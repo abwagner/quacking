@@ -11,10 +11,7 @@ RUN rm -f /etc/apt/sources.list.d/yarn.list && \
 # Install Claude Code
 RUN npm install -g @anthropic-ai/claude-code
 
+RUN mkdir -p /home/vscode/.claude && chown -R vscode:vscode /home/vscode/.claude
+
 # Install uv for fast dependency management
 RUN pip install uv
-
-# Copy project files and install dependencies
-COPY pyproject.toml uv.lock README.md /tmp/project/
-RUN cd /tmp/project && uv pip install --system -e ".[dev]" || \
-    pip install -e ".[dev]"

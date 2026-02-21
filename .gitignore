@@ -1,5 +1,6 @@
 # Runtime state
 .quacking/
+.logs/
 
 # Dependencies
 node_modules/
