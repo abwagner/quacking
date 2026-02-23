@@ -191,6 +191,7 @@ class ModelConfig:
     reviewer: str = CLAUDE_OPUS_4_6
     planning: str = CLAUDE_OPUS_4_6
     spec_manager: str = CLAUDE_OPUS_4_6
+    analysis: str = CLAUDE_HAIKU_4_5  # Lightweight model for step analysis/classification
 
 
 @dataclass
@@ -482,6 +483,7 @@ class QuackingConfig:
                 reviewer=models.get("reviewer", models.get("adversary", config.models.reviewer)),
                 planning=models.get("planning", config.models.planning),
                 spec_manager=models.get("spec_manager", config.models.spec_manager),
+                analysis=models.get("analysis", config.models.analysis),
             )
 
         # Agent settings
@@ -657,6 +659,7 @@ class QuackingConfig:
                 "reviewer": self.models.reviewer,
                 "planning": self.models.planning,
                 "spec_manager": self.models.spec_manager,
+                "analysis": self.models.analysis,
             },
             "agents": {
                 "planning": {

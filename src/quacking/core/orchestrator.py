@@ -266,6 +266,10 @@ class VDDOrchestrator:
                 temperature=self.config.builder.temperature,
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
+                analysis_model=self.config.models.analysis,
+                analysis_max_tokens=min(
+                    4096, get_model_max_output_tokens(self.config.models.analysis)
+                ),
             )
             self._builder_agent._on_rate_limit = self._handle_rate_limit
         return self._builder_agent

@@ -95,6 +95,97 @@ class TestBuilderStepResult:
         assert result.error == "API timeout"
 
 
+class TestBuilderAgentAnalysisModel:
+    """Tests for analysis model configuration."""
+
+    def test_analysis_model_stored(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            builder = BuilderAgent(
+                model="claude-opus-4-6",
+                analysis_model="claude-haiku-4-5-20251001",
+                analysis_max_tokens=4096,
+            )
+        assert builder._analysis_model == "claude-haiku-4-5-20251001"
+        assert builder._analysis_max_tokens == 4096
+        assert builder.model == "claude-opus-4-6"
+
+    def test_no_analysis_model_by_default(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            builder = BuilderAgent(model="claude-opus-4-6")
+        assert builder._analysis_model is None
+
+    @pytest.mark.asyncio
+    async def test_analyze_step_swaps_model(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            builder = BuilderAgent(
+                model="claude-opus-4-6",
+                analysis_model="claude-haiku-4-5-20251001",
+                analysis_max_tokens=2048,
+            )
+
+        # Mock invoke to capture which model is set during the call
+        captured_model = None
+        captured_max_tokens = None
+
+        async def mock_invoke(prompt):
+            nonlocal captured_model, captured_max_tokens
+            captured_model = builder.model
+            captured_max_tokens = builder.max_tokens
+            return ('{"complexity": "low", "proposed_files": []}', AgentMetrics(
+                agent_type="builder", model=captured_model,
+                input_tokens=100, output_tokens=50,
+            ))
+
+        builder.invoke = mock_invoke
+
+        context = BuilderContext(
+            specification="test spec",
+            feedback="",
+            codebase_path=Path("/tmp/test"),
+            current_step=BuildStep(
+                step_id="step-1", component="auth",
+                description="Test", requirements=["REQ-001"], dependencies=[],
+            ),
+        )
+
+        await builder.analyze_step(context)
+
+        # During the call, model should have been swapped to haiku
+        assert captured_model == "claude-haiku-4-5-20251001"
+        assert captured_max_tokens == 2048
+        # After the call, model should be restored to opus
+        assert builder.model == "claude-opus-4-6"
+
+    @pytest.mark.asyncio
+    async def test_analyze_step_restores_model_on_error(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            builder = BuilderAgent(
+                model="claude-opus-4-6",
+                analysis_model="claude-haiku-4-5-20251001",
+            )
+
+        async def mock_invoke_error(prompt):
+            raise RuntimeError("API error")
+
+        builder.invoke = mock_invoke_error
+
+        context = BuilderContext(
+            specification="test spec",
+            feedback="",
+            codebase_path=Path("/tmp/test"),
+            current_step=BuildStep(
+                step_id="step-1", component="auth",
+                description="Test", requirements=["REQ-001"], dependencies=[],
+            ),
+        )
+
+        with pytest.raises(RuntimeError):
+            await builder.analyze_step(context)
+
+        # Model should be restored even after error
+        assert builder.model == "claude-opus-4-6"
+
+
 class TestBuilderAgent:
     """Tests for BuilderAgent class."""
 

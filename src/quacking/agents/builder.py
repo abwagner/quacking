@@ -71,6 +71,17 @@ class BuilderAgent(PersistentAgent):
     - Orchestrator Repository
     """
 
+    def __init__(
+        self,
+        *args: Any,
+        analysis_model: str | None = None,
+        analysis_max_tokens: int = 4096,
+        **kwargs: Any,
+    ):
+        super().__init__(*args, **kwargs)
+        self._analysis_model = analysis_model
+        self._analysis_max_tokens = analysis_max_tokens
+
     @property
     def agent_type(self) -> str:
         return "builder"
@@ -349,7 +360,22 @@ When you receive feedback:
         self.reset_conversation()
 
         prompt = self._build_analysis_prompt(context)
-        response, metrics = await self.invoke(prompt)
+
+        # Use lightweight analysis model if configured (e.g., Haiku)
+        original_model = None
+        original_max_tokens = None
+        if self._analysis_model:
+            original_model = self.model
+            original_max_tokens = self.max_tokens
+            self.model = self._analysis_model
+            self.max_tokens = self._analysis_max_tokens
+
+        try:
+            response, metrics = await self.invoke(prompt)
+        finally:
+            if original_model is not None:
+                self.model = original_model
+                self.max_tokens = original_max_tokens
 
         # Clear again so execution starts fresh
         self.reset_conversation()
