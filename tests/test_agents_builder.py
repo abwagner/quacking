@@ -167,6 +167,58 @@ class TestBuilderAgentPromptBuilding:
         assert "Previous Steps Summary" in prompt
         assert "auth models" in prompt
 
+    def test_build_step_prompt_ci_fix_mode(self, builder, context):
+        """When ci_feedback AND existing_file_contents are present, uses fix mode."""
+        context.ci_feedback = "FAILED tests/test_auth.py::test_login - AssertionError"
+        context.existing_file_contents = {
+            "auth/login.py": "def login():\n    pass\n",
+            "tests/test_auth.py": "def test_login():\n    assert login() == True\n",
+        }
+        prompt = builder._build_step_prompt(context)
+
+        # Fix mode header
+        assert "Fix CI Failures" in prompt
+        # CI output included
+        assert "FAILED tests/test_auth.py" in prompt
+        # Existing files included with their content
+        assert "Current Project Source" in prompt
+        assert "auth/login.py" in prompt
+        assert "def login():" in prompt
+        assert "tests/test_auth.py" in prompt
+        assert "def test_login():" in prompt
+        # Fix mode instructions
+        assert "Fix ONLY the failing tests" in prompt
+        assert "Do NOT rewrite files" in prompt
+        assert "minimum changes" in prompt
+        # Should NOT have full implementation instructions
+        assert "Implement this step completely" not in prompt
+
+    def test_build_step_prompt_ci_feedback_without_files_falls_back(self, builder, context):
+        """When ci_feedback is present but no existing files, falls back to full prompt."""
+        context.ci_feedback = "FAILED tests/test_auth.py::test_login"
+        prompt = builder._build_step_prompt(context)
+
+        # Uses full prompt with CI feedback section
+        assert "Previous CI Failure" in prompt
+        assert "FAILED tests/test_auth.py" in prompt
+        # Still uses full implementation instructions
+        assert "Implement this step completely" in prompt
+
+    def test_build_ci_fix_prompt_includes_broken_files(self, builder, context):
+        """Fix mode includes broken_file_contents not already in existing_file_contents."""
+        context.ci_feedback = "ImportError: cannot import name 'helper' from 'auth.utils'"
+        context.existing_file_contents = {
+            "auth/login.py": "from auth.utils import helper\n",
+        }
+        context.broken_file_contents = {
+            "auth/login.py": "from auth.utils import helper\n",  # duplicate - should be excluded
+            "auth/utils.py": "# utils module\n",  # extra - should be included
+        }
+        prompt = builder._build_step_prompt(context)
+
+        assert "Additional Files Referenced in Errors" in prompt
+        assert "auth/utils.py" in prompt
+
     def test_build_analysis_prompt(self, builder, context):
         prompt = builder._build_analysis_prompt(context)
 

@@ -488,6 +488,7 @@ class ContextManager:
         previous_steps_summary: str | None = None,
         ci_feedback: str | None = None,
         broken_file_contents: dict[str, str] | None = None,
+        existing_file_contents: dict[str, str] | None = None,
     ) -> BuilderContext:
         """
         Assemble context for the Builder Agent.
@@ -499,6 +500,7 @@ class ContextManager:
         - Own conversation history
         - CI failure output (on retry)
         - Contents of files causing import errors (on retry)
+        - Contents of files from previous attempt (on CI retry)
 
         Builder CANNOT see:
         - Canonical Specification
@@ -513,6 +515,7 @@ class ContextManager:
             previous_steps_summary=previous_steps_summary,
             ci_feedback=ci_feedback,
             broken_file_contents=broken_file_contents,
+            existing_file_contents=existing_file_contents,
         )
 
     def get_spec_reviewer_context(

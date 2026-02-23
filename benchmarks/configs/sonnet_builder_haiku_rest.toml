@@ -1,0 +1,5 @@
+[models]
+planning = "claude-haiku-4-5-20251001"
+builder = "claude-sonnet-4-6"
+reviewer = "claude-haiku-4-5-20251001"
+spec_manager = "claude-haiku-4-5-20251001"

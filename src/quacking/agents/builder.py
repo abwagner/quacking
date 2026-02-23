@@ -607,7 +607,120 @@ When you receive feedback:
         return "\n".join(prompt_parts)
 
     def _build_step_prompt(self, context: BuilderContext) -> str:
-        """Build the prompt for a step."""
+        """Build the prompt for a step.
+
+        When ci_feedback is present (CI retry), uses a targeted "fix mode" prompt
+        that includes the builder's previous file contents and instructs it to make
+        minimal targeted fixes rather than regenerating everything from scratch.
+        """
+        if context.ci_feedback and context.existing_file_contents:
+            return self._build_ci_fix_prompt(context)
+        return self._build_full_step_prompt(context)
+
+    def _build_ci_fix_prompt(self, context: BuilderContext) -> str:
+        """Build a targeted fix prompt for CI retry.
+
+        Instead of asking the builder to 'implement this step completely',
+        shows the builder its own previous code and the CI failures, and
+        asks for minimal targeted fixes to only the files that need changes.
+        """
+        step = context.current_step
+
+        prompt_parts = [
+            f"# Fix CI Failures: {step.step_id}",
+            "",
+            "## Context",
+            f"Step: {step.description}",
+            f"Requirements: {', '.join(step.requirements)}",
+            "",
+            "## CI Failure Output",
+            "Your previous implementation failed CI. Here is the output:",
+            "",
+            "```",
+            context.ci_feedback,
+            "```",
+            "",
+            "## Current Project Source",
+            "Below are the current source files in the project, including files",
+            "from previous steps and your previous attempt for this step.",
+            "Read them carefully — use the correct function/class/method names.",
+            "",
+        ]
+
+        for fpath, content in context.existing_file_contents.items():
+            ext = fpath.rsplit(".", 1)[-1] if "." in fpath else ""
+            lang = {"py": "python", "toml": "toml"}.get(ext, "")
+            prompt_parts.extend(
+                [
+                    f"### {fpath}",
+                    f"```{lang}",
+                    content,
+                    "```",
+                    "",
+                ]
+            )
+
+        # Include broken file contents for import errors (if different from existing)
+        if context.broken_file_contents:
+            extra_files = {
+                k: v
+                for k, v in context.broken_file_contents.items()
+                if k not in context.existing_file_contents
+            }
+            if extra_files:
+                prompt_parts.extend(
+                    [
+                        "## Additional Files Referenced in Errors",
+                        "",
+                    ]
+                )
+                for fpath, content in extra_files.items():
+                    prompt_parts.extend(
+                        [
+                            f"### {fpath}",
+                            "```python",
+                            content,
+                            "```",
+                            "",
+                        ]
+                    )
+
+        # Add relevant spec section
+        prompt_parts.extend(
+            [
+                "## Specification",
+                self._extract_relevant_spec(context.specification, step.requirements),
+                "",
+            ]
+        )
+
+        prompt_parts.extend(
+            [
+                "## Instructions",
+                "Fix ONLY the failing tests. Do NOT rewrite files that are already working.",
+                "",
+                "Key rules:",
+                "1. Analyze the CI failures and identify the root cause",
+                "2. Only include files in your response that need changes to fix the failures",
+                "3. Do NOT regenerate files that are passing tests — omit them entirely",
+                "4. Do NOT rename functions, classes, or change the overall structure",
+                "5. Make the minimum changes necessary to pass CI",
+                "",
+                "Respond with JSON containing:",
+                "- `files`: Array of {path, action, content} ONLY for files that need changes",
+                "- `tests`: Array of test file paths modified",
+                "- `spec_changes`: Array of proposed spec changes (if any)",
+                "- `commit_message`: Clear commit message describing the fixes",
+                "- `notes`: Root cause analysis of the CI failures",
+                "",
+                "Respond ONLY with the JSON object.",
+            ]
+        )
+
+        return "\n".join(prompt_parts)
+
+    def _build_full_step_prompt(self, context: BuilderContext) -> str:
+        """Build the full implementation prompt for a step (first attempt)."""
         step = context.current_step
 
         prompt_parts = [
@@ -642,8 +755,8 @@ When you receive feedback:
                 ]
             )
 
-        # Add CI failure feedback if this is a retry
-        if context.ci_feedback:
+        # Fallback: CI feedback without existing files (shouldn't normally happen)
+        if context.ci_feedback and not context.existing_file_contents:
             prompt_parts.extend(
                 [
                     "## Previous CI Failure",
@@ -659,7 +772,6 @@ When you receive feedback:
                 ]
             )
 
-            # Include contents of files involved in import errors
             if context.broken_file_contents:
                 prompt_parts.extend(
                     [

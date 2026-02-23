@@ -23,6 +23,10 @@ htmlcov/
 # Logs
 *.log
 
+# Benchmark run data (configs and scripts are tracked)
+benchmarks/runs/
+benchmarks/reports/
+
 # Python
 __pycache__/
 *.py[cod]

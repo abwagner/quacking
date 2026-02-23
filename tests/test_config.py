@@ -33,8 +33,8 @@ class TestQuackingConfig:
         assert config.project_id == "test-project"
         # Default models per config.py ModelConfig
         assert config.models.planning == CLAUDE_OPUS_4_6
-        assert config.models.builder == CLAUDE_SONNET_4_5
-        assert config.models.reviewer == CLAUDE_SONNET_4_5
+        assert config.models.builder == CLAUDE_OPUS_4_6
+        assert config.models.reviewer == CLAUDE_OPUS_4_6
 
     def test_custom_models(self):
         models = ModelConfig(

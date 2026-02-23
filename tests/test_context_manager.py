@@ -512,6 +512,30 @@ class TestContextManagerContextAssembly:
 
         assert context.previous_steps_summary == "Step 1 completed successfully."
 
+    def test_get_builder_context_with_ci_retry_fields(self, manager):
+        """Test builder context with CI retry fields."""
+        step = BuildStep(
+            step_id="step-3",
+            component="auth",
+            description="Fix CI failures",
+            requirements=["REQ-001"],
+            dependencies=[],
+        )
+
+        existing_files = {"auth/login.py": "def login(): pass"}
+        broken_files = {"auth/utils.py": "# utils"}
+
+        context = manager.get_builder_context(
+            step,
+            ci_feedback="FAILED tests/test_auth.py",
+            broken_file_contents=broken_files,
+            existing_file_contents=existing_files,
+        )
+
+        assert context.ci_feedback == "FAILED tests/test_auth.py"
+        assert context.broken_file_contents == broken_files
+        assert context.existing_file_contents == existing_files
+
     def test_get_spec_reviewer_context(self, manager):
         """Test assembling spec reviewer context."""
         proposals = [

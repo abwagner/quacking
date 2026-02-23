@@ -755,6 +755,7 @@ class BuilderContext:
     previous_steps_summary: str | None = None
     ci_feedback: str | None = None  # CI failure output from previous attempt
     broken_file_contents: dict[str, str] | None = None  # path -> content for import errors
+    existing_file_contents: dict[str, str] | None = None  # path -> content for CI retry fix mode
 
 
 @dataclass

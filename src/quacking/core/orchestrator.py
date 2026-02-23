@@ -22,7 +22,7 @@ from quacking.agents.spec_manager import SpecManagerAgent
 from quacking.agents.spec_reviewer import SpecReviewerAgent
 from quacking.core.batch_api import BatchAPIClient
 from quacking.core.ci_manager import CIManager
-from quacking.core.config import QuackingConfig
+from quacking.core.config import QuackingConfig, get_model_max_output_tokens
 from quacking.core.context_manager import ContextManager
 from quacking.core.escalation_handler import EscalationHandler
 from quacking.core.git_manager import GitManager
@@ -175,6 +175,9 @@ class VDDOrchestrator:
         self.on_step_complete = on_step_complete
         self.on_rate_limit: Callable[[dict[str, Any]], None] | None = None
 
+        # Track which escalation IDs have already been applied
+        self._applied_escalation_ids: set[str] = set()
+
         # Batch API support (50% cost savings)
         self.use_batch_api = config.use_batch_api
         self._batch_client: BatchAPIClient | None = None
@@ -253,10 +256,13 @@ class VDDOrchestrator:
     @property
     def builder_agent(self) -> BuilderAgent:
         if self._builder_agent is None:
+            max_tokens = self.config.builder.max_tokens_per_step
+            if max_tokens is None:
+                max_tokens = get_model_max_output_tokens(self.config.models.builder)
             self._builder_agent = BuilderAgent(
                 model=self.config.models.builder,
                 api_key=self.config.anthropic_api_key,
-                max_tokens=self.config.builder.max_tokens_per_step,
+                max_tokens=max_tokens,
                 temperature=self.config.builder.temperature,
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
@@ -696,12 +702,15 @@ class VDDOrchestrator:
             await asyncio.sleep(1)
             return
 
-        # Process resolved escalations for BLOCKED steps
+        # Process resolved escalations for BLOCKED steps (each only once)
         if self.scheduler is not None:
             for esc in self.escalation_handler.get_resolved_escalations():
+                if esc.id in self._applied_escalation_ids:
+                    continue
                 if esc.step_id and esc.type == EscalationType.RESOURCE_LIMIT:
                     item = self.scheduler.get_build_item(esc.step_id)
                     if item and item.status == StepStatus.BLOCKED:
+                        self._applied_escalation_ids.add(esc.id)
                         if esc.decision == "retry":
                             log(f"Escalation resolved: retrying {esc.step_id}")
                             item.status = StepStatus.PENDING
@@ -820,10 +829,15 @@ class VDDOrchestrator:
 
         # Get context (includes CI failure output if this is a retry)
         broken_files = None
+        existing_files = None
         if item.ci_feedback:
             broken_files = self._read_broken_files(item.ci_feedback)
+            existing_files = self._read_existing_step_files(step_id)
         context = self.context_mgr.get_builder_context(
-            step, ci_feedback=item.ci_feedback, broken_file_contents=broken_files
+            step,
+            ci_feedback=item.ci_feedback,
+            broken_file_contents=broken_files,
+            existing_file_contents=existing_files,
         )
 
         # WAL: Log operation start for crash recovery
@@ -1458,6 +1472,59 @@ class VDDOrchestrator:
                     broken[rel] = full.read_text()
 
         return broken if broken else None
+
+    def _read_existing_step_files(self, step_id: str) -> dict[str, str] | None:
+        """Read project source files for CI retry context.
+
+        Reads all tracked Python/config source files in the project so the
+        builder can see both its own previous work and dependency modules
+        (e.g., a tokenizer written in an earlier step that this step imports).
+        Files are capped at 10k chars each and 50k total to avoid prompt bloat.
+        """
+        import subprocess
+
+        try:
+            # Read all tracked source files in the project
+            result = subprocess.run(
+                ["git", "ls-files", "*.py", "pyproject.toml"],
+                capture_output=True,
+                text=True,
+                cwd=str(self.proj_repo),
+                timeout=10,
+            )
+            if result.returncode != 0:
+                return None
+
+            file_paths = [f.strip() for f in result.stdout.strip().split("\n") if f.strip()]
+            if not file_paths:
+                return None
+
+            # Exclude test config / boilerplate that doesn't help the builder
+            skip_patterns = {"conftest.py", "__pycache__", "setup.py"}
+
+            contents: dict[str, str] = {}
+            total_chars = 0
+            max_total = 50_000  # Total budget to avoid prompt bloat
+
+            for fpath in sorted(file_paths):
+                if any(s in fpath for s in skip_patterns):
+                    continue
+                full_path = self.proj_repo / fpath
+                if full_path.exists() and full_path.suffix in (".py", ".toml"):
+                    try:
+                        text = full_path.read_text()
+                        # Skip very large individual files
+                        if len(text) <= 10_000 and total_chars + len(text) <= max_total:
+                            contents[fpath] = text
+                            total_chars += len(text)
+                    except Exception:
+                        pass
+
+            return contents if contents else None
+
+        except Exception as e:
+            self._logger.warning("read_existing_files_failed", error=str(e))
+            return None
 
     def _escalate_review(
         self,

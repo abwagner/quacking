@@ -21,6 +21,7 @@ from dotenv import find_dotenv, load_dotenv
 
 # Current model versions - update these when new versions are released
 CLAUDE_OPUS_4_6 = "claude-opus-4-6"
+CLAUDE_SONNET_4_6 = "claude-sonnet-4-6"
 CLAUDE_SONNET_4_5 = "claude-sonnet-4-5-20250929"
 CLAUDE_HAIKU_4_5 = "claude-haiku-4-5-20251001"
 
@@ -51,9 +52,23 @@ MODEL_CONTEXT_LIMITS = {
     "claude-haiku-4": 200000,
 }
 
+# Model max output tokens
+MODEL_MAX_OUTPUT_TOKENS = {
+    CLAUDE_OPUS_4_6: 32000,
+    CLAUDE_SONNET_4_6: 64000,
+    CLAUDE_SONNET_4_5: 64000,
+    CLAUDE_HAIKU_4_5: 8192,
+    # Legacy model names
+    CLAUDE_OPUS_4_5: 32000,
+    "claude-opus-4": 32000,
+    "claude-sonnet-4": 64000,
+    "claude-haiku-4": 8192,
+}
+
 # Default pricing for unknown models (Sonnet-tier)
 DEFAULT_PRICING = {"input": 3.00, "output": 15.00}
 DEFAULT_CONTEXT_LIMIT = 200000
+DEFAULT_MAX_OUTPUT_TOKENS = 16000
 
 
 def get_model_pricing(model: str) -> dict[str, float]:
@@ -101,6 +116,22 @@ def get_model_context_limit(model: str) -> int:
 
     # Conservative default for unknown models
     return 100000
+
+
+def get_model_max_output_tokens(model: str) -> int:
+    """Get max output tokens for a model."""
+    if model in MODEL_MAX_OUTPUT_TOKENS:
+        return MODEL_MAX_OUTPUT_TOKENS[model]
+
+    model_lower = model.lower()
+    if "opus" in model_lower:
+        return MODEL_MAX_OUTPUT_TOKENS[CLAUDE_OPUS_4_6]
+    elif "haiku" in model_lower:
+        return MODEL_MAX_OUTPUT_TOKENS[CLAUDE_HAIKU_4_5]
+    elif "sonnet" in model_lower:
+        return MODEL_MAX_OUTPUT_TOKENS[CLAUDE_SONNET_4_6]
+
+    return DEFAULT_MAX_OUTPUT_TOKENS
 
 
 def calculate_cost(
@@ -156,12 +187,10 @@ def calculate_cost(
 class ModelConfig:
     """Configuration for AI model usage."""
 
-    builder: str = (
-        CLAUDE_SONNET_4_5  # Sonnet has higher rate limits; Opus too slow for many sub-tasks
-    )
-    reviewer: str = CLAUDE_SONNET_4_5
+    builder: str = CLAUDE_OPUS_4_6
+    reviewer: str = CLAUDE_OPUS_4_6
     planning: str = CLAUDE_OPUS_4_6
-    spec_manager: str = CLAUDE_SONNET_4_5
+    spec_manager: str = CLAUDE_OPUS_4_6
 
 
 @dataclass
@@ -176,7 +205,7 @@ class PlanningAgentConfig:
 class BuilderAgentConfig:
     """Configuration for the Builder Agent."""
 
-    max_tokens_per_step: int = 16000  # Per-chunk limit; complex steps use multiple chunks
+    max_tokens_per_step: int | None = None  # None = use model's max output tokens
     temperature: float = 0.7
     max_retries: int = 3
 
