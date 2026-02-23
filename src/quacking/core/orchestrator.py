@@ -763,15 +763,26 @@ class VDDOrchestrator:
 
         # Escalate permanently failed steps
         for failed_item in self.scheduler.get_permanently_failed_steps(max_retries):
+            ci_feedback = failed_item.ci_feedback or ""
+            is_cascade = ci_feedback.startswith("[CASCADE]")
             actual_retries = min(failed_item.retry_count, max_retries)
             is_same_failure = failed_item.retry_count > max_retries * 2
-            reason = (
-                f"Step {failed_item.step_id} produced the same CI failure on "
-                f"consecutive retries (identical output detected)."
-                if is_same_failure
-                else f"Step {failed_item.step_id} has failed CI "
-                f"{actual_retries} times."
-            )
+
+            if is_cascade:
+                reason = (
+                    f"Step {failed_item.step_id} has cascading CI failures from "
+                    f"earlier broken steps (not from this step's own changes)."
+                )
+            elif is_same_failure:
+                reason = (
+                    f"Step {failed_item.step_id} produced the same CI failure on "
+                    f"consecutive retries (identical output detected)."
+                )
+            else:
+                reason = (
+                    f"Step {failed_item.step_id} has failed CI "
+                    f"{actual_retries} times."
+                )
             log(f"{reason} Escalating.")
             self.escalation_handler.create_escalation(
                 esc_type=EscalationType.RESOURCE_LIMIT,
@@ -993,7 +1004,9 @@ class VDDOrchestrator:
                 log(f"Subtask {subtask_id} committed: {commit_hash[:8]}")
 
                 if is_last:
-                    self.scheduler.on_step_committed(step_id, commit_hash)
+                    self.scheduler.on_step_committed(
+                        step_id, commit_hash, modified_files=all_modified_files
+                    )
                 else:
                     self.scheduler.on_subtask_committed(step_id, subtask_id, commit_hash)
 
@@ -1087,7 +1100,9 @@ class VDDOrchestrator:
                 self.current_sub_tasks[3]["status"] = "in_progress"
 
                 commit_hash = self.git_mgr.create_commit(result.commit_message, modified_files)
-                self.scheduler.on_step_committed(step_id, commit_hash)
+                self.scheduler.on_step_committed(
+                    step_id, commit_hash, modified_files=modified_files
+                )
 
                 self.current_sub_tasks[3]["status"] = "done"
                 self.current_activity = "Running CI checks..."

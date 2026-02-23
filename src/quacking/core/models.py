@@ -415,6 +415,7 @@ class BuildQueueItem:
     review_round_count: int = 0
     ci_feedback: str | None = None  # CI failure output for builder retry
     subtask_commits: list[dict[str, Any]] | None = None
+    modified_files: list[str] | None = None  # Files committed by this step (for cascade detection)
 
 
 @dataclass

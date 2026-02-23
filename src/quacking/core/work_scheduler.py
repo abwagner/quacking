@@ -156,6 +156,7 @@ class WorkScheduler:
         self,
         step_id: str,
         commit_hash: str,
+        modified_files: list[str] | None = None,
     ) -> None:
         """
         Handle Builder committing a step.
@@ -170,6 +171,8 @@ class WorkScheduler:
         item.status = StepStatus.COMMITTED
         item.committed_at = datetime.now()
         item.commit_hash = commit_hash
+        if modified_files is not None:
+            item.modified_files = modified_files
 
         # Builder is now free
         self.builder_busy = False
@@ -196,9 +199,27 @@ class WorkScheduler:
             self._queue_for_review(item, spec_changes=spec_changes)
             return True
         else:
+            new_output = ci_results.runner_output or ""
+
+            # Classify failure: own, cascade, or mixed
+            failure_type = self.classify_ci_failure(step_id, new_output)
+
+            if failure_type == "cascade":
+                # All failures from other steps — skip retries immediately
+                item.status = StepStatus.CI_FAILED
+                item.retry_count = 100  # Force immediate escalation
+                item.ci_feedback = (
+                    f"[CASCADE] All test failures are from other steps' files, "
+                    f"not from this step's changes.\n\n{new_output}"
+                )
+                return False
+
+            if failure_type == "mixed":
+                # Filter to only this step's failures for builder feedback
+                new_output = self.filter_ci_output_to_own_failures(step_id, new_output)
+
             item.status = StepStatus.CI_FAILED
             item.retry_count += 1
-            new_output = ci_results.runner_output
             if new_output and item.ci_feedback and self._is_same_failure(
                 item.ci_feedback, new_output
             ):
@@ -290,6 +311,102 @@ class WorkScheduler:
             return lines
 
         return _normalise(prev_output) == _normalise(new_output)
+
+    def classify_ci_failure(self, step_id: str, runner_output: str) -> str:
+        """Classify a CI failure as 'own', 'cascade', or 'mixed'.
+
+        Compares failing test file paths against this step's modified_files
+        to determine if failures are from this step or inherited from
+        earlier broken steps.
+
+        Returns:
+            'own' — all failures are in this step's files
+            'cascade' — all failures are from other steps' files
+            'mixed' — some from this step, some from others
+        """
+        item = self.get_build_item(step_id)
+
+        if not item.modified_files:
+            return "own"
+
+        # Extract failing test file paths from pytest output
+        # Pattern: "FAILED tests/test_syllables.py::test_count_syllables"
+        failing_test_files: set[str] = set()
+        for match in re.finditer(r"FAILED\s+(\S+?)::", runner_output):
+            failing_test_files.add(match.group(1))
+
+        if not failing_test_files:
+            # Also try coverage failures — these aren't test-specific
+            return "own"
+
+        modified_set = set(item.modified_files)
+        # Build source basenames for heuristic matching (test_counter.py ↔ counter.py)
+        modified_source_names: set[str] = set()
+        for f in item.modified_files:
+            basename = f.rsplit("/", 1)[-1]
+            if basename.endswith(".py"):
+                stem = basename[:-3]
+                modified_source_names.add(stem)
+                # Also map test files: test_counter -> counter
+                if stem.startswith("test_"):
+                    modified_source_names.add(stem[5:])
+
+        own_failures: set[str] = set()
+        other_failures: set[str] = set()
+
+        for test_file in failing_test_files:
+            # Check 1: test file was directly modified by this step
+            if test_file in modified_set:
+                own_failures.add(test_file)
+                continue
+
+            # Check 2: test file name corresponds to a modified source file
+            test_basename = test_file.rsplit("/", 1)[-1]
+            test_stem = test_basename[:-3] if test_basename.endswith(".py") else test_basename
+            source_stem = test_stem[5:] if test_stem.startswith("test_") else test_stem
+
+            if source_stem in modified_source_names or test_stem in modified_source_names:
+                own_failures.add(test_file)
+                continue
+
+            other_failures.add(test_file)
+
+        if not other_failures:
+            return "own"
+        if not own_failures:
+            return "cascade"
+        return "mixed"
+
+    def filter_ci_output_to_own_failures(self, step_id: str, runner_output: str) -> str:
+        """Filter CI output to only include failures from this step's files.
+
+        Used for 'mixed' failure classification so the builder gets only
+        relevant feedback instead of being distracted by cascade failures.
+        """
+        item = self.get_build_item(step_id)
+        if not item.modified_files:
+            return runner_output
+
+        modified_source_names: set[str] = set()
+        for f in item.modified_files:
+            basename = f.rsplit("/", 1)[-1]
+            if basename.endswith(".py"):
+                stem = basename[:-3]
+                modified_source_names.add(stem)
+                if stem.startswith("test_"):
+                    modified_source_names.add(stem[5:])
+
+        filtered_lines = []
+        for line in runner_output.split("\n"):
+            if line.strip().startswith("FAILED "):
+                # Check if this FAILED line references our files
+                is_own = any(name in line for name in modified_source_names)
+                if is_own:
+                    filtered_lines.append(line)
+            else:
+                filtered_lines.append(line)
+
+        return "\n".join(filtered_lines)
 
     def retry_step(self, step_id: str) -> None:
         """Reset a step for retry."""
