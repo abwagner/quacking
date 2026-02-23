@@ -8,8 +8,9 @@ from nicegui import ui
 import quacking.gui_next.state as _state_mod
 from quacking.gui_next.components.panels import status_panel
 from quacking.gui_next.components.sidebar import create_sidebar
-from quacking.gui_next.state import state
+from quacking.gui_next.state import ProjectSummary, state
 from quacking.gui_next.utils.dialogs import open_folder_dialog
+from quacking.gui_next.utils.formatting import format_cost
 
 
 @ui.page("/projects")
@@ -26,10 +27,53 @@ async def projects_page() -> None:
         ui.label("Projects").classes("text-3xl font-bold mb-4")
 
         # =====================================================================
-        # Projects Card (at top) - Current project, Load, Start New buttons
+        # All Projects list (multi-project view)
+        # =====================================================================
+        if state.connected and _state_mod.client:
+            all_projects = await _state_mod.client.list_all_projects()
+            if all_projects:
+                with ui.card().classes("w-full mb-4"):
+                    ui.label("All Projects").classes("text-xl font-bold mb-2")
+                    for proj_data in all_projects:
+                        proj = ProjectSummary.from_dict(proj_data)
+                        with ui.card().classes("w-full mb-2"):
+                            with ui.row().classes("justify-between items-center"):
+                                with ui.column().classes("flex-1"):
+                                    with ui.row().classes("items-center gap-2"):
+                                        ui.label(proj.name).classes("font-medium")
+                                        ui.badge(
+                                            proj.status, color=proj.status_color
+                                        ).props("dense")
+                                    if proj.steps_total > 0:
+                                        with ui.row().classes("items-center gap-2 mt-1"):
+                                            ui.linear_progress(
+                                                value=proj.progress_percent / 100
+                                            ).classes("flex-1").style("max-width: 200px")
+                                            ui.label(
+                                                f"{proj.steps_completed}/{proj.steps_total}"
+                                            ).classes("text-xs text-gray-500")
+                                with ui.column().classes("items-end"):
+                                    ui.label(format_cost(proj.total_cost)).classes(
+                                        "text-sm font-medium"
+                                    )
+
+                                    def make_detail_click(pid: str = proj.project_id):
+                                        def handler():
+                                            ui.navigate.to(f"/project/{pid}")
+
+                                        return handler
+
+                                    ui.button(
+                                        "Details",
+                                        icon="info",
+                                        on_click=make_detail_click(),
+                                    ).props("flat dense")
+
+        # =====================================================================
+        # Projects Card - Current project, Load, Start New buttons
         # =====================================================================
         with ui.card().classes("w-full mb-4"):
-            ui.label("Projects").classes("text-xl font-bold mb-4")
+            ui.label("Current Project").classes("text-xl font-bold mb-4")
 
             if not state.connected:
                 ui.label("Connect to daemon to manage projects").classes("text-gray-500 italic")

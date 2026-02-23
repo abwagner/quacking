@@ -3,6 +3,10 @@
 import platform
 import subprocess
 
+from quacking.core.logging import get_logger
+
+logger = get_logger("quacking.gui_next.utils.dialogs")
+
 
 def open_folder_dialog() -> str | None:
     """Open a native folder selection dialog using AppleScript on macOS."""
@@ -27,7 +31,8 @@ def open_folder_dialog() -> str | None:
                 # Remove trailing slash if present
                 return path.rstrip("/")
             return None
-        except Exception:
+        except Exception as e:
+            logger.warning("folder_dialog_error", platform="darwin", error=str(e))
             return None
     else:
         # Fallback for other platforms - use zenity or kdialog if available
@@ -40,8 +45,8 @@ def open_folder_dialog() -> str | None:
             )
             if result.returncode == 0:
                 return result.stdout.strip()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("folder_dialog_error", platform="linux", error=str(e))
         return None
 
 
@@ -66,7 +71,8 @@ def open_file_dialog(filetypes: list[tuple[str, str]] | None = None) -> str | No
             if result.returncode == 0 and result.stdout.strip():
                 return result.stdout.strip()
             return None
-        except Exception:
+        except Exception as e:
+            logger.warning("file_dialog_error", platform="darwin", error=str(e))
             return None
     else:
         # Fallback for other platforms
@@ -79,6 +85,6 @@ def open_file_dialog(filetypes: list[tuple[str, str]] | None = None) -> str | No
             )
             if result.returncode == 0:
                 return result.stdout.strip()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("file_dialog_error", platform="linux", error=str(e))
         return None

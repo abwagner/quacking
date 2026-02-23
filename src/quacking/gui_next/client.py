@@ -78,6 +78,8 @@ class StepProgress:
     testing_requirements: list[str] = field(default_factory=list)
     files_changed: list[str] = field(default_factory=list)
     retry_count: int = 0
+    ci_passed: bool | None = None
+    ci_details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -93,6 +95,19 @@ class AgentMetricsSummary:
 
 
 @dataclass
+class StepMetrics:
+    """Per-step metrics for detailed tracking."""
+
+    step_id: str
+    agent_type: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost: float = 0.0
+    duration_seconds: float = 0.0
+    model: str = ""
+
+
+@dataclass
 class Metrics:
     """Metrics summary from the daemon."""
 
@@ -100,6 +115,41 @@ class Metrics:
     total_output_tokens: int = 0
     total_cost: float = 0.0
     by_agent: dict[str, AgentMetricsSummary] = field(default_factory=dict)
+    by_model: dict[str, AgentMetricsSummary] = field(default_factory=dict)
+    by_step: list[StepMetrics] = field(default_factory=list)
+    total_duration_seconds: float = 0.0
+
+
+@dataclass
+class GUIFinding:
+    """A code review finding for GUI display."""
+
+    id: str
+    step_id: str
+    category: str = ""
+    severity: str = "medium"
+    description: str = ""
+    blocking: bool = False
+    code_location: str = ""
+    evidence: str = ""
+    dimension: str = ""
+    status: str = "open"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "GUIFinding":
+        """Parse a raw dict into a GUIFinding."""
+        return cls(
+            id=data.get("id", ""),
+            step_id=data.get("step_id", ""),
+            category=data.get("category", ""),
+            severity=data.get("severity", "medium"),
+            description=data.get("description", ""),
+            blocking=data.get("blocking", False),
+            code_location=data.get("code_location", ""),
+            evidence=data.get("evidence", ""),
+            dimension=data.get("dimension", ""),
+            status=data.get("status", "open"),
+        )
 
 
 @dataclass
@@ -531,6 +581,8 @@ class AsyncQuackingDaemonClient:
                     testing_requirements=s.get("testing_requirements", []),
                     files_changed=s.get("files_changed", []),
                     retry_count=s.get("retry_count", 0),
+                    ci_passed=s.get("ci_passed"),
+                    ci_details=s.get("ci_details", {}),
                 )
                 for s in steps
             ]
@@ -599,20 +651,52 @@ class AsyncQuackingDaemonClient:
                     invocations=agent_data.get("invocations", 0),
                 )
 
+            by_model: dict[str, AgentMetricsSummary] = {}
+            for model_name, model_data in data.get("by_model", {}).items():
+                by_model[model_name] = AgentMetricsSummary(
+                    agent_type=model_name,
+                    input_tokens=model_data.get("input_tokens", 0),
+                    output_tokens=model_data.get("output_tokens", 0),
+                    total_tokens=model_data.get("total_tokens", 0),
+                    cost=model_data.get("cost", 0.0),
+                    invocations=model_data.get("invocations", 0),
+                )
+
+            by_step: list[StepMetrics] = []
+            for step_data in data.get("by_step", []):
+                by_step.append(
+                    StepMetrics(
+                        step_id=step_data.get("step_id", ""),
+                        agent_type=step_data.get("agent_type", ""),
+                        input_tokens=step_data.get("input_tokens", 0),
+                        output_tokens=step_data.get("output_tokens", 0),
+                        cost=step_data.get("cost", 0.0),
+                        duration_seconds=step_data.get("duration_seconds", 0.0),
+                        model=step_data.get("model", ""),
+                    )
+                )
+
             return Metrics(
                 total_input_tokens=data.get("total_input_tokens", 0),
                 total_output_tokens=data.get("total_output_tokens", 0),
                 total_cost=data.get("total_cost", 0.0),
                 by_agent=by_agent,
+                by_model=by_model,
+                by_step=by_step,
+                total_duration_seconds=data.get("total_duration_seconds", 0.0),
             )
         except Exception as e:
             logger.warning("get_metrics_failed", error=str(e))
             return Metrics()
 
-    async def get_history(self, limit: int = 50) -> dict[str, Any]:
+    async def get_history(
+        self, limit: int = 50, offset: int = 0
+    ) -> dict[str, Any]:
         """Get build history DAG."""
         try:
-            response = await self._send_request("history", limit=limit)
+            response = await self._send_request(
+                "history", limit=limit, offset=offset
+            )
             data: dict[str, Any] = response.get("data", {"nodes": [], "edges": []})
             return data
         except Exception as e:
@@ -744,6 +828,58 @@ class AsyncQuackingDaemonClient:
         except Exception as e:
             logger.warning("get_project_info_failed", error=str(e))
             return {}
+
+    async def list_all_projects(self) -> list[dict[str, Any]]:
+        """Get all projects with summary data."""
+        try:
+            response = await self._send_request("list_all_projects")
+            data: list[dict[str, Any]] = response.get("data", [])
+            return data
+        except Exception as e:
+            logger.warning("list_all_projects_failed", error=str(e))
+            return []
+
+    async def get_project_details(self, project_id: str) -> dict[str, Any]:
+        """Get detailed info for a specific project."""
+        try:
+            response = await self._send_request(
+                "project_details", project_id=project_id
+            )
+            data: dict[str, Any] = response.get("data", {})
+            return data
+        except Exception as e:
+            logger.warning(
+                "get_project_details_failed",
+                project_id=project_id,
+                error=str(e),
+            )
+            return {}
+
+    async def get_step_findings(self, step_id: str) -> list[GUIFinding]:
+        """Get code review findings for a specific step."""
+        try:
+            response = await self._send_request("step_findings", step_id=step_id)
+            data: list[dict[str, Any]] = response.get("data", [])
+            return [GUIFinding.from_dict(f) for f in data]
+        except Exception as e:
+            logger.warning("get_step_findings_failed", step_id=step_id, error=str(e))
+            return []
+
+    async def get_project_findings(self, project_id: str) -> list[GUIFinding]:
+        """Get all findings for a project."""
+        try:
+            response = await self._send_request(
+                "project_findings", project_id=project_id
+            )
+            data: list[dict[str, Any]] = response.get("data", [])
+            return [GUIFinding.from_dict(f) for f in data]
+        except Exception as e:
+            logger.warning(
+                "get_project_findings_failed",
+                project_id=project_id,
+                error=str(e),
+            )
+            return []
 
     # =========================================================================
     # Approval Methods

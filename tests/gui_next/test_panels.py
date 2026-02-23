@@ -1,7 +1,7 @@
 """Tests for gui_next panel helper functions."""
 
 from quacking.gui_next.client import PendingApproval
-from quacking.gui_next.components.panels import format_approval_label
+from quacking.gui_next.utils.formatting import format_approval_label
 
 
 class TestFormatApprovalLabel:

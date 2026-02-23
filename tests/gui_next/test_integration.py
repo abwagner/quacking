@@ -58,6 +58,39 @@ class MockDaemonServer:
                 ]
             },
         },
+        "list_all_projects": {
+            "type": "list_all_projects",
+            "data": [
+                {
+                    "project_id": "proj-1",
+                    "name": "Auth Service",
+                    "status": "building",
+                    "steps_completed": 3,
+                    "steps_total": 8,
+                    "total_cost": 1.50,
+                },
+                {
+                    "project_id": "proj-2",
+                    "name": "API Gateway",
+                    "status": "completed",
+                    "steps_completed": 5,
+                    "steps_total": 5,
+                    "total_cost": 0.80,
+                },
+            ],
+        },
+        "project_details": {
+            "type": "project_details",
+            "data": {
+                "project_id": "proj-1",
+                "name": "Auth Service",
+                "status": "building",
+                "steps": [
+                    {"step_id": "s1", "status": "completed"},
+                    {"step_id": "s2", "status": "in_progress"},
+                ],
+            },
+        },
     }
 
     def __init__(self) -> None:
@@ -204,5 +237,45 @@ class TestIntegration:
             assert metrics.total_output_tokens == 500
             assert metrics.total_cost == pytest.approx(0.05)
             assert metrics.by_agent == {}  # mock doesn't send by_agent
+        finally:
+            await client.disconnect()
+
+
+class TestMultiProjectIntegration:
+    """Integration tests for multi-project API round-trips."""
+
+    async def test_list_all_projects_roundtrip(self, mock_server: MockDaemonServer) -> None:
+        """Verify list_all_projects() works via real WebSocket."""
+        client = AsyncQuackingDaemonClient(
+            url=mock_server.url,
+            reconnect=ReconnectionConfig(enabled=False),
+        )
+        try:
+            connected = await client.connect()
+            assert connected is True
+
+            projects = await client.list_all_projects()
+
+            assert len(projects) == 2
+            assert projects[0]["project_id"] == "proj-1"
+            assert projects[0]["name"] == "Auth Service"
+            assert projects[1]["status"] == "completed"
+        finally:
+            await client.disconnect()
+
+    async def test_get_project_details_roundtrip(self, mock_server: MockDaemonServer) -> None:
+        """Verify get_project_details() works via real WebSocket."""
+        client = AsyncQuackingDaemonClient(
+            url=mock_server.url,
+            reconnect=ReconnectionConfig(enabled=False),
+        )
+        try:
+            connected = await client.connect()
+            assert connected is True
+
+            details = await client.get_project_details("proj-1")
+
+            assert details["project_id"] == "proj-1"
+            assert len(details["steps"]) == 2
         finally:
             await client.disconnect()

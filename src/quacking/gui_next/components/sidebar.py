@@ -20,6 +20,15 @@ def create_sidebar() -> None:
                 ui.icon("cloud_off", color="red")
                 ui.label("Disconnected").classes("text-red-600")
 
+        # Active project info
+        if state.has_project:
+            with ui.card().classes("w-full mb-2 p-2"):
+                ui.label(state.project_name or "").classes("text-sm font-bold truncate")
+                if state.project_count > 1:
+                    ui.label(f"{state.project_count} projects").classes(
+                        "text-xs text-gray-500"
+                    )
+
         # Navigation
         ui.label("Navigation").classes("text-sm text-gray-500 mt-4 mb-2")
 

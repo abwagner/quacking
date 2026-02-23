@@ -1,7 +1,7 @@
 """Tests for AppState reactive state management."""
 
 from quacking.gui_next.client import DaemonStatus, Escalation, Metrics, StepProgress
-from quacking.gui_next.state import AppState, reset_state
+from quacking.gui_next.state import AppState, ProjectSummary, reset_state
 
 
 class TestAppState:
@@ -17,6 +17,8 @@ class TestAppState:
         assert app_state.steps == []
         assert app_state.escalations == []
         assert app_state.pending_approvals == []
+        assert app_state.projects == []
+        assert app_state.active_project_id is None
 
     def test_update_from_status(self, app_state):
         status = DaemonStatus(
@@ -126,6 +128,135 @@ class TestAppStateProperties:
     def test_pending_approval_count(self, app_state):
         app_state.pending_approvals = [{"id": "a1"}, {"id": "a2"}, {"id": "a3"}]
         assert app_state.pending_approval_count == 3
+
+
+class TestMultiProjectState:
+    """Tests for multi-project support in AppState."""
+
+    def test_projects_list_default_empty(self, app_state):
+        assert app_state.projects == []
+        assert app_state.project_count == 0
+
+    def test_add_project_to_list(self, app_state):
+        projects = [
+            ProjectSummary(project_id="proj-1", name="Project One"),
+            ProjectSummary(project_id="proj-2", name="Project Two"),
+        ]
+        app_state.update_projects(projects)
+        assert len(app_state.projects) == 2
+        assert app_state.projects[0].name == "Project One"
+
+    def test_active_project_id_default_none(self, app_state):
+        assert app_state.active_project_id is None
+
+    def test_set_active_project(self, app_state):
+        app_state.set_active_project("proj-1")
+        assert app_state.active_project_id == "proj-1"
+
+    def test_project_count_property(self, app_state):
+        app_state.update_projects([
+            ProjectSummary(project_id="p1", name="A"),
+            ProjectSummary(project_id="p2", name="B"),
+            ProjectSummary(project_id="p3", name="C"),
+        ])
+        assert app_state.project_count == 3
+
+    def test_has_multiple_projects_true(self, app_state):
+        app_state.update_projects([
+            ProjectSummary(project_id="p1", name="A"),
+            ProjectSummary(project_id="p2", name="B"),
+        ])
+        assert app_state.has_multiple_projects is True
+
+    def test_has_multiple_projects_false_single(self, app_state):
+        app_state.update_projects([
+            ProjectSummary(project_id="p1", name="A"),
+        ])
+        assert app_state.has_multiple_projects is False
+
+    def test_has_multiple_projects_false_empty(self, app_state):
+        assert app_state.has_multiple_projects is False
+
+    def test_remove_project(self, app_state):
+        app_state.update_projects([
+            ProjectSummary(project_id="p1", name="A"),
+            ProjectSummary(project_id="p2", name="B"),
+        ])
+        app_state.set_active_project("p1")
+        app_state.remove_project("p1")
+        assert app_state.project_count == 1
+        assert app_state.projects[0].project_id == "p2"
+        assert app_state.active_project_id is None
+
+    def test_remove_project_not_active(self, app_state):
+        app_state.update_projects([
+            ProjectSummary(project_id="p1", name="A"),
+            ProjectSummary(project_id="p2", name="B"),
+        ])
+        app_state.set_active_project("p1")
+        app_state.remove_project("p2")
+        assert app_state.project_count == 1
+        assert app_state.active_project_id == "p1"
+
+
+class TestProjectSummary:
+    """Tests for ProjectSummary dataclass."""
+
+    def test_from_dict(self):
+        data = {
+            "project_id": "proj-1",
+            "name": "My Project",
+            "status": "building",
+            "phase": "build",
+            "steps_completed": 5,
+            "steps_total": 10,
+            "total_cost": 2.50,
+            "last_updated": "2024-01-01T12:00:00",
+        }
+        ps = ProjectSummary.from_dict(data)
+        assert ps.project_id == "proj-1"
+        assert ps.name == "My Project"
+        assert ps.status == "building"
+        assert ps.steps_completed == 5
+        assert ps.total_cost == 2.50
+
+    def test_from_dict_defaults(self):
+        ps = ProjectSummary.from_dict({"project_id": "x", "name": "X"})
+        assert ps.status == "unknown"
+        assert ps.phase == "idle"
+        assert ps.steps_completed == 0
+        assert ps.total_cost == 0.0
+        assert ps.last_updated is None
+
+    def test_progress_percent(self):
+        ps = ProjectSummary(project_id="p1", name="A", steps_completed=3, steps_total=10)
+        assert ps.progress_percent == 30.0
+
+    def test_progress_percent_zero(self):
+        ps = ProjectSummary(project_id="p1", name="A")
+        assert ps.progress_percent == 0.0
+
+    def test_status_color_completed(self):
+        ps = ProjectSummary(project_id="p1", name="A", status="completed")
+        assert ps.status_color == "green"
+
+    def test_status_color_building(self):
+        ps = ProjectSummary(project_id="p1", name="A", status="building")
+        assert ps.status_color == "blue"
+
+    def test_status_color_failed(self):
+        ps = ProjectSummary(project_id="p1", name="A", status="failed")
+        assert ps.status_color == "red"
+
+    def test_status_color_unknown(self):
+        ps = ProjectSummary(project_id="p1", name="A", status="whatever")
+        assert ps.status_color == "gray"
+
+    def test_cost_display(self):
+        from quacking.gui_next.utils.formatting import format_cost
+
+        ps = ProjectSummary(project_id="p1", name="A", total_cost=2.50)
+        assert format_cost(ps.total_cost) == "$2.50"
 
 
 class TestResetState:

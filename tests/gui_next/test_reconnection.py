@@ -215,3 +215,55 @@ class TestDisconnectCleansUp:
         assert len(client._pending_requests) == 0
         with pytest.raises(ConnectionError):
             future.result()
+
+
+class TestConnectionEdgeCases:
+    """Tests for connection robustness edge cases."""
+
+    async def test_concurrent_reconnect_deduplicated(self):
+        """Multiple reconnect calls should not run concurrently."""
+        client = AsyncQuackingDaemonClient(
+            reconnect=ReconnectionConfig(initial_delay=0.01, max_attempts=1, jitter=False),
+        )
+        client._reconnecting = True  # Simulate already reconnecting
+
+        # Second call should return immediately
+        await client._reconnect_loop()
+        assert client._reconnect_attempt == 0  # No new attempts
+
+    async def test_send_request_connection_reset(self, mock_client, mock_ws):
+        """ConnectionResetError during send is handled gracefully."""
+        mock_ws.send = AsyncMock(side_effect=ConnectionResetError("reset"))
+
+        with pytest.raises(ConnectionResetError):
+            await mock_client._send_request("status", timeout=0.1)
+
+    async def test_connection_timeout_handling(self):
+        """Connection attempt that times out returns False."""
+        with patch(
+            "quacking.gui_next.client.ws_connect",
+            AsyncMock(side_effect=TimeoutError("connect timeout")),
+        ):
+            client = AsyncQuackingDaemonClient("ws://localhost:9999")
+            result = await client.connect()
+            assert result is False
+            assert not client.is_connected()
+
+    async def test_state_after_multiple_failures(self):
+        """After max reconnect failures, client is in clean disconnected state."""
+        client = AsyncQuackingDaemonClient(
+            reconnect=ReconnectionConfig(
+                initial_delay=0.01, max_attempts=3, jitter=False
+            ),
+        )
+
+        with patch(
+            "quacking.gui_next.client.ws_connect",
+            AsyncMock(side_effect=ConnectionRefusedError("refused")),
+        ):
+            await client._reconnect_loop()
+
+        assert client._reconnect_attempt == 3
+        assert client._ws is None
+        assert not client.is_connected()
+        assert client._reconnecting is False

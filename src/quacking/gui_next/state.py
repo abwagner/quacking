@@ -40,6 +40,54 @@ class RateLimitRecord:
 
 
 @dataclass
+class ProjectSummary:
+    """Summary of a project for multi-project views."""
+
+    project_id: str
+    name: str
+    status: str = "unknown"
+    phase: str = "idle"
+    steps_completed: int = 0
+    steps_total: int = 0
+    total_cost: float = 0.0
+    last_updated: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ProjectSummary":
+        """Parse a raw dict into a ProjectSummary."""
+        return cls(
+            project_id=data.get("project_id", ""),
+            name=data.get("name", ""),
+            status=data.get("status", "unknown"),
+            phase=data.get("phase", "idle"),
+            steps_completed=data.get("steps_completed", 0),
+            steps_total=data.get("steps_total", 0),
+            total_cost=data.get("total_cost", 0.0),
+            last_updated=data.get("last_updated"),
+        )
+
+    @property
+    def progress_percent(self) -> float:
+        """Calculate completion percentage."""
+        if self.steps_total == 0:
+            return 0.0
+        return (self.steps_completed / self.steps_total) * 100
+
+    @property
+    def status_color(self) -> str:
+        """Get a badge color based on status."""
+        colors = {
+            "completed": "green",
+            "building": "blue",
+            "planning": "indigo",
+            "reviewing": "purple",
+            "failed": "red",
+            "idle": "gray",
+        }
+        return colors.get(self.status, "gray")
+
+
+@dataclass
 class AppState:
     """
     Centralized application state.
@@ -57,6 +105,10 @@ class AppState:
     project_name: str | None = None
     project_folder: str | None = None
     project_id: str | None = None
+
+    # Multi-project state
+    projects: list[ProjectSummary] = field(default_factory=list)
+    active_project_id: str | None = None
 
     # Orchestration state
     phase: str = "idle"
@@ -140,6 +192,30 @@ class AppState:
     def pending_approval_count(self) -> int:
         """Get count of pending approvals."""
         return len(self.pending_approvals)
+
+    @property
+    def project_count(self) -> int:
+        """Get count of tracked projects."""
+        return len(self.projects)
+
+    @property
+    def has_multiple_projects(self) -> bool:
+        """Check if multiple projects are being tracked."""
+        return len(self.projects) > 1
+
+    def update_projects(self, projects: list[ProjectSummary]) -> None:
+        """Update the multi-project list."""
+        self.projects = projects
+
+    def set_active_project(self, project_id: str) -> None:
+        """Set the active project by ID."""
+        self.active_project_id = project_id
+
+    def remove_project(self, project_id: str) -> None:
+        """Remove a project from the list."""
+        self.projects = [p for p in self.projects if p.project_id != project_id]
+        if self.active_project_id == project_id:
+            self.active_project_id = None
 
 
 # Global state instance

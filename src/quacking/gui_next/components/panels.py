@@ -9,26 +9,9 @@ import quacking.gui_next.state as _state_mod
 from quacking.core.logging import get_logger
 from quacking.gui_next.client import PendingApproval
 from quacking.gui_next.state import state
+from quacking.gui_next.utils.formatting import format_approval_label
 
 logger = get_logger("quacking.gui_next.components.panels")
-
-
-def format_approval_label(approval: PendingApproval) -> str:
-    """Build a display label for a pending approval request.
-
-    Handles None values gracefully — phase and project_id may be None
-    when the approval is created before step context is set (e.g. during planning).
-    """
-    agent = approval.agent_type or "Agent"
-    phase = approval.phase or ""
-    project = approval.project_id or ""
-    parts = [agent]
-    if phase:
-        parts.append(phase)
-    if project:
-        # Display slug as title case (e.g. "my-project" -> "My Project")
-        parts.append(f"({project.replace('-', ' ').title()})")
-    return " - ".join(parts)
 
 
 @ui.refreshable

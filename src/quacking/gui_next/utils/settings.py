@@ -1,7 +1,7 @@
 """GUI settings persistence.
 
 Saves/loads user preferences to ~/.config/quacking/gui_settings.json.
-Auth tokens are NOT persisted for security.
+Auth tokens and API keys are NOT persisted for security.
 """
 
 import json
@@ -24,6 +24,7 @@ class GUISettings:
     theme: str = "light"
     auto_connect: bool = True
     history_page_size: int = 25
+    api_key_configured: bool = False
 
     def save(self, path: Path | None = None) -> None:
         """Save settings to JSON file."""
@@ -46,7 +47,30 @@ class GUISettings:
                 theme=data.get("theme", "light"),
                 auto_connect=data.get("auto_connect", True),
                 history_page_size=data.get("history_page_size", 25),
+                api_key_configured=data.get("api_key_configured", False),
             )
         except Exception as e:
             logger.warning("settings_load_failed", path=str(path), error=str(e))
             return cls()
+
+
+def validate_api_key_format(key: str) -> bool:
+    """Validate that a string looks like an Anthropic API key.
+
+    Checks for the ``sk-ant-`` prefix and minimum length.
+    """
+    if not key:
+        return False
+    return key.startswith("sk-ant-") and len(key) >= 20
+
+
+def mask_api_key(key: str) -> str:
+    """Mask an API key for display, showing only prefix and last 4 chars.
+
+    Example: "sk-ant-api03-abc...7890"
+    """
+    if not key:
+        return ""
+    if len(key) <= 12:
+        return key[:7] + "..."
+    return key[:7] + "..." + key[-4:]

@@ -444,6 +444,205 @@ class TestAsyncClientReconnection:
         assert client._reconnect_attempt == 2
 
 
+class TestMultiProjectClient:
+    """Tests for multi-project client methods."""
+
+    async def test_list_all_projects_returns_summaries(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "list_all_projects",
+                    "request_id": req_id,
+                    "data": [
+                        {
+                            "project_id": "proj-1",
+                            "name": "Auth Service",
+                            "status": "building",
+                            "steps_completed": 3,
+                            "steps_total": 8,
+                        },
+                        {
+                            "project_id": "proj-2",
+                            "name": "API Gateway",
+                            "status": "completed",
+                            "steps_completed": 5,
+                            "steps_total": 5,
+                        },
+                    ],
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        projects = await mock_client.list_all_projects()
+
+        assert len(projects) == 2
+        assert projects[0]["project_id"] == "proj-1"
+        assert projects[1]["status"] == "completed"
+
+    async def test_list_all_projects_empty(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "list_all_projects",
+                    "request_id": req_id,
+                    "data": [],
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        projects = await mock_client.list_all_projects()
+        assert projects == []
+
+    async def test_list_all_projects_error_returns_empty(self, mock_client, mock_ws):
+        mock_ws.send = AsyncMock(side_effect=Exception("connection lost"))
+        projects = await mock_client.list_all_projects()
+        assert projects == []
+
+    async def test_get_project_details(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "project_details",
+                    "request_id": req_id,
+                    "data": {
+                        "project_id": "proj-1",
+                        "name": "Auth Service",
+                        "steps": [{"step_id": "s1"}, {"step_id": "s2"}],
+                    },
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        details = await mock_client.get_project_details("proj-1")
+
+        assert details["project_id"] == "proj-1"
+        assert len(details["steps"]) == 2
+
+    async def test_get_project_details_error(self, mock_client, mock_ws):
+        mock_ws.send = AsyncMock(side_effect=Exception("timeout"))
+        details = await mock_client.get_project_details("proj-1")
+        assert details == {}
+
+
+class TestCIResultsInProgress:
+    """Tests for CI results in step progress."""
+
+    async def test_step_progress_includes_ci_status(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "progress",
+                    "request_id": req_id,
+                    "data": {
+                        "steps": [{
+                            "step_id": "step-1",
+                            "description": "Build models",
+                            "status": "committed",
+                            "ci_passed": True,
+                            "ci_details": {"tests_passed": 12, "tests_failed": 0},
+                        }],
+                    },
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        steps = await mock_client.get_progress()
+
+        assert len(steps) == 1
+        assert steps[0].ci_passed is True
+        assert steps[0].ci_details["tests_passed"] == 12
+
+    async def test_step_progress_ci_failed(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "progress",
+                    "request_id": req_id,
+                    "data": {
+                        "steps": [{
+                            "step_id": "step-1",
+                            "description": "Build API",
+                            "status": "ci_failed",
+                            "ci_passed": False,
+                            "ci_details": {"tests_passed": 8, "tests_failed": 3},
+                        }],
+                    },
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        steps = await mock_client.get_progress()
+
+        assert steps[0].ci_passed is False
+        assert steps[0].ci_details["tests_failed"] == 3
+
+    async def test_step_progress_ci_not_available(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "progress",
+                    "request_id": req_id,
+                    "data": {
+                        "steps": [{
+                            "step_id": "step-1",
+                            "description": "Planning",
+                            "status": "pending",
+                        }],
+                    },
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        steps = await mock_client.get_progress()
+
+        assert steps[0].ci_passed is None
+        assert steps[0].ci_details == {}
+
+
+class TestHistoryPagination:
+    """Tests for history pagination."""
+
+    async def test_get_history_with_offset(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            # Verify offset is passed in request
+            assert data.get("offset") == 10
+            assert data.get("limit") == 25
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "history",
+                    "request_id": req_id,
+                    "data": {"nodes": [{"id": "n1"}], "edges": []},
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        result = await mock_client.get_history(limit=25, offset=10)
+
+        assert len(result["nodes"]) == 1
+
+    async def test_get_history_default_offset(self, mock_client, mock_ws):
+        async def fake_send(msg):
+            data = json.loads(msg)
+            req_id = data["request_id"]
+            assert data.get("offset") == 0
+            if req_id in mock_client._pending_requests:
+                mock_client._pending_requests[req_id].set_result({
+                    "type": "history",
+                    "request_id": req_id,
+                    "data": {"nodes": [], "edges": []},
+                })
+
+        mock_ws.send = AsyncMock(side_effect=fake_send)
+        await mock_client.get_history()
+
+
 class TestAsyncClientEdgeCases:
     """Tests for error handling edge cases."""
 
