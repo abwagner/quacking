@@ -163,6 +163,9 @@ class VDDOrchestrator:
         # Build plan (set after planning)
         self.build_plan: BuildPlan | None = None
 
+        # Decomposition plan (set if project is decomposed)
+        self._decomposition_plan = None
+
         # Agents (initialized on demand)
         self._planning_agent: PlanningAgent | None = None
         self._builder_agent: BuilderAgent | None = None
@@ -422,6 +425,24 @@ class VDDOrchestrator:
                 )
                 self.context_mgr.save_builder_spec(plan_result.builder_spec)
                 log(f"Plan revised: now {len(self.build_plan.steps)} steps")
+
+            # Check for project decomposition
+            if self.config.decomposition_enabled and plan_result.decomposition_data:
+                from quacking.core.decomposition import parse_decomposition
+
+                decomp_plan = parse_decomposition(
+                    {
+                        "decomposition": plan_result.decomposition_data,
+                        "build_plan": plan_result.build_plan.to_dict(),
+                    },
+                    threshold=self.config.decomposition_threshold,
+                )
+                if decomp_plan and decomp_plan.is_decomposed:
+                    log(
+                        f"Project decomposed into {len(decomp_plan.sub_projects)} "
+                        f"sub-projects: {[sp.name for sp in decomp_plan.sub_projects]}"
+                    )
+                    self._decomposition_plan = decomp_plan
 
             # Phase 2: Build Loop
             self._phase = "building"
@@ -853,7 +874,11 @@ class VDDOrchestrator:
         existing_files = None
         if item.ci_feedback:
             broken_files = self._read_broken_files(item.ci_feedback)
-            existing_files = self._read_existing_step_files(step_id)
+            existing_files = self._read_existing_step_files(
+                step_id,
+                modified_files=item.modified_files,
+                ci_feedback=item.ci_feedback,
+            )
         context = self.context_mgr.get_builder_context(
             step,
             ci_feedback=item.ci_feedback,
@@ -1003,6 +1028,11 @@ class VDDOrchestrator:
                     self.current_sub_tasks[i + 1]["status"] = "done"
                     continue
 
+                # Run pre-commit hooks (lint/syntax check) before committing
+                modified_files = await self._run_pre_commit_quality_gate(
+                    step_id, subtask_result.file_changes, modified_files, context
+                )
+
                 all_modified_files.extend(modified_files)
 
                 # Commit this subtask
@@ -1104,6 +1134,11 @@ class VDDOrchestrator:
                     )
                     self._clear_activity()
                     return
+
+                # Run pre-commit hooks (lint/syntax check) before committing
+                modified_files = await self._run_pre_commit_quality_gate(
+                    step_id, result.file_changes, modified_files, context
+                )
 
                 self.current_sub_tasks[2]["status"] = "done"
                 self.current_activity = f"Committing {len(modified_files)} files..."
@@ -1498,14 +1533,111 @@ class VDDOrchestrator:
 
         return broken if broken else None
 
-    def _read_existing_step_files(self, step_id: str) -> dict[str, str] | None:
+    async def _run_pre_commit_quality_gate(
+        self,
+        step_id: str,
+        file_changes: list,
+        modified_files: list[str],
+        context: Any,
+    ) -> list[str]:
+        """Run pre-commit hooks and attempt one fix if they fail.
+
+        Runs the configured pre-commit hooks (lint, syntax check, etc.)
+        on the applied files. If a blocking hook fails, feeds the error
+        output back to the builder for a lightweight fix attempt (no full
+        CI round-trip). Limited to 1 fix attempt to avoid loops.
+
+        Args:
+            step_id: Current step ID
+            file_changes: The file changes that were applied
+            modified_files: List of file paths that were modified
+            context: BuilderContext for the current step
+
+        Returns:
+            The (possibly updated) list of modified files
+        """
+        try:
+            hook_results = await self.ci_mgr.run_pre_commit_hooks()
+        except Exception as e:
+            self._logger.warning(
+                "pre_commit_hooks_failed", step_id=step_id, error=str(e)
+            )
+            return modified_files
+
+        if hook_results.passed:
+            return modified_files
+
+        # Hooks failed — attempt one lightweight fix
+        hook_errors = "\n".join(
+            f"[{name}]: {err}" for name, err in hook_results.errors.items()
+        )
+        self._logger.info(
+            "pre_commit_hook_failure",
+            step_id=step_id,
+            blocking_hook=hook_results.blocking_failure,
+            errors=hook_errors[:500],
+        )
+
+        # Build a lightweight fix prompt (much cheaper than full CI fix)
+        fix_prompt = (
+            f"# Pre-Commit Hook Failure: {step_id}\n\n"
+            f"The following pre-commit check(s) failed on your code:\n\n"
+            f"```\n{hook_errors}\n```\n\n"
+            "Fix ONLY the issues reported above. Respond with JSON containing:\n"
+            '- `files`: Array of file changes using patch format: '
+            '`{"path": "file.py", "action": "patch", '
+            '"patches": [{"search": "old text", "replace": "new text"}]}`\n'
+            "- `commit_message`: Brief description of the fix\n\n"
+            "Respond ONLY with the JSON object."
+        )
+
+        try:
+            response, metrics = await self.builder_agent.invoke(fix_prompt)
+            self.builder_agent.condense_last_exchange(
+                user_summary=f"[Pre-commit fix] {step_id}: hook '{hook_results.blocking_failure}' failed"
+            )
+            self._record_agent_metrics(metrics, step_id)
+
+            # Parse and apply the fix
+            result = self.builder_agent._parse_step_response(step_id, response, metrics)
+            if result.success and result.file_changes:
+                new_modified = self.builder_agent.apply_file_changes(
+                    result.file_changes, self.proj_repo
+                )
+                # Merge any new files into modified list
+                for f in new_modified:
+                    if f not in modified_files:
+                        modified_files.append(f)
+                self._logger.info(
+                    "pre_commit_fix_applied",
+                    step_id=step_id,
+                    fixed_files=new_modified,
+                )
+        except Exception as e:
+            self._logger.warning(
+                "pre_commit_fix_failed",
+                step_id=step_id,
+                error=str(e),
+            )
+
+        return modified_files
+
+    def _read_existing_step_files(
+        self,
+        step_id: str,
+        modified_files: list[str] | None = None,
+        ci_feedback: str | None = None,
+    ) -> dict[str, str] | None:
         """Read project source files for CI retry context.
 
-        Reads all tracked Python/config source files in the project so the
-        builder can see both its own previous work and dependency modules
-        (e.g., a tokenizer written in an earlier step that this step imports).
+        When modified_files is provided, selectively includes only relevant files:
+        the step's own files, their test counterparts, config files, and any files
+        mentioned in CI failure output. Falls back to reading all tracked files
+        if modified_files is None (backward compatibility).
+
         Files are capped at 10k chars each and 50k total to avoid prompt bloat.
         """
+        import re
         import subprocess
 
         try:
@@ -1520,18 +1652,69 @@ class VDDOrchestrator:
             if result.returncode != 0:
                 return None
 
-            file_paths = [f.strip() for f in result.stdout.strip().split("\n") if f.strip()]
-            if not file_paths:
+            all_tracked = [f.strip() for f in result.stdout.strip().split("\n") if f.strip()]
+            if not all_tracked:
                 return None
 
             # Exclude test config / boilerplate that doesn't help the builder
             skip_patterns = {"conftest.py", "__pycache__", "setup.py"}
 
+            # Build the set of relevant files
+            if modified_files:
+                relevant = set()
+
+                # Always include config and __init__ files (small, needed for imports)
+                for fpath in all_tracked:
+                    if any(s in fpath for s in skip_patterns):
+                        continue
+                    basename = fpath.rsplit("/", 1)[-1] if "/" in fpath else fpath
+                    if basename == "pyproject.toml" or basename == "__init__.py":
+                        relevant.add(fpath)
+
+                # Include the step's own modified files
+                for fpath in modified_files:
+                    if fpath in all_tracked:
+                        relevant.add(fpath)
+
+                # Include test counterparts (counter.py ↔ test_counter.py)
+                for fpath in modified_files:
+                    basename = fpath.rsplit("/", 1)[-1] if "/" in fpath else fpath
+                    stem = basename.replace(".py", "")
+                    for tracked in all_tracked:
+                        tracked_basename = tracked.rsplit("/", 1)[-1] if "/" in tracked else tracked
+                        tracked_stem = tracked_basename.replace(".py", "")
+                        # Source → test: counter → test_counter
+                        if not stem.startswith("test_") and tracked_stem == f"test_{stem}":
+                            relevant.add(tracked)
+                        # Test → source: test_counter → counter
+                        if stem.startswith("test_") and tracked_stem == stem[5:]:
+                            relevant.add(tracked)
+
+                # Include files mentioned in CI failure output
+                if ci_feedback:
+                    # Parse patterns like "FAILED tests/test_counter.py::test_name"
+                    ci_file_refs = re.findall(r"(?:FAILED|ERROR)\s+([^\s:]+\.py)", ci_feedback)
+                    for ref in ci_file_refs:
+                        if ref in all_tracked:
+                            relevant.add(ref)
+
+                file_paths = sorted(relevant)
+                self._logger.info(
+                    "selective_file_inclusion",
+                    step_id=step_id,
+                    modified_files=modified_files,
+                    relevant_files=file_paths,
+                    total_tracked=len(all_tracked),
+                )
+            else:
+                # Fallback: read all tracked files (backward compatibility)
+                file_paths = sorted(all_tracked)
+
             contents: dict[str, str] = {}
             total_chars = 0
             max_total = 50_000  # Total budget to avoid prompt bloat
 
-            for fpath in sorted(file_paths):
+            for fpath in file_paths:
                 if any(s in fpath for s in skip_patterns):
                     continue
                 full_path = self.proj_repo / fpath
