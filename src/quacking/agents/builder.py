@@ -27,8 +27,9 @@ class FileChange:
     """A file change produced by the Builder."""
 
     path: str
-    action: str  # "create", "modify", "delete"
+    action: str  # "create", "modify", "delete", "patch"
     content: str | None = None
+    patches: list[dict[str, str]] | None = None  # For action="patch": [{search, replace}]
 
 
 @dataclass
@@ -733,7 +734,15 @@ When you receive feedback:
                 "5. Make the minimum changes necessary to pass CI",
                 "",
                 "Respond with JSON containing:",
-                "- `files`: Array of {path, action, content} ONLY for files that need changes",
+                "- `files`: Array of file changes ONLY for files that need fixes.",
+                "  For small, targeted fixes use **patch format** (preferred):",
+                '  `{"path": "file.py", "action": "patch", "patches": [{"search": "exact old text", "replace": "new text"}]}`',
+                "  Each patch does an exact string search-and-replace. Use enough surrounding",
+                "  context in `search` to match uniquely. Order patches so earlier ones don't",
+                "  invalidate later search strings.",
+                "  For large rewrites or new files, use full content format:",
+                '  `{"path": "file.py", "action": "modify", "content": "...full file..."}` or',
+                '  `{"path": "file.py", "action": "create", "content": "...full file..."}`',
                 "- `tests`: Array of test file paths modified",
                 "- `spec_changes`: Array of proposed spec changes (if any)",
                 "- `commit_message`: Clear commit message describing the fixes",
@@ -1129,12 +1138,16 @@ When you receive feedback:
             path = f.get("path", "")
             action = f.get("action", "create")
             content = f.get("content", "")
+            patches = f.get("patches")
 
-            file_changes.append(FileChange(path=path, action=action, content=content))
+            file_changes.append(FileChange(
+                path=path, action=action, content=content or None,
+                patches=patches,
+            ))
 
             if action == "create":
                 files_created.append(path)
-            elif action == "modify":
+            elif action in ("modify", "patch"):
                 files_modified.append(path)
 
         # Parse spec changes
@@ -1377,6 +1390,34 @@ Keep your response under 200 words."""
         response, _ = await self.invoke(prompt)
         return response
 
+    @staticmethod
+    def _apply_patches(file_path: Path, patches: list[dict[str, str]]) -> str:
+        """Apply search/replace patches to an existing file.
+
+        Args:
+            file_path: Path to the existing file
+            patches: List of {search, replace} dicts
+
+        Returns:
+            The patched file content
+
+        Raises:
+            AgentError: If a search string is not found in the file
+        """
+        content = file_path.read_text()
+        for patch in patches:
+            search = patch.get("search", "")
+            replace = patch.get("replace", "")
+            if not search:
+                continue
+            if search not in content:
+                raise AgentError(
+                    f"Patch search text not found in {file_path.name}: "
+                    f"{search[:80]}..."
+                )
+            content = content.replace(search, replace, 1)
+        return content
+
     def apply_file_changes(
         self,
         changes: list[FileChange],
@@ -1401,11 +1442,25 @@ Keep your response under 200 words."""
                 if file_path.exists():
                     file_path.unlink()
                     modified_files.append(change.path)
+            elif change.action == "patch" and change.patches:
+                # Apply search/replace patches to existing file
+                if file_path.exists():
+                    try:
+                        patched = self._apply_patches(file_path, change.patches)
+                        file_path.write_text(patched)
+                        modified_files.append(change.path)
+                    except AgentError:
+                        # Fall back to full content if available
+                        if change.content is not None:
+                            file_path.write_text(change.content)
+                            modified_files.append(change.path)
+                        else:
+                            logger.warning(
+                                "patch_failed_no_fallback", path=change.path
+                            )
             else:
-                # Create parent directories
+                # Create or modify with full content
                 file_path.parent.mkdir(parents=True, exist_ok=True)
-
-                # Write content
                 if change.content is not None:
                     file_path.write_text(change.content)
                     modified_files.append(change.path)

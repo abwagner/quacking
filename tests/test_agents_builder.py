@@ -426,6 +426,51 @@ class TestBuilderAgentResponseParsing:
         assert len(result.output.spec_changes) == 1
         assert result.output.spec_changes[0].change_type == "clarification"
 
+    def test_parse_step_response_with_patches(self, builder):
+        response = json.dumps(
+            {
+                "files": [
+                    {
+                        "path": "src/calc.py",
+                        "action": "patch",
+                        "patches": [
+                            {"search": "return a - b", "replace": "return a + b"},
+                        ],
+                    },
+                    {
+                        "path": "src/new.py",
+                        "action": "create",
+                        "content": "new file content",
+                    },
+                ],
+                "tests": [],
+                "spec_changes": [],
+                "commit_message": "Fix subtraction bug",
+                "notes": "Changed minus to plus",
+            }
+        )
+        metrics = AgentMetrics(agent_type="builder", model="test")
+
+        result = builder._parse_step_response("step-1", response, metrics)
+
+        assert result.success is True
+        assert len(result.file_changes) == 2
+
+        # Patch file change
+        patch_change = result.file_changes[0]
+        assert patch_change.action == "patch"
+        assert patch_change.patches == [{"search": "return a - b", "replace": "return a + b"}]
+        assert patch_change.content is None
+
+        # Create file change
+        create_change = result.file_changes[1]
+        assert create_change.action == "create"
+        assert create_change.content == "new file content"
+
+        # Patch action classified as modified
+        assert "src/calc.py" in result.output.files_modified
+        assert "src/new.py" in result.output.files_created
+
     def test_parse_step_response_invalid_json_recovery(self, builder):
         # Truncated/invalid JSON that should trigger recovery
         response = '{"files": [{"path": "src/main.py", "action": "create", "content": "code"}], "commit_message": "test"'
@@ -611,6 +656,58 @@ class TestBuilderAgentChunkedResult:
         assert result.error == "No files generated"
 
 
+class TestApplyPatches:
+    """Tests for _apply_patches static method."""
+
+    def test_single_patch(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f = Path(tmpdir) / "test.py"
+            f.write_text("def hello():\n    return 'world'\n")
+            result = BuilderAgent._apply_patches(f, [
+                {"search": "return 'world'", "replace": "return 'universe'"},
+            ])
+            assert "return 'universe'" in result
+            assert "return 'world'" not in result
+
+    def test_multiple_patches(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f = Path(tmpdir) / "test.py"
+            f.write_text("a = 1\nb = 2\nc = 3\n")
+            result = BuilderAgent._apply_patches(f, [
+                {"search": "a = 1", "replace": "a = 10"},
+                {"search": "c = 3", "replace": "c = 30"},
+            ])
+            assert result == "a = 10\nb = 2\nc = 30\n"
+
+    def test_empty_search_skipped(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f = Path(tmpdir) / "test.py"
+            f.write_text("original\n")
+            result = BuilderAgent._apply_patches(f, [
+                {"search": "", "replace": "ignored"},
+            ])
+            assert result == "original\n"
+
+    def test_search_not_found_raises(self):
+        from quacking.agents.base import AgentError
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f = Path(tmpdir) / "test.py"
+            f.write_text("original content\n")
+            with pytest.raises(AgentError, match="not found"):
+                BuilderAgent._apply_patches(f, [
+                    {"search": "nonexistent text", "replace": "new"},
+                ])
+
+    def test_replaces_only_first_occurrence(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            f = Path(tmpdir) / "test.py"
+            f.write_text("x = 1\nx = 1\n")
+            result = BuilderAgent._apply_patches(f, [
+                {"search": "x = 1", "replace": "x = 2"},
+            ])
+            assert result == "x = 2\nx = 1\n"
+
+
 class TestBuilderAgentFileChanges:
     """Tests for applying file changes."""
 
@@ -687,6 +784,65 @@ class TestBuilderAgentFileChanges:
             modified = builder.apply_file_changes(changes, project_path)
 
             assert (project_path / "deep/nested/dir/file.py").exists()
+
+    def test_apply_file_changes_patch_action(self, builder):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project_path = Path(tmpdir)
+            (project_path / "src").mkdir()
+            (project_path / "src" / "calc.py").write_text(
+                "def add(a, b):\n    return a - b\n"
+            )
+
+            changes = [
+                FileChange(
+                    path="src/calc.py",
+                    action="patch",
+                    patches=[{"search": "return a - b", "replace": "return a + b"}],
+                ),
+            ]
+
+            modified = builder.apply_file_changes(changes, project_path)
+            assert len(modified) == 1
+            assert (project_path / "src" / "calc.py").read_text() == (
+                "def add(a, b):\n    return a + b\n"
+            )
+
+    def test_apply_file_changes_patch_fallback_to_content(self, builder):
+        """When patch fails, falls back to full content if available."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project_path = Path(tmpdir)
+            (project_path / "file.py").write_text("original\n")
+
+            changes = [
+                FileChange(
+                    path="file.py",
+                    action="patch",
+                    patches=[{"search": "nonexistent", "replace": "x"}],
+                    content="fallback content\n",
+                ),
+            ]
+
+            modified = builder.apply_file_changes(changes, project_path)
+            assert len(modified) == 1
+            assert (project_path / "file.py").read_text() == "fallback content\n"
+
+    def test_apply_file_changes_patch_no_fallback(self, builder):
+        """When patch fails and no content fallback, file is unchanged."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project_path = Path(tmpdir)
+            (project_path / "file.py").write_text("original\n")
+
+            changes = [
+                FileChange(
+                    path="file.py",
+                    action="patch",
+                    patches=[{"search": "nonexistent", "replace": "x"}],
+                ),
+            ]
+
+            modified = builder.apply_file_changes(changes, project_path)
+            assert len(modified) == 0
+            assert (project_path / "file.py").read_text() == "original\n"
 
 
 class TestBuilderAgentExecution:
