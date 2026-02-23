@@ -43,6 +43,7 @@ class PlanningResult:
     builder_spec: str
     metrics: AgentMetrics
     suggested_formula: str | None = None  # Formula that was auto-suggested
+    decomposition_data: dict | None = None  # Raw decomposition data from planning output
 
 
 @dataclass
@@ -372,7 +373,7 @@ Respond with a JSON object containing:
    - `steps`: Array of step objects with step_id, component, description, requirements, dependencies, estimated_loc, estimated_hours
 
 2. `ci_config`: Object with:
-   - `pre_commit_hooks`: Array of hook configs (name, command, blocking, timeout)
+   - `pre_commit_hooks`: Array of hook configs (name, command, blocking, timeout). Include at least one blocking syntax/type-check hook appropriate for the project's language (e.g., `ruff check .` for Python, `eslint .` for JavaScript/TypeScript, `cargo clippy` for Rust). These hooks run BEFORE committing to catch obvious errors cheaply.
    - `post_commit_runners`: Array of runner configs (name, command, blocking, timeout, produces_coverage)
    - `coverage_requirements`: Object with minimum_overall, minimum_new_code, fail_on_decrease
 
@@ -381,6 +382,22 @@ Respond with a JSON object containing:
    - Remove ~20% of edge cases that test for "gotchas"
    - Reorganize by component
    - Add navigation aids between related requirements
+
+4. `decomposition` (optional): If the project has 12+ steps AND 3+ independent modules/packages, include a decomposition plan:
+   - `sub_projects`: Array of sub-project objects:
+     - `name`: Short identifier (e.g., "auth", "api", "core")
+     - `steps`: Array of step_ids belonging to this sub-project
+     - `file_namespace`: File path prefix (e.g., "src/auth/")
+     - `shared_interfaces`: Array of interface contracts between sub-projects:
+       - `module`: Module path (e.g., "auth.models")
+       - `exports`: Array of exported names (e.g., ["User", "Session"])
+       - `types`: Array of type definitions (e.g., ["UserID = str"])
+       - `description`: What this interface provides
+     - `depends_on`: Array of other sub-project names this depends on
+   - `integration_tests`: Array of test file paths for cross-module validation
+   - `dependency_order`: Array of arrays of sub-project names — groups that can run in parallel
+
+   Only include decomposition when the project genuinely benefits from it. Keep tightly coupled code together (e.g., a model + its tests + its API endpoint = one sub-project). Do NOT decompose projects with fewer than 12 steps.
 
 Respond ONLY with the JSON object, no additional text."""
 
@@ -687,6 +704,7 @@ Respond with the same JSON format as before (build_plan, ci_config, builder_spec
             builder_spec=builder_spec,
             metrics=metrics,
             suggested_formula=suggested_formula,
+            decomposition_data=data.get("decomposition"),
         )
 
     def derive_builder_spec(

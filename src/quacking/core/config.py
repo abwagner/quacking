@@ -392,6 +392,10 @@ class QuackingConfig:
     # Context management
     context: ContextConfig = field(default_factory=ContextConfig)
 
+    # Decomposition
+    decomposition_enabled: bool = True
+    decomposition_threshold: int = 12  # Minimum steps before considering decomposition
+
     # Notifications
     notifications: NotificationConfig = field(default_factory=NotificationConfig)
 
