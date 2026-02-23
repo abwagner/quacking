@@ -844,3 +844,91 @@ class TestPromptCaching:
 
         # Assistant message should be unchanged
         assert formatted[1] == {"role": "assistant", "content": "I am an assistant response"}
+
+
+class TestCondenseLastExchange:
+    """Tests for condense_last_exchange method."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcretePersistentAgent(model="test-model")
+
+    def test_condense_user_message(self, agent):
+        """Test condensing the last user message."""
+        agent.messages = [
+            Message(role="user", content="Very long prompt with spec and CI output..."),
+            Message(role="assistant", content="JSON response with file changes"),
+        ]
+        agent.condense_last_exchange(user_summary="[CI Fix] step-01: Fix CI failures")
+
+        assert agent.messages[0].content == "[CI Fix] step-01: Fix CI failures"
+        assert agent.messages[1].content == "JSON response with file changes"
+
+    def test_condense_assistant_message(self, agent):
+        """Test condensing the last assistant message."""
+        agent.messages = [
+            Message(role="user", content="Generate file"),
+            Message(role="assistant", content="Very long file content response..."),
+        ]
+        agent.condense_last_exchange(assistant_summary="Generated counter.py (200 lines)")
+
+        assert agent.messages[0].content == "Generate file"
+        assert agent.messages[1].content == "Generated counter.py (200 lines)"
+
+    def test_condense_both(self, agent):
+        """Test condensing both user and assistant messages."""
+        agent.messages = [
+            Message(role="user", content="Long prompt"),
+            Message(role="assistant", content="Long response"),
+        ]
+        agent.condense_last_exchange(
+            user_summary="[Subtask sub-1] Generate file: counter.py",
+            assistant_summary="Generated counter.py",
+        )
+
+        assert agent.messages[0].content == "[Subtask sub-1] Generate file: counter.py"
+        assert agent.messages[1].content == "Generated counter.py"
+
+    def test_condense_none_leaves_unchanged(self, agent):
+        """Test that None arguments leave messages unchanged."""
+        agent.messages = [
+            Message(role="user", content="Original user"),
+            Message(role="assistant", content="Original assistant"),
+        ]
+        agent.condense_last_exchange()  # Both None
+
+        assert agent.messages[0].content == "Original user"
+        assert agent.messages[1].content == "Original assistant"
+
+    def test_condense_empty_history(self, agent):
+        """Test that condensing empty history is a no-op."""
+        agent.messages = []
+        agent.condense_last_exchange(user_summary="Summary")  # Should not raise
+
+        assert agent.messages == []
+
+    def test_condense_finds_last_user_in_multi_exchange(self, agent):
+        """Test that only the LAST user message is condensed."""
+        agent.messages = [
+            Message(role="user", content="First prompt"),
+            Message(role="assistant", content="First response"),
+            Message(role="user", content="Second prompt (long)"),
+            Message(role="assistant", content="Second response"),
+        ]
+        agent.condense_last_exchange(user_summary="Condensed")
+
+        assert agent.messages[0].content == "First prompt"  # Unchanged
+        assert agent.messages[2].content == "Condensed"  # Replaced
+
+    def test_condense_user_only_no_assistant(self, agent):
+        """Test condensing when only user message exists (mid-invoke)."""
+        agent.messages = [
+            Message(role="user", content="Long prompt"),
+        ]
+        agent.condense_last_exchange(
+            user_summary="Short summary",
+            assistant_summary="Should not crash",
+        )
+
+        assert agent.messages[0].content == "Short summary"

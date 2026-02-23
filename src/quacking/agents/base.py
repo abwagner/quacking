@@ -1192,6 +1192,41 @@ class Agent(ABC):
         """Reset the conversation history (for persistent agents)."""
         self.messages = []
 
+    def condense_last_exchange(
+        self,
+        user_summary: str | None = None,
+        assistant_summary: str | None = None,
+    ) -> None:
+        """Replace the last user/assistant exchange with compact summaries.
+
+        After an invoke() call, the full user prompt and assistant response
+        are stored in self.messages. For long prompts (CI output, full file
+        contents, spec text), the original content is no longer needed — only
+        a compact summary needs to persist for conversation continuity.
+
+        Args:
+            user_summary: If provided, replaces the last user message content.
+                         If None, user message is left unchanged.
+            assistant_summary: If provided, replaces the last assistant message
+                              content. If None, assistant message is left unchanged.
+        """
+        if not self.messages:
+            return
+
+        if user_summary is not None:
+            # Find the last user message
+            for i in range(len(self.messages) - 1, -1, -1):
+                if self.messages[i].role == "user":
+                    self.messages[i] = Message(role="user", content=user_summary)
+                    break
+
+        if assistant_summary is not None:
+            # Find the last assistant message
+            for i in range(len(self.messages) - 1, -1, -1):
+                if self.messages[i].role == "assistant":
+                    self.messages[i] = Message(role="assistant", content=assistant_summary)
+                    break
+
     def get_conversation_summary(self) -> str:
         """Get a summary of the conversation history."""
         lines = []

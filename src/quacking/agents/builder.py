@@ -317,6 +317,13 @@ When you receive feedback:
                         {"files": files, "sub_task": description},
                     )
                     response, m = await self.invoke(prompt)
+
+                    # Condense the prompt in history — full spec/file-description
+                    # text served its purpose for the API call
+                    self.condense_last_exchange(
+                        user_summary=f"[Subtask {sub_task_id}] Generate file: {file_info['path']}"
+                    )
+
                     metrics.input_tokens += m.input_tokens
                     metrics.output_tokens += m.output_tokens
                     metrics.duration_seconds += m.duration_seconds
@@ -546,6 +553,12 @@ When you receive feedback:
                     )
                     response, metrics = await self.invoke(prompt)
 
+                    # Condense the prompt in history — the full spec/file-description
+                    # text served its purpose for the API call but doesn't need to persist
+                    self.condense_last_exchange(
+                        user_summary=f"[Subtask {sub_task_id}] Generate file: {file_info['path']}"
+                    )
+
                     # Accumulate metrics
                     total_metrics.input_tokens += metrics.input_tokens
                     total_metrics.output_tokens += metrics.output_tokens
@@ -589,6 +602,20 @@ When you receive feedback:
             input_tokens=metrics.input_tokens,
             output_tokens=metrics.output_tokens,
         )
+
+        # Condense the prompt in history — for CI fix retries, the full CI
+        # output and file contents don't need to persist in conversation
+        if context.ci_feedback:
+            self.condense_last_exchange(
+                user_summary=(
+                    f"[CI Fix] {step.step_id}: Fix CI failures "
+                    f"({len(context.ci_feedback)} chars of CI output provided)"
+                )
+            )
+        else:
+            self.condense_last_exchange(
+                user_summary=f"[Build] {step.step_id}: {step.description[:100]}"
+            )
 
         result = self._parse_step_response(step.step_id, response, metrics)
         return result
