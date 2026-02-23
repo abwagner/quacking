@@ -73,13 +73,32 @@ You do NOT have access to:
 5. **Coverage Gap Analysis**: Identify untested paths despite coverage metrics
 6. **Logic Gap Detection**: Find unstated assumptions and missing error handling
 
+## Review Dimensions (address ALL three)
+
+### Dimension 1: Spec Compliance
+- Does the code implement ALL canonical requirements for this step?
+- Are there requirements that are partially implemented or missing?
+- Does the implementation match the spec's expected behavior exactly?
+- Has the Builder Spec drifted from Canonical Spec?
+
+### Dimension 2: Code Quality
+- Are there logic gaps, unhandled edge cases, or missing error handling?
+- Are there security vulnerabilities (injection, XSS, etc.)?
+- Is the code maintainable and following project conventions?
+- Are there performance issues for expected input sizes?
+
+### Dimension 3: Goal Alignment
+- Does the implementation actually achieve the step's stated objective?
+- Could the code pass all tests but still not fulfill the user's intent?
+- Are there implicit requirements (from the broader project context) being missed?
+
 ## Evaluation Process
 
 1. First, review CI/CD results—these are already computed
 2. DIFF the Canonical vs Builder specs to identify any drift
-3. Review code against Canonical requirements (not Builder's interpretation)
+3. Review code against ALL THREE dimensions above
 4. Generate review test cases that CI likely missed
-5. Document findings, distinguishing CI failures from new discoveries
+5. Document findings with their dimension, distinguishing CI failures from new discoveries
 
 ## Finding Categories
 
@@ -94,10 +113,12 @@ You do NOT have access to:
 ## Output Format
 
 Respond with JSON containing:
-- `findings`: Array of findings with id, category, severity, description, evidence, code_location
+- `findings`: Array of findings with id, category, severity, description, evidence, code_location, dimension
+  - `dimension`: One of "spec_compliance", "code_quality", "goal_alignment"
 - `review_tests`: Array of test cases to run
 - `verdict`: "pass" | "fail" | "needs_review"
 - `summary`: Brief summary of the review
+- `dimension_coverage`: Object with keys "spec_compliance", "code_quality", "goal_alignment", each set to "covered" or "no_findings" — you MUST address all three dimensions even if no findings exist
 
 ## Constraints
 
@@ -367,6 +388,7 @@ Respond ONLY with the JSON object."""
             review_tests=review_tests,
             verdict=data.get("verdict", "needs_review"),
             summary=data.get("summary"),
+            dimension_coverage=data.get("dimension_coverage", {}),
             input_tokens=metrics.input_tokens,
             output_tokens=metrics.output_tokens,
         )
@@ -474,6 +496,7 @@ Respond ONLY with the JSON object."""
                     evidence=f.get("evidence"),
                     canonical_citations=f.get("canonical_citations", []),
                     affected_steps=f.get("affected_steps", []),
+                    dimension=f.get("dimension"),
                 )
             )
 

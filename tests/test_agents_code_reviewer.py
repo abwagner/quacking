@@ -56,6 +56,17 @@ class TestCodeReviewerAgent:
         assert "Canonical Specification" in prompt
         assert "review" in prompt.lower()
 
+    def test_system_prompt_includes_review_dimensions(self, agent):
+        prompt = agent._default_system_prompt()
+        assert "Spec Compliance" in prompt
+        assert "Code Quality" in prompt
+        assert "Goal Alignment" in prompt
+        assert "dimension" in prompt.lower()
+
+    def test_system_prompt_requires_dimension_coverage(self, agent):
+        prompt = agent._default_system_prompt()
+        assert "dimension_coverage" in prompt
+
 
 class TestCodeReviewerPromptBuilding:
     """Tests for prompt building methods."""
@@ -260,6 +271,39 @@ class TestCodeReviewerFindingsParsing:
             # Should not raise and should parse correctly
             assert len(findings) == 1
 
+    def test_parse_findings_with_dimension(self, agent):
+        """Test that dimension field is parsed from findings."""
+        findings_data = [
+            {
+                "description": "Missing validation",
+                "category": "spec_violation",
+                "severity": "high",
+                "dimension": "spec_compliance",
+            },
+            {
+                "description": "Unhandled edge case",
+                "category": "edge_case",
+                "severity": "medium",
+                "dimension": "code_quality",
+            },
+            {
+                "description": "Doesn't match user intent",
+                "category": "logic_gap",
+                "severity": "medium",
+                "dimension": "goal_alignment",
+            },
+        ]
+        findings = agent._parse_findings("step-1", "abc123", findings_data)
+        assert findings[0].dimension == "spec_compliance"
+        assert findings[1].dimension == "code_quality"
+        assert findings[2].dimension == "goal_alignment"
+
+    def test_parse_findings_dimension_defaults_to_none(self, agent):
+        """Test that dimension defaults to None for backward compat."""
+        findings_data = [{"description": "Old-style finding"}]
+        findings = agent._parse_findings("step-1", "abc123", findings_data)
+        assert findings[0].dimension is None
+
 
 class TestCodeReviewerTestParsing:
     """Tests for review test parsing."""
@@ -411,6 +455,41 @@ class TestCodeReviewerEvaluation:
 
         with pytest.raises(AgentError, match="Failed to parse"):
             await agent.evaluate(context)
+
+    @pytest.mark.asyncio
+    async def test_evaluate_with_dimension_coverage(self, agent, context):
+        """Test that dimension_coverage is parsed from review output."""
+        mock_response = json.dumps(
+            {
+                "findings": [
+                    {
+                        "id": "F-001",
+                        "category": "spec_violation",
+                        "severity": "high",
+                        "description": "Missing requirement",
+                        "dimension": "spec_compliance",
+                    }
+                ],
+                "review_tests": [],
+                "verdict": "fail",
+                "summary": "Spec compliance issue",
+                "dimension_coverage": {
+                    "spec_compliance": "covered",
+                    "code_quality": "no_findings",
+                    "goal_alignment": "covered",
+                },
+            }
+        )
+        agent.invoke = AsyncMock(
+            return_value=(mock_response, AgentMetrics(agent_type="code_reviewer", model="test"))
+        )
+
+        result = await agent.evaluate(context)
+
+        assert result.output.dimension_coverage["spec_compliance"] == "covered"
+        assert result.output.dimension_coverage["code_quality"] == "no_findings"
+        assert result.output.dimension_coverage["goal_alignment"] == "covered"
+        assert result.output.findings[0].dimension == "spec_compliance"
 
 
 class TestCodeReviewerBatchEvaluation:

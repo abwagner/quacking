@@ -490,6 +490,9 @@ class Finding:
     # For cross-step findings
     affected_steps: list[str] = field(default_factory=list)
 
+    # Review dimension (spec_compliance, code_quality, goal_alignment)
+    dimension: str | None = None
+
 
 @dataclass
 class ReviewTestCase:
@@ -568,6 +571,9 @@ class CodeReviewerOutput:
 
     # For batched reviews
     cross_step_findings: list[Finding] = field(default_factory=list)
+
+    # Review dimension coverage tracking
+    dimension_coverage: dict[str, str] = field(default_factory=dict)
 
     # Token tracking
     input_tokens: int = 0
