@@ -842,6 +842,12 @@ class VDDOrchestrator:
             self.context_mgr.get_builder_spec_snapshot(),
         )
 
+        # Embed builder spec into system prompt for prompt caching
+        # This pushes the system prompt above the 2048-token minimum,
+        # enabling cache hits across all invocations within a step.
+        builder_spec = self.context_mgr.get_builder_spec_snapshot()
+        self.builder_agent.set_spec_in_system_prompt(builder_spec)
+
         # Get context (includes CI failure output if this is a retry)
         broken_files = None
         existing_files = None

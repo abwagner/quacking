@@ -566,7 +566,7 @@ class Agent(ABC):
                 self.total_cache_read_tokens += cache_read_tokens
                 self.invocation_count += 1
 
-                # Log cache stats if there was cache activity
+                # Log cache stats
                 if cache_creation_tokens > 0 or cache_read_tokens > 0:
                     logger.info(
                         "prompt_cache_stats",
@@ -574,6 +574,19 @@ class Agent(ABC):
                         cache_write=cache_creation_tokens,
                         cache_read=cache_read_tokens,
                         input_tokens=input_tokens,
+                        step_id=self._current_step_id,
+                    )
+                elif self.use_prompt_caching and self.invocation_count > 1:
+                    # Warn on second+ invocation if no cache activity at all
+                    sys_tokens = len(self.system_prompt.split()) * 1.3  # rough estimate
+                    logger.warning(
+                        "prompt_cache_miss",
+                        agent_type=self.agent_type,
+                        invocation=self.invocation_count,
+                        system_prompt_est_tokens=int(sys_tokens),
+                        hint="system prompt may be below 2048-token minimum"
+                        if sys_tokens < 2048
+                        else "check if prefix changed between calls",
                         step_id=self._current_step_id,
                     )
 

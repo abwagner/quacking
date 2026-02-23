@@ -87,6 +87,24 @@ class BuilderAgent(PersistentAgent):
     def agent_type(self) -> str:
         return "builder"
 
+    def set_spec_in_system_prompt(self, spec: str) -> None:
+        """Embed the builder specification into the system prompt.
+
+        This pushes the system prompt above Anthropic's minimum cacheable
+        size (2048 tokens for Opus, 1024 for others), enabling prompt caching
+        across all invocations within a step.
+
+        Call this before each step execution when the spec is available.
+        """
+        base = self._default_system_prompt()
+        self.system_prompt = (
+            f"{base}\n\n"
+            "## Builder Specification\n\n"
+            "The following is your authoritative Builder Specification. "
+            "Use it to understand the requirements for each step.\n\n"
+            f"{spec}"
+        )
+
     def _default_system_prompt(self) -> str:
         return """You are the Builder Agent in a Verification-Driven Development system. Your role is to implement features step by step according to the specification.
 
@@ -650,9 +668,13 @@ When you receive feedback:
         Instead of asking the builder to 'implement this step completely',
         shows the builder its own previous code and the CI failures, and
         asks for minimal targeted fixes to only the files that need changes.
+
+        Stable content (spec, existing files) is placed BEFORE volatile content
+        (CI output) to maximize prompt cache prefix hits across retries.
         """
         step = context.current_step
 
+        # Stable content first (maximizes cache prefix hits between retries)
         prompt_parts = [
             f"# Fix CI Failures: {step.step_id}",
             "",
@@ -660,12 +682,8 @@ When you receive feedback:
             f"Step: {step.description}",
             f"Requirements: {', '.join(step.requirements)}",
             "",
-            "## CI Failure Output",
-            "Your previous implementation failed CI. Here is the output:",
-            "",
-            "```",
-            context.ci_feedback,
-            "```",
+            "## Specification",
+            self._extract_relevant_spec(context.specification, step.requirements),
             "",
             "## Current Project Source",
             "Below are the current source files in the project, including files",
@@ -712,11 +730,15 @@ When you receive feedback:
                         ]
                     )
 
-        # Add relevant spec section
+        # Volatile content last (changes between retries)
         prompt_parts.extend(
             [
-                "## Specification",
-                self._extract_relevant_spec(context.specification, step.requirements),
+                "## CI Failure Output",
+                "Your previous implementation failed CI. Here is the output:",
+                "",
+                "```",
+                context.ci_feedback,
+                "```",
                 "",
             ]
         )

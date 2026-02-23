@@ -203,6 +203,20 @@ class TestBuilderAgent:
         assert "Verification-Driven Development" in prompt
         assert "Builder Specification" in prompt
 
+    def test_set_spec_in_system_prompt(self, builder):
+        spec = "REQ-001: Users can login\nREQ-002: Users can logout\n" * 50
+        builder.set_spec_in_system_prompt(spec)
+        assert "Builder Specification" in builder.system_prompt
+        assert "REQ-001" in builder.system_prompt
+        assert "Builder Agent" in builder.system_prompt  # Base prompt still there
+        # Should be substantially larger than default
+        assert len(builder.system_prompt) > 2000
+
+    def test_set_spec_in_system_prompt_preserves_base(self, builder):
+        base = builder._default_system_prompt()
+        builder.set_spec_in_system_prompt("small spec")
+        assert builder.system_prompt.startswith(base)
+
 
 class TestBuilderAgentPromptBuilding:
     """Tests for prompt building methods."""
@@ -294,6 +308,22 @@ class TestBuilderAgentPromptBuilding:
         assert "FAILED tests/test_auth.py" in prompt
         # Still uses full implementation instructions
         assert "Implement this step completely" in prompt
+
+    def test_build_ci_fix_prompt_stable_before_volatile(self, builder, context):
+        """Stable content (spec, files) should appear before volatile CI output."""
+        context.ci_feedback = "FAILED tests/test_auth.py::test_login - AssertionError"
+        context.existing_file_contents = {
+            "auth/login.py": "def login():\n    pass\n",
+        }
+        prompt = builder._build_step_prompt(context)
+
+        spec_pos = prompt.index("Specification")
+        source_pos = prompt.index("Current Project Source")
+        ci_pos = prompt.index("CI Failure Output")
+        instructions_pos = prompt.index("Instructions")
+
+        # Stable content first, then CI output, then instructions
+        assert spec_pos < source_pos < ci_pos < instructions_pos
 
     def test_build_ci_fix_prompt_includes_broken_files(self, builder, context):
         """Fix mode includes broken_file_contents not already in existing_file_contents."""
