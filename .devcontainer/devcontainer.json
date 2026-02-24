@@ -7,11 +7,10 @@
     "remoteUser": "vscode",
     "containerUser": "vscode",
     "mounts": [
-      "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
     ],
     "containerEnv": {
       "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
-      "ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}"
+      "CLAUDE_CODE_OAUTH_TOKEN": "${localEnv:CLAUDE_CODE_OAUTH_TOKEN}"
     },
     "postCreateCommand": "cd /workspaces/quacking && pip install -e '.[dev]'",
     "customizations": {

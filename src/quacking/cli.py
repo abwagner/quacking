@@ -177,8 +177,18 @@ timeout_seconds = 300
 @click.option("--spec", "-s", type=click.Path(exists=True), help="Path to canonical specification")
 @click.option("--resume", "-r", is_flag=True, help="Resume from last checkpoint")
 @click.option("--dry-run", is_flag=True, help="Plan only, don't execute")
+@click.option(
+    "--cc-builder/--no-cc-builder",
+    default=None,
+    help="Use Claude Agent SDK builder (opt-in)",
+)
+@click.option(
+    "--cc-sdk-transport/--no-cc-sdk-transport",
+    default=None,
+    help="Route all agent API calls through CC SDK (free with Max subscription)",
+)
 @click.pass_context
-def run(ctx: click.Context, spec: str | None, resume: bool, dry_run: bool) -> None:
+def run(ctx: click.Context, spec: str | None, resume: bool, dry_run: bool, cc_builder: bool | None, cc_sdk_transport: bool | None) -> None:
     """
     Run the VDD orchestration process.
 
@@ -194,6 +204,12 @@ def run(ctx: click.Context, spec: str | None, resume: bool, dry_run: bool) -> No
         console.print(f"[red]Error loading config:[/red] {e}")
         console.print("Run 'quacking init' to create a new project")
         sys.exit(1)
+
+    # Apply CLI overrides
+    if cc_builder is not None:
+        config.cc_builder.enabled = cc_builder
+    if cc_sdk_transport is not None:
+        config.cc_sdk_transport = cc_sdk_transport
 
     # Check for API key
     if not config.anthropic_api_key:

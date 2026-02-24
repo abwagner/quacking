@@ -932,3 +932,292 @@ class TestCondenseLastExchange:
         )
 
         assert agent.messages[0].content == "Short summary"
+
+
+class TestCCSDKTransport:
+    """Tests for CC SDK transport adapter."""
+
+    @pytest.fixture
+    def agent(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(
+                model="claude-opus-4-6",
+                use_cc_sdk_transport=True,
+            )
+
+    @pytest.fixture
+    def agent_no_sdk(self):
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            yield ConcreteTestAgent(
+                model="claude-opus-4-6",
+                use_cc_sdk_transport=False,
+            )
+
+    def test_sdk_transport_flag_set(self, agent):
+        """Test that use_cc_sdk_transport flag is set."""
+        assert agent._use_cc_sdk_transport is True
+
+    def test_sdk_transport_flag_default_false(self):
+        """Test that use_cc_sdk_transport defaults to False."""
+        with patch("quacking.agents.base.anthropic.AsyncAnthropic"):
+            agent = ConcreteTestAgent(model="test-model")
+        assert agent._use_cc_sdk_transport is False
+
+    @pytest.mark.asyncio
+    async def test_call_api_routes_to_sdk(self, agent):
+        """Test that _call_api routes to SDK when transport flag is set."""
+        mock_result = MagicMock()
+        mock_result.result = "SDK response"
+        mock_result.usage = {"input_tokens": 100, "output_tokens": 50}
+        mock_result.total_cost_usd = 0.0
+        mock_result.duration_ms = 1500
+        mock_result.is_error = False
+
+        async def mock_query(prompt, options):
+            yield mock_result
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = type(mock_result)
+        mock_sdk.ClaudeCodeOptions = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            result = await agent._call_api_via_cc_sdk(
+                [{"role": "user", "content": "Hello"}]
+            )
+
+        text, in_tokens, out_tokens, cache_create, cache_read = result
+        assert text == "SDK response"
+        assert in_tokens == 100
+        assert out_tokens == 50
+        assert cache_create == 0
+        assert cache_read == 0
+
+    @pytest.mark.asyncio
+    async def test_call_api_does_not_route_to_sdk_when_disabled(self, agent_no_sdk):
+        """Test that _call_api uses direct API when transport flag is off."""
+        mock_stream = AsyncMock()
+        mock_stream.text_stream = TestAgentAPICall._async_generator(["Hello"])
+        mock_final = MagicMock()
+        mock_final.usage.input_tokens = 10
+        mock_final.usage.output_tokens = 5
+        mock_final.usage.cache_creation_input_tokens = 0
+        mock_final.usage.cache_read_input_tokens = 0
+        mock_final.stop_reason = "end_turn"
+        mock_stream.get_final_message = AsyncMock(return_value=mock_final)
+
+        agent_no_sdk.client.messages.stream = MagicMock(return_value=mock_stream)
+        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
+        mock_stream.__aexit__ = AsyncMock(return_value=None)
+
+        result = await agent_no_sdk._call_api(
+            [{"role": "user", "content": "Hi"}]
+        )
+        text, in_tokens, out_tokens, _, _ = result
+        assert text == "Hello"
+        assert in_tokens == 10
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_conversation_history(self, agent):
+        """Test that conversation history is serialized into system prompt."""
+        messages = [
+            {"role": "user", "content": "First message"},
+            {"role": "assistant", "content": "First response"},
+            {"role": "user", "content": "Second message"},
+        ]
+
+        captured_options = {}
+
+        mock_result = MagicMock()
+        mock_result.result = "SDK response with history"
+        mock_result.usage = {"input_tokens": 200, "output_tokens": 80}
+        mock_result.total_cost_usd = 0.0
+        mock_result.duration_ms = 2000
+        mock_result.is_error = False
+
+        async def mock_query(prompt, options):
+            captured_options["prompt"] = prompt
+            captured_options["system_prompt"] = options.system_prompt
+            yield mock_result
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = type(mock_result)
+        mock_sdk.ClaudeCodeOptions = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            await agent._call_api_via_cc_sdk(messages)
+
+        # The prompt should be the last user message
+        assert captured_options["prompt"] == "Second message"
+        # System prompt should contain conversation history
+        assert "Conversation History" in captured_options["system_prompt"]
+        assert "First message" in captured_options["system_prompt"]
+        assert "First response" in captured_options["system_prompt"]
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_single_message_no_history(self, agent):
+        """Test that single message doesn't add history section."""
+        messages = [{"role": "user", "content": "Just one message"}]
+
+        captured_options = {}
+
+        mock_result = MagicMock()
+        mock_result.result = "Response"
+        mock_result.usage = {"input_tokens": 50, "output_tokens": 20}
+        mock_result.total_cost_usd = 0.0
+        mock_result.duration_ms = 1000
+        mock_result.is_error = False
+
+        async def mock_query(prompt, options):
+            captured_options["system_prompt"] = options.system_prompt
+            captured_options["prompt"] = prompt
+            yield mock_result
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = type(mock_result)
+        mock_sdk.ClaudeCodeOptions = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            await agent._call_api_via_cc_sdk(messages)
+
+        assert "Conversation History" not in captured_options["system_prompt"]
+        assert captured_options["prompt"] == "Just one message"
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_updates_metrics(self, agent):
+        """Test that SDK transport updates token totals and invocation count."""
+        mock_result = MagicMock()
+        mock_result.result = "Response"
+        mock_result.usage = {"input_tokens": 150, "output_tokens": 75}
+        mock_result.total_cost_usd = 0.01
+        mock_result.duration_ms = 3000
+        mock_result.is_error = False
+
+        async def mock_query(prompt, options):
+            yield mock_result
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = type(mock_result)
+        mock_sdk.ClaudeCodeOptions = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            await agent._call_api_via_cc_sdk(
+                [{"role": "user", "content": "Test"}]
+            )
+
+        assert agent.total_input_tokens == 150
+        assert agent.total_output_tokens == 75
+        assert agent.invocation_count == 1
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_no_result_raises(self, agent):
+        """Test that missing ResultMessage raises AgentError."""
+        mock_msg = MagicMock()
+
+        async def mock_query(prompt, options):
+            yield mock_msg
+
+        # Use a sentinel class for ResultMessage that mock_msg is NOT an instance of
+        class FakeResultMessage:
+            pass
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = FakeResultMessage
+        mock_sdk.ClaudeCodeOptions = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            with pytest.raises(AgentError, match="CC SDK session ended without"):
+                await agent._call_api_via_cc_sdk(
+                    [{"role": "user", "content": "Test"}]
+                )
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_options(self, agent):
+        """Test that SDK options are correctly configured."""
+        captured_options = {}
+
+        mock_result = MagicMock()
+        mock_result.result = "OK"
+        mock_result.usage = {"input_tokens": 10, "output_tokens": 5}
+        mock_result.total_cost_usd = 0.0
+        mock_result.duration_ms = 500
+        mock_result.is_error = False
+
+        async def mock_query(prompt, options):
+            captured_options["options"] = options
+            yield mock_result
+
+        # Capture ClaudeCodeOptions kwargs
+        captured_sdk_kwargs = {}
+
+        def mock_options_factory(**kw):
+            captured_sdk_kwargs.update(kw)
+            return MagicMock(**kw)
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = type(mock_result)
+        mock_sdk.ClaudeCodeOptions = mock_options_factory
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            await agent._call_api_via_cc_sdk(
+                [{"role": "user", "content": "Hi"}]
+            )
+
+        assert captured_sdk_kwargs["max_turns"] == 1
+        assert captured_sdk_kwargs["model"] == "claude-opus-4-6"
+        assert captured_sdk_kwargs["permission_mode"] == "bypassPermissions"
+        assert captured_sdk_kwargs["allowed_tools"] == []
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_routing_in_call_api(self, agent):
+        """Test that _call_api correctly routes to SDK when flag is set."""
+        agent._call_api_via_cc_sdk = AsyncMock(
+            return_value=("SDK result", 100, 50, 0, 0)
+        )
+
+        result = await agent._call_api(
+            [{"role": "user", "content": "Test"}]
+        )
+
+        agent._call_api_via_cc_sdk.assert_called_once()
+        assert result[0] == "SDK result"
+
+    @pytest.mark.asyncio
+    async def test_sdk_transport_list_content_handling(self, agent):
+        """Test that list-format content in messages is handled correctly."""
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Content in list format"}
+                ],
+            }
+        ]
+
+        captured_prompt = {}
+
+        mock_result = MagicMock()
+        mock_result.result = "Response"
+        mock_result.usage = {"input_tokens": 50, "output_tokens": 20}
+        mock_result.total_cost_usd = 0.0
+        mock_result.duration_ms = 500
+        mock_result.is_error = False
+
+        async def mock_query(prompt, options):
+            captured_prompt["prompt"] = prompt
+            yield mock_result
+
+        mock_sdk = MagicMock()
+        mock_sdk.query = mock_query
+        mock_sdk.ResultMessage = type(mock_result)
+        mock_sdk.ClaudeCodeOptions = MagicMock(side_effect=lambda **kw: MagicMock(**kw))
+
+        with patch.dict("sys.modules", {"claude_code_sdk": mock_sdk}):
+            await agent._call_api_via_cc_sdk(messages)
+
+        assert captured_prompt["prompt"] == "Content in list format"

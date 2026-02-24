@@ -212,6 +212,35 @@ class BuilderAgentConfig:
 
 
 @dataclass
+class CCBuilderConfig:
+    """Configuration for Claude Code (Agent SDK) builder backend.
+
+    When enabled, the builder uses Claude Agent SDK's query() function
+    instead of direct Anthropic API calls. The CC builder reads, writes,
+    edits, and tests files directly using Claude Code's native tools.
+
+    Authentication modes:
+    - use_api_key_auth=False (default): Strips ANTHROPIC_API_KEY so the SDK
+      subprocess falls back to OAuth/subscription auth (e.g., Claude Max plan).
+    - use_api_key_auth=True: Passes ANTHROPIC_API_KEY to the SDK subprocess
+      for per-token API billing. Required in environments without OAuth login.
+    """
+
+    enabled: bool = True
+    use_api_key_auth: bool = False
+    max_turns_per_step: int = 50
+    max_budget_per_step_usd: float = 5.0
+    allowed_tools: list[str] = field(
+        default_factory=lambda: ["Read", "Write", "Edit", "Bash", "Glob", "Grep"]
+    )
+    allow_builder_testing: bool = True
+    fallback_to_standard: bool = True
+    sandbox_deny_paths: list[str] = field(
+        default_factory=lambda: ["canonical_spec.md", "canonical-spec.md", ".quacking/"]
+    )
+
+
+@dataclass
 class ReviewerConfig:
     """Configuration for Reviewer Agents."""
 
@@ -402,6 +431,13 @@ class QuackingConfig:
     # API settings
     anthropic_api_key: str = field(default_factory=str)
     use_batch_api: bool = False  # Set True for Anthropic's Batch API (50% cost savings, async)
+
+    # Claude Code builder (opt-in)
+    cc_builder: CCBuilderConfig = field(default_factory=CCBuilderConfig)
+
+    # CC SDK transport: routes all agent API calls through Claude Code SDK
+    # instead of direct Anthropic API (free with Max subscription)
+    cc_sdk_transport: bool = False
 
     def __post_init__(self) -> None:
         """Load API key after initialization."""
@@ -595,6 +631,31 @@ class QuackingConfig:
                 variables=f.get("variables", {}),
             )
 
+        # CC SDK transport configuration
+        if "cc_sdk" in data:
+            cc_sdk = data["cc_sdk"]
+            config.cc_sdk_transport = cc_sdk.get("transport", config.cc_sdk_transport)
+
+        # CC Builder configuration
+        if "cc_builder" in data:
+            cc = data["cc_builder"]
+            config.cc_builder = CCBuilderConfig(
+                enabled=cc.get("enabled", True),
+                use_api_key_auth=cc.get("use_api_key_auth", False),
+                max_turns_per_step=cc.get("max_turns_per_step", 50),
+                max_budget_per_step_usd=cc.get("max_budget_per_step_usd", 5.0),
+                allowed_tools=cc.get(
+                    "allowed_tools",
+                    ["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
+                ),
+                allow_builder_testing=cc.get("allow_builder_testing", True),
+                fallback_to_standard=cc.get("fallback_to_standard", True),
+                sandbox_deny_paths=cc.get(
+                    "sandbox_deny_paths",
+                    ["canonical_spec.md", "canonical-spec.md", ".quacking/"],
+                ),
+            )
+
         return config
 
     @classmethod
@@ -628,6 +689,24 @@ class QuackingConfig:
             os.environ.get("QUACKING_USE_BATCH_API") or os.environ.get("FEUD_USE_BATCH_API")
         ):
             config.use_batch_api = batch_api.lower() in ("true", "1", "yes")
+
+        # CC SDK transport mode
+        if cc_sdk_env := os.environ.get("QUACKING_CC_SDK_TRANSPORT"):
+            config.cc_sdk_transport = cc_sdk_env.lower() in ("true", "1", "yes")
+
+        # CC Builder mode
+        if cc_builder_env := os.environ.get("QUACKING_CC_BUILDER"):
+            if cc_builder_env.lower() in ("1", "true", "yes"):
+                config.cc_builder.enabled = True
+            elif cc_builder_env.lower() in ("0", "false", "no"):
+                config.cc_builder.enabled = False
+
+        # CC Builder API key auth mode
+        if cc_api_key_auth := os.environ.get("QUACKING_CC_BUILDER_API_KEY_AUTH"):
+            if cc_api_key_auth.lower() in ("1", "true", "yes"):
+                config.cc_builder.use_api_key_auth = True
+            elif cc_api_key_auth.lower() in ("0", "false", "no"):
+                config.cc_builder.use_api_key_auth = False
 
         return config
 

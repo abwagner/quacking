@@ -158,8 +158,11 @@ Respond with JSON containing:
         """
         Evaluate multiple code implementations in a single call.
 
-        This is more cost-efficient when reviewing multiple steps that
-        share the same canonical specification.
+        When CC SDK transport is active, runs reviews in parallel via
+        asyncio.gather() (each review is a separate SDK session — free
+        with Max subscription, so no cost batching needed).
+
+        Otherwise, batches into a single API call for cost efficiency.
 
         Args:
             contexts: List of contexts for each step
@@ -167,6 +170,8 @@ Respond with JSON containing:
         Returns:
             Dict mapping step_id to CodeReviewResult
         """
+        import asyncio
+
         if not contexts:
             return {}
 
@@ -174,6 +179,10 @@ Respond with JSON containing:
             # No batching needed
             result = await self.evaluate(contexts[0])
             return {contexts[0].step_id: result}
+
+        # With CC SDK transport, run reviews in parallel (each is a free session)
+        if self._use_cc_sdk_transport:
+            return await self._evaluate_batch_parallel(contexts)
 
         prompt = self._build_batch_prompt(contexts)
         response, metrics = await self.invoke(prompt)
@@ -183,6 +192,30 @@ Respond with JSON containing:
             return self._parse_batch_result(contexts, data, metrics)
         except Exception as e:
             raise AgentError(f"Failed to parse batch review: {e}")
+
+    async def _evaluate_batch_parallel(
+        self,
+        contexts: list[CodeReviewerContext],
+    ) -> dict[str, CodeReviewResult]:
+        """Run batch reviews as parallel SDK sessions."""
+        import asyncio
+
+        async def _eval_single(ctx: CodeReviewerContext) -> tuple[str, CodeReviewResult]:
+            # Each parallel review gets a fresh ephemeral agent state
+            result = await self.evaluate(ctx)
+            return ctx.step_id, result
+
+        tasks = [_eval_single(ctx) for ctx in contexts]
+        results_list = await asyncio.gather(*tasks, return_exceptions=True)
+
+        results: dict[str, CodeReviewResult] = {}
+        for item in results_list:
+            if isinstance(item, Exception):
+                raise AgentError(f"Parallel review failed: {item}")
+            step_id, result = item
+            results[step_id] = result
+
+        return results
 
     def _build_review_prompt(self, context: CodeReviewerContext) -> str:
         """Build the review prompt for a single step."""

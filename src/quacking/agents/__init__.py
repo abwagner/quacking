@@ -11,6 +11,7 @@ This module contains the agent base classes and implementations for:
 
 from quacking.agents.base import Agent, AgentError
 from quacking.agents.builder import BuilderAgent
+from quacking.agents.cc_builder import CCBuilderAgent
 from quacking.agents.code_reviewer import CodeReviewerAgent
 from quacking.agents.planning import PlanningAgent
 from quacking.agents.spec_manager import SpecManagerAgent
@@ -21,6 +22,7 @@ __all__ = [
     "AgentError",
     "PlanningAgent",
     "BuilderAgent",
+    "CCBuilderAgent",
     "SpecReviewerAgent",
     "CodeReviewerAgent",
     "SpecManagerAgent",

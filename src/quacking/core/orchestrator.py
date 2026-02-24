@@ -169,6 +169,7 @@ class VDDOrchestrator:
         # Agents (initialized on demand)
         self._planning_agent: PlanningAgent | None = None
         self._builder_agent: BuilderAgent | None = None
+        self._cc_builder_agent: Any = None
         self._spec_reviewer: SpecReviewerAgent | None = None
         self._code_reviewer: CodeReviewerAgent | None = None
         self._spec_manager: SpecManagerAgent | None = None
@@ -252,6 +253,7 @@ class VDDOrchestrator:
                 temperature=self.config.planning.temperature,
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
+                use_cc_sdk_transport=self.config.cc_sdk_transport,
             )
             self._planning_agent._on_rate_limit = self._handle_rate_limit
         return self._planning_agent
@@ -273,9 +275,28 @@ class VDDOrchestrator:
                 analysis_max_tokens=min(
                     4096, get_model_max_output_tokens(self.config.models.analysis)
                 ),
+                use_cc_sdk_transport=self.config.cc_sdk_transport,
             )
             self._builder_agent._on_rate_limit = self._handle_rate_limit
         return self._builder_agent
+
+    @property
+    def cc_builder_agent(self) -> Any:
+        """Lazy-init Claude Code builder agent (SDK-based)."""
+        if self._cc_builder_agent is None:
+            from quacking.agents.cc_builder import CCBuilderAgent
+
+            self._cc_builder_agent = CCBuilderAgent(
+                config=self.config, cc_config=self.config.cc_builder
+            )
+        return self._cc_builder_agent
+
+    @property
+    def active_builder(self) -> Any:
+        """Return the active builder agent (CC or standard based on config)."""
+        if self.config.cc_builder.enabled:
+            return self.cc_builder_agent
+        return self.builder_agent
 
     @property
     def spec_reviewer(self) -> SpecReviewerAgent:
@@ -287,6 +308,7 @@ class VDDOrchestrator:
             max_tokens=16384,
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
+            use_cc_sdk_transport=self.config.cc_sdk_transport,
         )
         agent._on_rate_limit = self._handle_rate_limit
         return agent
@@ -301,6 +323,7 @@ class VDDOrchestrator:
             max_tokens=16384,
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
+            use_cc_sdk_transport=self.config.cc_sdk_transport,
         )
         agent._on_rate_limit = self._handle_rate_limit
         return agent
@@ -313,6 +336,7 @@ class VDDOrchestrator:
                 api_key=self.config.anthropic_api_key,
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
+                use_cc_sdk_transport=self.config.cc_sdk_transport,
             )
             self._spec_manager._on_rate_limit = self._handle_rate_limit
         return self._spec_manager
@@ -867,7 +891,7 @@ class VDDOrchestrator:
         # This pushes the system prompt above the 2048-token minimum,
         # enabling cache hits across all invocations within a step.
         builder_spec = self.context_mgr.get_builder_spec_snapshot()
-        self.builder_agent.set_spec_in_system_prompt(builder_spec)
+        self.active_builder.set_spec_in_system_prompt(builder_spec)
 
         # Get context (includes CI failure output if this is a retry)
         broken_files = None
@@ -890,18 +914,18 @@ class VDDOrchestrator:
         wal_op_id = self.persistence.begin_builder_step(
             step_id=step_id,
             context={"step_description": step.description, "requirements": step.requirements},
-            conversation=self.builder_agent.get_conversation_history(),
+            conversation=self.active_builder.get_conversation_history(),
         )
         self._logger.debug("wal_builder_step_start", step_id=step_id, wal_op_id=wal_op_id)
 
         # Set step context on builder for batch recovery tracking
-        self.builder_agent.set_step_context(step_id, phase="analyze", project_id=self.project_id)
+        self.active_builder.set_step_context(step_id, phase="analyze", project_id=self.project_id)
 
         # Phase 1: Builder analyzes the step
         self.current_activity = "Analyzing step requirements..."
         self.current_sub_tasks[0]["status"] = "in_progress"
         log("Phase 1: Builder analyzing step...")
-        analysis = await self.builder_agent.analyze_step(context)
+        analysis = await self.active_builder.analyze_step(context)
         proposed_files = analysis.get("proposed_files", [])
         complexity = analysis.get("complexity", "medium")
         log(f"Analysis: {len(proposed_files)} files, complexity={complexity}")
@@ -976,7 +1000,7 @@ class VDDOrchestrator:
                 self._persist_activity()  # Persist updated sub-tasks
 
         # Phase 3: Builder executes
-        self.builder_agent.set_step_context(step_id, phase="execute", project_id=self.project_id)
+        self.active_builder.set_step_context(step_id, phase="execute", project_id=self.project_id)
 
         if sub_tasks:
             # Per-subtask execution: commit and queue review after each subtask
@@ -998,7 +1022,7 @@ class VDDOrchestrator:
                 self._persist_activity()
 
                 # Set subtask context for transcript routing
-                self.builder_agent.set_step_context(
+                self.active_builder.set_step_context(
                     step_id,
                     phase="execute",
                     project_id=self.project_id,
@@ -1006,7 +1030,7 @@ class VDDOrchestrator:
                 )
 
                 # Execute single subtask
-                subtask_result = await self.builder_agent.execute_subtask(
+                subtask_result = await self.active_builder.execute_subtask(
                     context, sub_task, i, len(sub_tasks)
                 )
                 self._record_agent_metrics(subtask_result.metrics, step_id)
@@ -1019,7 +1043,7 @@ class VDDOrchestrator:
                 log(f"Subtask {subtask_id}: {len(subtask_result.file_changes)} file changes")
 
                 # Apply files to disk
-                modified_files = self.builder_agent.apply_file_changes(
+                modified_files = self.active_builder.apply_file_changes(
                     subtask_result.file_changes, self.proj_repo
                 )
 
@@ -1069,7 +1093,7 @@ class VDDOrchestrator:
                 self.current_sub_tasks[i + 1]["status"] = "done"
 
             # Clear step context
-            self.builder_agent.clear_step_context()
+            self.active_builder.clear_step_context()
 
             if step_failed or not last_commit_hash:
                 error_msg = "Subtask execution failed" if step_failed else "No files produced"
@@ -1100,10 +1124,10 @@ class VDDOrchestrator:
             self.current_sub_tasks[1]["status"] = "in_progress"
             self._persist_activity()
             log("Phase 3: Builder executing directly...")
-            result = await self.builder_agent.execute_step(context)
+            result = await self.active_builder.execute_step(context)
 
             # Clear step context
-            self.builder_agent.clear_step_context()
+            self.active_builder.clear_step_context()
 
             # Record builder metrics
             self._record_agent_metrics(result.metrics, step_id)
@@ -1117,7 +1141,7 @@ class VDDOrchestrator:
                 self.current_sub_tasks[1]["status"] = "done"
                 self.current_activity = "Applying file changes..."
 
-                modified_files = self.builder_agent.apply_file_changes(
+                modified_files = self.active_builder.apply_file_changes(
                     result.file_changes, self.proj_repo
                 )
 
@@ -1417,13 +1441,13 @@ class VDDOrchestrator:
             builder_context = self.context_mgr.get_builder_context(step)
 
             # Builder addresses findings
-            self.builder_agent.set_step_context(
+            self.active_builder.set_step_context(
                 step_id, phase="rebuild", project_id=self.project_id, subtask_id=subtask_id
             )
-            rebuild_result = await self.builder_agent.address_findings(
+            rebuild_result = await self.active_builder.address_findings(
                 builder_context, findings_dicts, review_round
             )
-            self.builder_agent.clear_step_context()
+            self.active_builder.clear_step_context()
 
             self._record_agent_metrics(rebuild_result.metrics, step_id)
 
@@ -1445,7 +1469,7 @@ class VDDOrchestrator:
                 return
 
             # Apply rebuild changes and re-commit
-            modified_files = self.builder_agent.apply_file_changes(
+            modified_files = self.active_builder.apply_file_changes(
                 rebuild_result.file_changes, self.proj_repo
             )
 
@@ -1592,19 +1616,11 @@ class VDDOrchestrator:
         )
 
         try:
-            response, metrics = await self.builder_agent.invoke(fix_prompt)
-            self.builder_agent.condense_last_exchange(
-                user_summary=f"[Pre-commit fix] {step_id}: hook '{hook_results.blocking_failure}' failed"
-            )
-            self._record_agent_metrics(metrics, step_id)
-
-            # Parse and apply the fix
-            result = self.builder_agent._parse_step_response(step_id, response, metrics)
-            if result.success and result.file_changes:
-                new_modified = self.builder_agent.apply_file_changes(
-                    result.file_changes, self.proj_repo
-                )
-                # Merge any new files into modified list
+            if self.config.cc_builder.enabled:
+                # CC builder: invoke() writes fixes directly to disk
+                _, fix_metrics = await self.active_builder.invoke(fix_prompt)
+                self._record_agent_metrics(fix_metrics, step_id)
+                new_modified = self.active_builder.apply_file_changes([], self.proj_repo)
                 for f in new_modified:
                     if f not in modified_files:
                         modified_files.append(f)
@@ -1613,6 +1629,29 @@ class VDDOrchestrator:
                     step_id=step_id,
                     fixed_files=new_modified,
                 )
+            else:
+                # Standard builder: parse JSON response, apply file changes
+                response, metrics = await self.active_builder.invoke(fix_prompt)
+                self.active_builder.condense_last_exchange(
+                    user_summary=f"[Pre-commit fix] {step_id}: hook '{hook_results.blocking_failure}' failed"
+                )
+                self._record_agent_metrics(metrics, step_id)
+
+                # Parse and apply the fix
+                result = self.builder_agent._parse_step_response(step_id, response, metrics)
+                if result.success and result.file_changes:
+                    new_modified = self.builder_agent.apply_file_changes(
+                        result.file_changes, self.proj_repo
+                    )
+                    # Merge any new files into modified list
+                    for f in new_modified:
+                        if f not in modified_files:
+                            modified_files.append(f)
+                    self._logger.info(
+                        "pre_commit_fix_applied",
+                        step_id=step_id,
+                        fixed_files=new_modified,
+                    )
         except Exception as e:
             self._logger.warning(
                 "pre_commit_fix_failed",

@@ -251,6 +251,7 @@ class Agent(ABC):
         temperature: float = 0.7,
         batch_client: Any | None = None,
         use_batch_api: bool = False,
+        use_cc_sdk_transport: bool = False,
     ):
         """
         Initialize the agent.
@@ -263,12 +264,16 @@ class Agent(ABC):
             temperature: Sampling temperature
             batch_client: Optional BatchAPIClient for batch mode (50% cost savings)
             use_batch_api: If True, queue requests for batch processing instead of real-time
+            use_cc_sdk_transport: If True, route API calls through Claude Code SDK
         """
         self.model = model
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.system_prompt = system_prompt or self._default_system_prompt()
         self.api_key = api_key
+
+        # CC SDK transport (routes through Claude Code SDK instead of direct API)
+        self._use_cc_sdk_transport = use_cc_sdk_transport
 
         # Batch API support (50% cost savings)
         self.batch_client = batch_client
@@ -435,6 +440,135 @@ class Agent(ABC):
 
         return formatted
 
+    async def _call_api_via_cc_sdk(
+        self,
+        messages: list[dict[str, Any]],
+    ) -> tuple[str, int, int, int, int]:
+        """
+        Route API call through Claude Code SDK (CC subscription billing).
+
+        Creates a single-turn SDK session with no tools and max_turns=1,
+        producing a clean text response equivalent to a direct API call.
+        Conversation history (for persistent agents) is serialized into
+        the system prompt.
+
+        Args:
+            messages: Messages to send (same format as direct API)
+
+        Returns:
+            Tuple of (response_text, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens)
+        """
+        import os
+
+        from claude_code_sdk import ClaudeCodeOptions, ResultMessage, query
+
+        # Build system prompt with conversation history for persistent agents
+        full_system = self.system_prompt
+        if len(messages) > 1:
+            # Serialize earlier messages as conversation history in system prompt
+            history_parts = ["\n\n## Conversation History\n"]
+            for msg in messages[:-1]:
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                if isinstance(content, list):
+                    content = content[0].get("text", "") if content else ""
+                label = "User" if role == "user" else "Assistant"
+                history_parts.append(f"[{label}]: {content}\n")
+            full_system += "\n".join(history_parts)
+
+        # Extract the last user message as the prompt
+        last_msg = messages[-1] if messages else {"content": ""}
+        user_prompt = last_msg.get("content", "")
+        if isinstance(user_prompt, list):
+            user_prompt = user_prompt[0].get("text", "") if user_prompt else ""
+
+        # Prepare transcript content
+        prompt_for_transcript = user_prompt
+        if len(messages) > 1:
+            context = "\n--- CONVERSATION HISTORY ---\n"
+            for m in messages[:-1]:
+                role = m.get("role", "unknown").upper()
+                content = m.get("content", "")
+                if isinstance(content, list):
+                    content = content[0].get("text", "") if content else ""
+                if len(content) > 2000:
+                    content = content[:2000] + "\n... [truncated]"
+                context += f"[{role}]: {content}\n\n"
+            context += "--- END HISTORY ---\n\n"
+            prompt_for_transcript = context + prompt_for_transcript
+
+        # Build SDK environment (strip API key for subscription auth, allow nested sessions)
+        sdk_env: dict[str, str] = {}
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            sdk_env["ANTHROPIC_API_KEY"] = ""
+        if os.environ.get("CLAUDECODE"):
+            sdk_env["CLAUDECODE"] = ""
+
+        options = ClaudeCodeOptions(
+            max_turns=1,
+            system_prompt=full_system,
+            model=self.model,
+            permission_mode="bypassPermissions",
+            allowed_tools=[],
+            env=sdk_env,
+        )
+
+        result_msg = None
+        async for message in query(prompt=user_prompt, options=options):
+            if isinstance(message, ResultMessage):
+                result_msg = message
+
+        if result_msg is None:
+            raise AgentError("CC SDK session ended without a ResultMessage")
+
+        # Extract response text and metrics
+        text_content = result_msg.result if result_msg.result else ""
+        input_tokens = 0
+        output_tokens = 0
+
+        if hasattr(result_msg, "usage") and result_msg.usage:
+            usage = result_msg.usage
+            if isinstance(usage, dict):
+                input_tokens = usage.get("input_tokens", 0)
+                output_tokens = usage.get("output_tokens", 0)
+            elif hasattr(usage, "input_tokens"):
+                input_tokens = usage.input_tokens
+                output_tokens = usage.output_tokens
+
+        # Update totals
+        self.total_input_tokens += input_tokens
+        self.total_output_tokens += output_tokens
+        self.invocation_count += 1
+
+        # Log metrics
+        logger.info(
+            "cc_sdk_transport_response",
+            agent_type=self.agent_type,
+            model=self.model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            step_id=self._current_step_id,
+            cost_usd=getattr(result_msg, "total_cost_usd", None),
+            duration_ms=getattr(result_msg, "duration_ms", None),
+        )
+
+        # Write per-invocation transcript file
+        write_invocation_file(
+            agent_type=self.agent_type,
+            prompt_content=prompt_for_transcript,
+            response_content=text_content,
+            step_id=self._current_step_id,
+            phase=self._current_phase,
+            subtask_id=self._current_subtask_id,
+            system_prompt=self.system_prompt if self.invocation_count == 1 else None,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            service_tier="cc_sdk",
+        )
+
+        # No cache tokens with SDK transport (per-session only)
+        return (text_content, input_tokens, output_tokens, 0, 0)
+
     async def _call_api(
         self,
         messages: list[dict[str, Any]],
@@ -445,6 +579,7 @@ class Agent(ABC):
 
         Uses streaming to support long-running requests with high max_tokens.
         Enables prompt caching for significant cost savings on repeated calls.
+        When CC SDK transport is enabled, routes through the SDK instead.
 
         Args:
             messages: Messages to send
@@ -453,6 +588,9 @@ class Agent(ABC):
         Returns:
             Tuple of (response_text, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens)
         """
+        if self._use_cc_sdk_transport:
+            return await self._call_api_via_cc_sdk(messages)
+
         import asyncio
 
         last_error: Exception | None = None
