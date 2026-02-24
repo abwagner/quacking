@@ -1,0 +1,12 @@
+[models]
+planning = "claude-opus-4-6"
+builder = "claude-opus-4-6"
+reviewer = "claude-opus-4-6"
+spec_manager = "claude-opus-4-6"
+
+[cc_builder]
+enabled = true
+max_turns_per_step = 50
+max_budget_per_step_usd = 5.0
+allow_builder_testing = true
+fallback_to_standard = true
