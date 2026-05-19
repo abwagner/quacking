@@ -10,7 +10,7 @@ authors = [
 ]
 keywords = ["vdd", "verification", "ai", "code-review", "review", "llm"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 7 - Inactive",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.13",

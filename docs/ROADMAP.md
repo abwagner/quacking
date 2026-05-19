@@ -1,27 +1,25 @@
 # Roadmap
 
-Quacking is alpha (0.x). This document tracks open questions and known deferred work, separate from the active issue tracker.
+> **Status:** Quacking is no longer under active development. This document is preserved as a record of the open directions and unresolved questions at the time development paused — useful context for anyone forking or studying the project, not a list of work that will get done.
 
-For bugs and feature requests, use [GitHub Issues](https://github.com/abwagner/quacking/issues). This page is for larger directional items.
+## Open questions (would need benchmarking to resolve)
 
-## Open questions (resolve via benchmarking)
-
-These defaults will be set once we have benchmark data to support a choice:
+Sensible defaults for these were never settled — they were waiting on benchmark data:
 
 - **Model selection defaults** — recommended planning/builder/reviewer model assignments (see Quacking_Benchmark_Specification §7.A).
 - **Effectiveness KPI targets** — what "good enough" looks like for cost-per-step, review accuracy, escalation rate (see §9.2).
 - **Batching configuration** — when and how aggressively to batch builder/reviewer calls (see §10.4).
 
-## Deferred / future work
+## Deferred / never built
 
-- **Multi-project orchestration.** Today the daemon assumes one project per instance. Multi-project support requires daemon-side project routing and a `get_projects_list()` that queries the daemon registry rather than a single instance.
+- **Multi-project orchestration.** The daemon assumes one project per instance. Multi-project support would need daemon-side project routing and a `get_projects_list()` that queries the daemon registry.
 - **Smarter complexity estimation.** `_estimate_complexity()` in `work_scheduler.py` returns a hardcoded `200`; parsing actual git diff stats would let the scheduler make better decisions.
 - **Git worktree persistence.** Parallel-agent scenarios currently rely on WAL; using `git worktree`-backed isolation may scale better.
 
-## Out of scope (for now)
+## Explicitly out of scope
 
 - Hosted/SaaS deployment of the daemon.
 - Non-Anthropic model providers.
 - IDE plugins beyond the existing CLI/daemon integration.
 
-Contributions toward any of the above are welcome — please open an issue first to discuss approach.
+If you fork and pick up any of these, feel free to link back.

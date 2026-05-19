@@ -1,22 +1,19 @@
 # Security Policy
 
+> **Note:** Quacking is no longer under active development. There is no commitment to ship security fixes. The information below describes the original reporting channels in case a maintainer happens to pick a report up, but please assume responses may be slow or never come. For anything serious, the practical option is to fork and patch.
+
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities **privately** rather than opening a public issue.
+If you do want to report something, do it **privately** rather than opening a public issue.
 
 The preferred channel is GitHub's private security advisory feature:
 
 1. Go to https://github.com/abwagner/quacking/security/advisories/new
 2. Describe the vulnerability, reproduction steps, and impact.
-3. We'll triage as quickly as we can.
 
-If you cannot use GitHub advisories, contact the maintainers directly through any contact info listed on the repository profile.
+If you cannot use GitHub advisories, contact the original author through any contact info listed on the repository profile.
 
-## Supported Versions
-
-Quacking is alpha (0.x). Only the latest `main` branch receives security fixes. There is no LTS or backporting policy yet.
-
-## Scope
+## Scope (if any work happens)
 
 In scope:
 

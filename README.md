@@ -2,7 +2,7 @@
 
 **Verification-Driven Development Framework**
 
-> ⚠️ **Alpha (v0.x).** Quacking is under active development. The CLI, daemon protocol, and agent prompts may change before 1.0.
+> ⚠️ **Alpha (v0.x), no longer under active development.** Quacking reached an alpha state but is not currently being maintained. The code is published as-is for reference and experimentation; expect rough edges and no guarantee of fixes or new features. Forks and PRs are welcome.
 
 Quacking is a multi-agent orchestration system for high-integrity software engineering. It uses review AI agents to ensure code implementations match their specifications through continuous verification loops.
 

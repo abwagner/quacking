@@ -1,6 +1,12 @@
 # Contributing to Quacking
 
-Thanks for your interest in Quacking. This is an early-stage (alpha, v0.x) project, so the bar for "good contribution" is broad: bug reports, doc fixes, test additions, new agent implementations, GUI improvements, and benchmark configs are all welcome.
+Thanks for your interest in Quacking.
+
+> **Project status:** Quacking reached an alpha state but is **no longer under active development**. The original maintainer is not actively merging PRs or responding to issues. The code is published as-is. If you'd like to take it further, the most reliable path is a fork.
+
+That said, drive-by PRs are still welcome and may get reviewed if they're small and focused (typo fixes, security patches, doc improvements). Larger changes are better suited to a fork.
+
+If you do want to send a PR, the rest of this document describes the development conventions that were in use when the project was active — they should still hold up.
 
 ## Development setup
 
