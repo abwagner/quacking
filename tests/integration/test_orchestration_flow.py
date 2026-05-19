@@ -17,7 +17,7 @@ from quacking.agents.builder import BuilderStepResult, FileChange
 from quacking.agents.code_reviewer import CodeReviewResult
 from quacking.agents.planning import PlanningResult
 from quacking.agents.spec_manager import FeedbackGenerationResult
-from quacking.core.config import ModelConfig, QuackingConfig
+from quacking.core.config import CCBuilderConfig, ModelConfig, QuackingConfig
 from quacking.core.models import (
     BuildPlan,
     BuildStep,
@@ -88,6 +88,10 @@ def config(temp_dirs):
             reviewer="claude-sonnet-4-5",
             spec_manager="claude-sonnet-4-5",
         ),
+        # These tests mock the standard BuilderAgent. CC builder is covered
+        # by tests/test_agents_cc_builder.py — disable it here so the
+        # orchestrator routes to the mocked builder, not the SDK subprocess.
+        cc_builder=CCBuilderConfig(enabled=False),
     )
 
 
