@@ -209,7 +209,7 @@ Respond with JSON containing:
 
         results: dict[str, CodeReviewResult] = {}
         for item in results_list:
-            if isinstance(item, Exception):
+            if isinstance(item, BaseException):
                 raise AgentError(f"Parallel review failed: {item}")
             step_id, result = item
             results[step_id] = result

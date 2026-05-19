@@ -3124,7 +3124,7 @@ def gui(port: int, daemon_url: str, browser: bool) -> None:
     The GUI connects to a running Quacking daemon (quacking daemon).
     """
     try:
-        import streamlit.web.cli as stcli  # type: ignore[import-not-found]
+        import streamlit.web.cli as stcli
     except ImportError:
         console.print("[red]Error:[/red] Streamlit not installed")
         console.print("Install with: uv sync --extra gui")

@@ -400,6 +400,7 @@ When you receive feedback:
             response, metrics = await self.invoke(prompt)
         finally:
             if original_model is not None:
+                assert original_max_tokens is not None  # set together with original_model
                 self.model = original_model
                 self.max_tokens = original_max_tokens
 
@@ -699,6 +700,10 @@ When you receive feedback:
         Stable content (spec, existing files) is placed BEFORE volatile content
         (CI output) to maximize prompt cache prefix hits across retries.
         """
+        # Callers gate on `ci_feedback and existing_file_contents` being truthy.
+        assert context.ci_feedback is not None
+        assert context.existing_file_contents is not None
+
         step = context.current_step
 
         # Stable content first (maximizes cache prefix hits between retries)

@@ -8,13 +8,8 @@ on:
     branches: [main]
 
 jobs:
-  mypy-informational:
-    name: mypy (informational, not blocking)
+  mypy:
     runs-on: ubuntu-latest
-    # Quacking is alpha (0.x). The codebase has known mypy errors that are
-    # being fixed gradually; mypy results are informational only and do not
-    # block PR merges. New code should be type-clean.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -25,7 +20,8 @@ jobs:
         run: uv python install 3.14
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        # gui-next extra is required so nicegui decorator types resolve.
+        run: uv sync --extra dev --extra gui-next --extra gui --extra github
 
       - name: Run mypy
         run: uv run mypy src/quacking --ignore-missing-imports

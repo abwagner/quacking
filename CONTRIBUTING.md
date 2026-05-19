@@ -49,7 +49,7 @@ ruff check src/quacking tests
 mypy src/quacking --ignore-missing-imports
 ```
 
-Note: mypy currently has unresolved errors in some modules and is allowed to fail in CI. Fixing these gradually is welcome. New code should be type-clean.
+Both ruff and mypy are required to pass in CI. If you're touching `gui_next` code, install the `gui-next` extra (`uv sync --extra dev --extra gui-next`) before running mypy locally so nicegui's decorator types resolve.
 
 Pre-commit hooks are configured in `.pre-commit-config.yaml`:
 

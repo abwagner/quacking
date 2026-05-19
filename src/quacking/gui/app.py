@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import streamlit as st  # type: ignore[import-not-found]
+import streamlit as st
 
 from quacking.core.auth import (
     get_api_key,
@@ -2132,7 +2132,7 @@ def render_api_key_setup() -> None:
                     st.success("✓ API key saved successfully!")
                     # Clear validation cache
                     for key in list(st.session_state.keys()):
-                        if key.startswith("api_key_valid_"):
+                        if isinstance(key, str) and key.startswith("api_key_valid_"):
                             del st.session_state[key]
                     st.session_state.api_key_setup_complete = True
                     time.sleep(1)
@@ -2366,7 +2366,7 @@ def render_approvals() -> None:
             )
 
         if chart_data:
-            import pandas as pd  # type: ignore[import-untyped]
+            import pandas as pd
 
             df = pd.DataFrame(chart_data)
             st.bar_chart(df.set_index("request")["tokens"])

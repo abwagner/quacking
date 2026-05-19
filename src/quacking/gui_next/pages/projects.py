@@ -1,6 +1,7 @@
 """Projects management page — load, create, and resume projects."""
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from nicegui import ui
@@ -57,8 +58,10 @@ async def projects_page() -> None:
                                         "text-sm font-medium"
                                     )
 
-                                    def make_detail_click(pid: str = proj.project_id):
-                                        def handler():
+                                    def make_detail_click(
+                                        pid: str = proj.project_id,
+                                    ) -> Callable[[], None]:
+                                        def handler() -> None:
                                             ui.navigate.to(f"/project/{pid}")
 
                                         return handler
@@ -287,10 +290,10 @@ async def projects_page() -> None:
             if _state_mod.client and state.connected:
                 recoverable = await _state_mod.client.get_recoverable_projects()
                 if recoverable:
-                    for proj in recoverable[:10]:
-                        project_id = proj.get("project_id", "Unknown")
-                        path = proj.get("path", "")
-                        has_plan = proj.get("has_build_plan", False)
+                    for recovery in recoverable[:10]:
+                        project_id = recovery.get("project_id", "Unknown")
+                        path = recovery.get("path", "")
+                        has_plan = recovery.get("has_build_plan", False)
 
                         async def resume_project(pid: str = project_id) -> None:
                             if _state_mod.client:

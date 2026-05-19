@@ -119,7 +119,7 @@ class CCBuilderAgent:
         self._phase = None
         self._subtask_id = None
 
-    def get_conversation_history(self) -> list:
+    def get_conversation_history(self) -> list[Any]:
         """No conversation history — each SDK session is fresh."""
         return []
 
@@ -320,8 +320,13 @@ class CCBuilderAgent:
                 messages=[{"role": "user", "content": prompt}],
             )
 
-            text = response.content[0].text if response.content else ""
+            text = ""
+            if response.content:
+                first_block = response.content[0]
+                if hasattr(first_block, "text"):
+                    text = first_block.text
 
+            analysis: dict[str, Any]
             try:
                 analysis = json.loads(text)
             except json.JSONDecodeError:

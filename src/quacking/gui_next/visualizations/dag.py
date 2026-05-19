@@ -50,14 +50,16 @@ def _compute_layout(graph: nx.DiGraph) -> dict[str, tuple[float, float]]:
     if len(graph) == 0:
         return {}
 
+    layout: dict[str, tuple[float, float]]
     try:
-        return nx.nx_agraph.graphviz_layout(graph, prog="dot")
+        layout = nx.nx_agraph.graphviz_layout(graph, prog="dot")
     except Exception:
         try:
-            return nx.spring_layout(graph, seed=42)
+            layout = nx.spring_layout(graph, seed=42)
         except Exception:
             # Fallback to simple linear layout
-            return {node: (i, 0) for i, node in enumerate(graph.nodes())}
+            layout = {node: (float(i), 0.0) for i, node in enumerate(graph.nodes())}
+    return layout
 
 
 def render_dag_graph(

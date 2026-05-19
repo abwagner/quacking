@@ -43,7 +43,7 @@ class PlanningResult:
     builder_spec: str
     metrics: AgentMetrics
     suggested_formula: str | None = None  # Formula that was auto-suggested
-    decomposition_data: dict | None = None  # Raw decomposition data from planning output
+    decomposition_data: dict[str, Any] | None = None  # Raw decomposition data from planning output
 
 
 @dataclass

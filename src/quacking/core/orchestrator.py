@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from quacking.agents.base import AgentError, AgentMetrics, set_transcript_dir
-from quacking.agents.builder import BuilderAgent
+from quacking.agents.builder import BuilderAgent, FileChange
 from quacking.agents.code_reviewer import CodeReviewerAgent
 from quacking.agents.planning import PlanningAgent, PlanningResult
 from quacking.agents.spec_manager import SpecManagerAgent
@@ -24,6 +24,7 @@ from quacking.core.batch_api import BatchAPIClient
 from quacking.core.ci_manager import CIManager
 from quacking.core.config import QuackingConfig, get_model_max_output_tokens
 from quacking.core.context_manager import ContextManager
+from quacking.core.decomposition import DecompositionPlan
 from quacking.core.escalation_handler import EscalationHandler
 from quacking.core.git_manager import GitManager
 from quacking.core.history_manager import HistoryManager
@@ -164,7 +165,7 @@ class VDDOrchestrator:
         self.build_plan: BuildPlan | None = None
 
         # Decomposition plan (set if project is decomposed)
-        self._decomposition_plan = None
+        self._decomposition_plan: DecompositionPlan | None = None
 
         # Agents (initialized on demand)
         self._planning_agent: PlanningAgent | None = None
@@ -1560,7 +1561,7 @@ class VDDOrchestrator:
     async def _run_pre_commit_quality_gate(
         self,
         step_id: str,
-        file_changes: list,
+        file_changes: list[FileChange],
         modified_files: list[str],
         context: Any,
     ) -> list[str]:
@@ -2124,30 +2125,30 @@ class VDDOrchestrator:
 
         # Apply to scheduler
         restored_count = 0
-        for step_id, completion in step_completions.items():
+        for step_id, step_state in step_completions.items():
             try:
                 item = self.scheduler.get_build_item(step_id)
 
                 # Update the step status based on what was completed
-                if completion.get("reviewed"):
+                if step_state.get("reviewed"):
                     item.status = StepStatus.REVIEWED
                     log(f"  Restored {step_id}: REVIEWED")
-                elif completion.get("commit_hash"):
+                elif step_state.get("commit_hash"):
                     # Step was committed but not yet reviewed — queue for review
                     item.status = StepStatus.CI_PASSED
-                    item.commit_hash = completion["commit_hash"]
+                    item.commit_hash = step_state["commit_hash"]
                     self.scheduler.review_queue.append(
                         ReviewQueueItem(
                             step_id=step_id,
-                            commit_hash=completion["commit_hash"],
+                            commit_hash=step_state["commit_hash"],
                             queued_at=datetime.now(),
                         )
                     )
                     log(f"  Restored {step_id}: CI_PASSED (queued for review)")
 
                 # Restore commit hash
-                if completion.get("commit_hash"):
-                    item.commit_hash = completion["commit_hash"]
+                if step_state.get("commit_hash"):
+                    item.commit_hash = step_state["commit_hash"]
 
                 restored_count += 1
 
