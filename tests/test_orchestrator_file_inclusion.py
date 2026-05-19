@@ -1,9 +1,6 @@
 """Tests for selective file inclusion and pre-commit quality gate."""
 
 import re
-from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
 
 from quacking.core.models import PreCommitResults
 

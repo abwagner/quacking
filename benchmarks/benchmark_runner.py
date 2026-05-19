@@ -30,11 +30,44 @@ from quacking.core.models import Finding
 from quacking.core.orchestrator import VDDOrchestrator
 
 QUACKING_REPO = Path(__file__).parent.parent
-TEXTSTATS_REPO = Path("/workspaces/textstats")
-BASELINE_COMMIT = "d01ea3d"
 SPEC_PATH = QUACKING_REPO / "docs" / "Quacking_Test_Specification.md"
 BENCHMARKS_DIR = QUACKING_REPO / "benchmarks"
 RUNS_DIR = BENCHMARKS_DIR / "runs"
+
+
+def _load_env_file(repo_root: Path) -> None:
+    """Load <repo>/.env into os.environ (does not override existing values)."""
+    env_path = repo_root / ".env"
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env_file(QUACKING_REPO)
+
+_bench_target = os.environ.get("QUACKING_BENCH_TARGET")
+TEXTSTATS_REPO: Path = Path(_bench_target) if _bench_target else Path("")
+BASELINE_COMMIT: str = os.environ.get("QUACKING_BENCH_BASELINE", "")
+
+
+def _require_bench_env() -> None:
+    """Fail fast if benchmark target/baseline are not configured."""
+    missing = []
+    if not _bench_target:
+        missing.append("QUACKING_BENCH_TARGET")
+    if not BASELINE_COMMIT:
+        missing.append("QUACKING_BENCH_BASELINE")
+    if missing:
+        print(f"ERROR: missing benchmark env var(s): {', '.join(missing)}")
+        print("Set them in your .env or environment, e.g.:")
+        print("  QUACKING_BENCH_TARGET=/path/to/textstats")
+        print("  QUACKING_BENCH_BASELINE=d01ea3d")
+        sys.exit(1)
 
 
 def load_api_key() -> str:
@@ -42,14 +75,6 @@ def load_api_key() -> str:
     key = os.environ.get("ANTHROPIC_API_KEY")
     if key:
         return key
-
-    env_path = QUACKING_REPO / ".env"
-    if env_path.exists():
-        for line in env_path.read_text().splitlines():
-            if line.startswith("ANTHROPIC_API_KEY="):
-                key = line.split("=", 1)[1].strip()
-                os.environ["ANTHROPIC_API_KEY"] = key
-                return key
 
     print("ERROR: ANTHROPIC_API_KEY not set (check .env or environment)")
     sys.exit(1)
@@ -262,7 +287,7 @@ def handle_escalation(escalation) -> None:
         print(f"    [{opt.id}] {opt.label} — {opt.description}")
     print()
     print("  Resolve with:")
-    print(f"    cd /workspaces/textstats && quacking escalations resolve {escalation.id} <decision>")
+    print(f"    cd {TEXTSTATS_REPO} && quacking escalations resolve {escalation.id} <decision>")
     print("=" * 70)
     print()
 
@@ -275,6 +300,7 @@ def handle_step_complete(step_id: str, verdict: str) -> None:
 
 def run_benchmark(config_path: Path, dry_run: bool = False) -> dict:
     """Run a single benchmark."""
+    _require_bench_env()
     config_path = config_path.resolve()
     config_name = config_path.stem
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

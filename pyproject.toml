@@ -77,7 +77,6 @@ target-version = "py313"
 exclude = [
     "docs/pseudocode",  # Documentation pseudocode
     ".quacking",        # Generated project data
-    "client",           # Frontend (if any)
 ]
 
 [tool.ruff.lint]
@@ -98,19 +97,15 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Allow unused imports in __init__.py (re-exports)
 "__init__.py" = ["F401"]
-# Allow unused variables in tests (side effect testing)
+# Tests often assign return values to assert on side effects (constructors etc.)
 "tests/*" = ["F841"]
 # GUI code has some unused assignments for state tracking
 "src/quacking/gui/*" = ["F841"]
 "src/quacking/gui_next/*" = ["F841"]
-# CLI has incomplete code with undefined references (TODO: fix)
-"src/quacking/cli.py" = ["F821", "F841", "F401"]
-# Core modules have some unused vars to fix gradually
+# Core, agents, and CLI: known small debt — see ROADMAP.md
 "src/quacking/core/*" = ["F841", "C401"]
-# Formula uses forward references
-"src/quacking/core/formula.py" = ["F821"]
-# Agents have some unused error handling vars
 "src/quacking/agents/*" = ["F841"]
+"src/quacking/cli.py" = ["F841", "F401"]
 
 [tool.mypy]
 python_version = "3.13"

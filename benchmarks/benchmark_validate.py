@@ -18,12 +18,37 @@ Usage:
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-TEXTSTATS_REPO = Path("/workspaces/textstats")
+QUACKING_REPO = Path(__file__).parent.parent
+
+
+def _load_env_file(repo_root: Path) -> None:
+    """Load <repo>/.env into os.environ (does not override existing values)."""
+    env_path = repo_root / ".env"
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env_file(QUACKING_REPO)
+
+_bench_target = os.environ.get("QUACKING_BENCH_TARGET")
+if not _bench_target:
+    print("ERROR: QUACKING_BENCH_TARGET not set (check .env or environment)")
+    print("  e.g. QUACKING_BENCH_TARGET=/path/to/textstats")
+    sys.exit(1)
+
+TEXTSTATS_REPO = Path(_bench_target)
 
 EXPECTED_FILES = [
     "textstats/__init__.py",

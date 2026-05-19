@@ -170,7 +170,6 @@ Respond with JSON containing:
         Returns:
             Dict mapping step_id to CodeReviewResult
         """
-        import asyncio
 
         if not contexts:
             return {}

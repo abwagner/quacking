@@ -2,6 +2,8 @@
 
 **Verification-Driven Development Framework**
 
+> ⚠️ **Alpha (v0.x).** Quacking is under active development. The CLI, daemon protocol, and agent prompts may change before 1.0.
+
 Quacking is a multi-agent orchestration system for high-integrity software engineering. It uses review AI agents to ensure code implementations match their specifications through continuous verification loops.
 
 ## Overview
@@ -21,7 +23,7 @@ This review approach imitates the separation of roles in mature development proc
 
 ### Requirements
 
-- Python 3.11 or higher
+- Python 3.13 or higher
 - Git
 - An Anthropic API key
 
@@ -38,12 +40,16 @@ uv sync
 # Install with development tools
 uv sync --extra dev
 
-# Install with GUI support
-uv sync --extra gui
+# Install with the NiceGUI dashboard
+uv sync --extra gui-next
 
 # Install everything
 uv sync --all-extras
 ```
+
+Tests under `tests/gui_next/` require the `gui-next` extra. To run the suite without installing GUI deps, add `--ignore=tests/gui_next` when invoking `pytest`. Integration tests mock the Anthropic API, so a real key is not required to run them.
+
+> **Note:** the older Streamlit GUI (`--extra gui`, code under `src/quacking/gui/`) is deprecated. New work should target the NiceGUI-based `gui_next`. The Streamlit code will be removed in a future release.
 
 ### Authentication
 

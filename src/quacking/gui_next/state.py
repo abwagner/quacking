@@ -53,7 +53,7 @@ class ProjectSummary:
     last_updated: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ProjectSummary":
+    def from_dict(cls, data: dict[str, Any]) -> ProjectSummary:
         """Parse a raw dict into a ProjectSummary."""
         return cls(
             project_id=data.get("project_id", ""),

@@ -7,7 +7,6 @@ from nicegui import ui
 
 import quacking.gui_next.state as _state_mod
 from quacking.core.logging import get_logger
-from quacking.gui_next.client import PendingApproval
 from quacking.gui_next.state import state
 from quacking.gui_next.utils.formatting import format_approval_label
 

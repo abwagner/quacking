@@ -1,9 +1,6 @@
 """Tests for GUI settings and API key utilities."""
 
 import json
-from pathlib import Path
-
-import pytest
 
 from quacking.gui_next.utils.settings import GUISettings
 

@@ -21,10 +21,8 @@ from quacking.agents.cc_builder import (
 from quacking.core.config import CCBuilderConfig, QuackingConfig
 from quacking.core.models import (
     BuilderContext,
-    BuilderOutput,
     BuildStep,
 )
-
 
 # ============================================================================
 # Fixtures

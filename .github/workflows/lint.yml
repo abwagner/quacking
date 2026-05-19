@@ -8,9 +8,12 @@ on:
     branches: [main]
 
 jobs:
-  mypy:
+  mypy-informational:
+    name: mypy (informational, not blocking)
     runs-on: ubuntu-latest
-    # Type checking is informational - existing codebase has errors to fix gradually
+    # Quacking is alpha (0.x). The codebase has known mypy errors that are
+    # being fixed gradually; mypy results are informational only and do not
+    # block PR merges. New code should be type-clean.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4

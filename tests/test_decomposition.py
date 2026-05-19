@@ -1,6 +1,5 @@
 """Tests for project decomposition module."""
 
-import pytest
 
 from quacking.core.decomposition import (
     DecompositionPlan,

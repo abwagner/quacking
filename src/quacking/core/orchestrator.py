@@ -768,7 +768,7 @@ class VDDOrchestrator:
                             log(f"Escalation resolved: skipping {esc.step_id}")
                             item.status = StepStatus.SKIPPED
                         elif esc.decision == "abort":
-                            log(f"Escalation resolved: aborting project")
+                            log("Escalation resolved: aborting project")
                             self._phase = "complete"
                             return
 
