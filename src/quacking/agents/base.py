@@ -20,6 +20,13 @@ from typing import Any
 
 import anthropic
 
+from quacking.agents.runtime import (
+    AgentDefinition,
+    AgentRequest,
+    AgentResult,
+    AgentRuntime,
+    RuntimeMessage,
+)
 from quacking.core.approval import get_approval_manager
 from quacking.core.config import calculate_cost
 from quacking.core.logging import get_logger
@@ -220,6 +227,8 @@ class AgentMetrics:
     cost: float = 0.0
     success: bool = True
     error: str | None = None
+    runtime: str | None = None
+    trace_id: str | None = None
 
 
 @dataclass
@@ -252,6 +261,8 @@ class Agent(ABC):
         batch_client: Any | None = None,
         use_batch_api: bool = False,
         use_cc_sdk_transport: bool = False,
+        runtime: AgentRuntime | None = None,
+        definition: AgentDefinition | None = None,
     ):
         """
         Initialize the agent.
@@ -271,13 +282,20 @@ class Agent(ABC):
         self.temperature = temperature
         self.system_prompt = system_prompt or self._default_system_prompt()
         self.api_key = api_key
+        self.runtime = runtime
+        self.definition = definition or AgentDefinition(
+            role=self.agent_type,
+            prompt_id=self.agent_type,
+        )
+        if self.runtime is not None:
+            self.runtime.validate(self.definition)
 
         # CC SDK transport (routes through Claude Code SDK instead of direct API)
         self._use_cc_sdk_transport = use_cc_sdk_transport
 
         # Batch API support (50% cost savings)
         self.batch_client = batch_client
-        self.use_batch_api = use_batch_api and batch_client is not None
+        self.use_batch_api = use_batch_api and batch_client is not None and runtime is None
 
         # Initialize async client (required for non-blocking event loop)
         self.client = anthropic.AsyncAnthropic(api_key=api_key)
@@ -291,6 +309,7 @@ class Agent(ABC):
         self.total_cache_creation_tokens = 0
         self.total_cache_read_tokens = 0
         self.invocation_count = 0
+        self._last_runtime_result: AgentResult | None = None
 
         # Prompt caching - enabled by default for cost savings
         self.use_prompt_caching = True
@@ -588,6 +607,9 @@ class Agent(ABC):
         Returns:
             Tuple of (response_text, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens)
         """
+        if self.runtime is not None:
+            return await self._call_runtime(messages)
+
         if self._use_cc_sdk_transport:
             return await self._call_api_via_cc_sdk(messages)
 
@@ -873,7 +895,69 @@ class Agent(ABC):
                 else:
                     raise AgentError(f"API call failed: {e}")
 
-        raise AgentError(f"API call failed after {max_retries} retries: {last_error}")
+            raise AgentError(f"API call failed after {max_retries} retries: {last_error}")
+
+    async def _call_runtime(
+        self,
+        messages: list[dict[str, Any]],
+    ) -> tuple[str, int, int, int, int]:
+        """Invoke the configured provider-neutral runtime."""
+        if self.runtime is None:
+            raise AgentError("No runtime configured")
+
+        request = AgentRequest(
+            definition=self.definition,
+            model=self.model,
+            system_prompt=self.system_prompt,
+            messages=tuple(
+                RuntimeMessage(role=message["role"], content=self._message_content(message))
+                for message in messages
+            ),
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+        )
+        result = await self.runtime.invoke(request)
+        self._record_runtime_result(result)
+        write_invocation_file(
+            agent_type=self.agent_type,
+            prompt_content=request.messages[-1].content if request.messages else "",
+            response_content=result.content,
+            step_id=self._current_step_id,
+            phase=self._current_phase,
+            subtask_id=self._current_subtask_id,
+            system_prompt=self.system_prompt if self.invocation_count == 1 else None,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            service_tier=self.runtime.name,
+        )
+        return (
+            result.content,
+            result.input_tokens,
+            result.output_tokens,
+            result.cache_creation_tokens,
+            result.cache_read_tokens,
+        )
+
+    @staticmethod
+    def _message_content(message: dict[str, Any]) -> str:
+        """Normalize an Anthropic-style message payload to plain text."""
+        content = message.get("content", "")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "\n".join(
+                block.get("text", "") for block in content if isinstance(block, dict)
+            )
+        return str(content)
+
+    def _record_runtime_result(self, result: AgentResult) -> None:
+        """Update aggregate counters from a normalized runtime result."""
+        self.total_input_tokens += result.input_tokens
+        self.total_output_tokens += result.output_tokens
+        self.total_cache_creation_tokens += result.cache_creation_tokens
+        self.total_cache_read_tokens += result.cache_read_tokens
+        self.invocation_count += 1
+        self._last_runtime_result = result
 
     def queue_for_batch(
         self,
@@ -1048,6 +1132,12 @@ class Agent(ABC):
                 duration_seconds=duration,
                 cost=self._calculate_cost(input_tokens, output_tokens, cache_creation, cache_read),
                 success=True,
+                runtime=self.runtime.name if self.runtime is not None else "anthropic",
+                trace_id=(
+                    self._last_runtime_result.trace_id
+                    if self._last_runtime_result is not None
+                    else None
+                ),
             )
 
             return response, metrics

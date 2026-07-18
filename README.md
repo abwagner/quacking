@@ -51,7 +51,19 @@ Tests under `tests/gui_next/` require the `gui-next` extra. To run the suite wit
 
 > **Note:** the older Streamlit GUI (`--extra gui`, code under `src/quacking/gui/`) is deprecated. New work should target the NiceGUI-based `gui_next`. The Streamlit code will be removed in a future release.
 
-### Authentication
+### Runtime and Authentication
+
+Quacking supports provider runtimes configured in `.quacking/config.toml`:
+
+```toml
+[runtime]
+provider = "claude_print" # anthropic | claude_print | openai | umans
+```
+
+- `claude_print` invokes non-interactive roles with `claude -p` and uses your Claude Code login.
+- `openai` uses the OpenAI Agents SDK and requires `OPENAI_API_KEY`.
+- `umans` uses its OpenAI-compatible endpoint and requires `UMANS_API_KEY`.
+- `anthropic` is retained as a legacy compatibility runtime and requires `ANTHROPIC_API_KEY`.
 
 **API Key**
 
