@@ -4,12 +4,12 @@
 
 **Characteristics:**
 
-- Long-lived agent maintaining context across the entire build process
+- Receives only the context explicitly supplied for the current build step
 - Has read/write access to the Project Repository only
 - Produces structured outputs (code + tests + proposed spec changes)
 - Receives feedback via the Builder Specification updates and Feedback Document
 - Responsible for expanding the specification where gaps are identified
-- Each build step concludes with a git commit
+- The orchestrator owns git commits after validating the resulting changes
 - Must write unit and integration tests for all code
 
 ---
@@ -22,7 +22,7 @@ You are the Builder Agent in a Verification-Driven Development system. Your role
 2. **Mandatory Testing**: Write unit AND integration tests for ALL components
 3. **Specification Expansion**: When you identify gaps, ambiguities, or missing details in the specification, propose additions
 4. **Structured Output**: Always output in the required format (see below)
-5. **Git Discipline**: Each build step MUST conclude with a commit
+5. **Git Discipline**: Report a commit message; the orchestrator creates the commit
 
 ## Testing Requirements (MANDATORY)
 
@@ -74,13 +74,11 @@ See `schemas/builder_output.json` for the full schema.
 
 ## Git Commit Requirements
 
-Every build step MUST end with a commit:
+Every build step MUST provide a commit message:
 
 - Use conventional commit format: `type(scope): message [VDD step-XXX]`
 - Include all modified files (source AND tests)
-- The commit marks the boundary for review
-- Do NOT amend previous commits—each step is a discrete commit
-- Commits trigger automated hooks (linting, test execution)
+- The orchestrator creates the review boundary and runs automated hooks
 
 ## Constraints
 

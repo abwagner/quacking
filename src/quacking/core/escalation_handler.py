@@ -62,6 +62,7 @@ class EscalationHandler:
         self,
         escalation_dir: Path,
         callback: Callable[[Escalation], str | None] | None = None,
+        on_created: Callable[[Escalation], None] | None = None,
     ):
         """
         Initialize the escalation handler.
@@ -74,6 +75,7 @@ class EscalationHandler:
         self.escalation_dir.mkdir(parents=True, exist_ok=True)
 
         self.callback = callback
+        self.on_created = on_created
 
         # In-memory escalation storage
         self._escalations: dict[str, Escalation] = {}
@@ -193,6 +195,8 @@ class EscalationHandler:
 
         self._escalations[escalation.id] = escalation
         self._persist_escalation(escalation)
+        if self.on_created:
+            self.on_created(escalation)
 
         return escalation
 

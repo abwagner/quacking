@@ -211,8 +211,8 @@ def run(ctx: click.Context, spec: str | None, resume: bool, dry_run: bool, cc_bu
     if cc_sdk_transport is not None:
         config.cc_sdk_transport = cc_sdk_transport
 
-    # Check for API key
-    if not config.anthropic_api_key:
+    # Anthropic credentials are only required for the legacy direct runtime.
+    if config.runtime.provider == "anthropic" and not config.anthropic_api_key:
         console.print("[red]Error:[/red] ANTHROPIC_API_KEY not set")
         console.print("Set the environment variable or add it to your config")
         sys.exit(1)
@@ -1689,8 +1689,8 @@ async def _run_daemon(
         console.print(f"[cyan]Starting orchestration for project {project_name}[/cyan]")
 
         try:
-            # Check API key first
-            if not config.anthropic_api_key:
+            # Anthropic credentials are only required for the legacy direct runtime.
+            if config.runtime.provider == "anthropic" and not config.anthropic_api_key:
                 raise ValueError(
                     "ANTHROPIC_API_KEY not set. Export the environment variable first."
                 )

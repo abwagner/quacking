@@ -195,6 +195,30 @@ class ModelConfig:
 
 
 @dataclass
+class AgentRuntimeConfig:
+    """Select the transport used for role invocations."""
+
+    provider: str = "anthropic"
+    claude_executable: str = "claude"
+    timeout_seconds: float = 900.0
+    openai_api_key: str = ""
+    openai_base_url: str | None = None
+    umans_api_key: str = ""
+    umans_base_url: str = "https://api.code.umans.ai/v1"
+
+
+@dataclass
+class PlaneTrackingConfig:
+    """Optional Plane synchronization settings."""
+
+    enabled: bool = False
+    base_url: str = "https://plane.swagner.tech"
+    workspace: str = ""
+    project_id: str = ""
+    api_key: str = ""
+
+
+@dataclass
 class PlanningAgentConfig:
     """Configuration for the Planning Agent."""
 
@@ -405,6 +429,8 @@ class QuackingConfig:
 
     # Models
     models: ModelConfig = field(default_factory=ModelConfig)
+    runtime: AgentRuntimeConfig = field(default_factory=AgentRuntimeConfig)
+    plane: PlaneTrackingConfig = field(default_factory=PlaneTrackingConfig)
 
     # Agent settings
     planning: PlanningAgentConfig = field(default_factory=PlanningAgentConfig)
@@ -524,6 +550,27 @@ class QuackingConfig:
                 planning=models.get("planning", config.models.planning),
                 spec_manager=models.get("spec_manager", config.models.spec_manager),
                 analysis=models.get("analysis", config.models.analysis),
+            )
+
+        if "runtime" in data:
+            runtime = data["runtime"]
+            config.runtime = AgentRuntimeConfig(
+                provider=runtime.get("provider", config.runtime.provider),
+                claude_executable=runtime.get(
+                    "claude_executable", config.runtime.claude_executable
+                ),
+                timeout_seconds=runtime.get("timeout_seconds", config.runtime.timeout_seconds),
+                openai_api_key=runtime.get("openai_api_key", config.runtime.openai_api_key),
+                openai_base_url=runtime.get("openai_base_url", config.runtime.openai_base_url),
+                umans_api_key=runtime.get("umans_api_key", config.runtime.umans_api_key),
+                umans_base_url=runtime.get("umans_base_url", config.runtime.umans_base_url),
+            )
+
+        if "plane" in data:
+            plane = data["plane"]
+            config.plane = PlaneTrackingConfig(
+                enabled=plane.get("enabled", False), base_url=plane.get("base_url", config.plane.base_url),
+                workspace=plane.get("workspace", ""), project_id=plane.get("project_id", ""),
             )
 
         # Agent settings
@@ -694,6 +741,15 @@ class QuackingConfig:
         if cc_sdk_env := os.environ.get("QUACKING_CC_SDK_TRANSPORT"):
             config.cc_sdk_transport = cc_sdk_env.lower() in ("true", "1", "yes")
 
+        if runtime_provider := os.environ.get("QUACKING_AGENT_RUNTIME"):
+            config.runtime.provider = runtime_provider
+        if openai_api_key := os.environ.get("OPENAI_API_KEY"):
+            config.runtime.openai_api_key = openai_api_key
+        if umans_api_key := os.environ.get("UMANS_API_KEY"):
+            config.runtime.umans_api_key = umans_api_key
+        config.plane.api_key = os.environ.get("PLANE_API_KEY", config.plane.api_key)
+        config.plane.workspace = os.environ.get("PLANE_WORKSPACE", config.plane.workspace)
+
         # CC Builder mode
         if cc_builder_env := os.environ.get("QUACKING_CC_BUILDER"):
             if cc_builder_env.lower() in ("1", "true", "yes"):
@@ -715,7 +771,17 @@ class QuackingConfig:
         errors = []
 
         if not self.anthropic_api_key:
-            errors.append("ANTHROPIC_API_KEY not set")
+            if self.runtime.provider == "anthropic":
+                errors.append("ANTHROPIC_API_KEY not set")
+
+        if self.runtime.provider not in {"anthropic", "claude_print", "openai", "umans"}:
+            errors.append(f"Unknown agent runtime provider: {self.runtime.provider}")
+        if self.runtime.provider == "openai" and not self.runtime.openai_api_key:
+            errors.append("OPENAI_API_KEY not set")
+        if self.runtime.provider == "umans" and not self.runtime.umans_api_key:
+            errors.append("UMANS_API_KEY not set")
+        if self.plane.enabled and not all((self.plane.workspace, self.plane.project_id, self.plane.api_key)):
+            errors.append("Plane tracking requires workspace, project_id, and PLANE_API_KEY")
 
         if not self.project_id:
             errors.append("project_id not configured")
@@ -743,6 +809,13 @@ class QuackingConfig:
                 "planning": self.models.planning,
                 "spec_manager": self.models.spec_manager,
                 "analysis": self.models.analysis,
+            },
+            "runtime": {
+                "provider": self.runtime.provider,
+                "claude_executable": self.runtime.claude_executable,
+                "timeout_seconds": self.runtime.timeout_seconds,
+                "openai_base_url": self.runtime.openai_base_url,
+                "umans_base_url": self.runtime.umans_base_url,
             },
             "agents": {
                 "planning": {

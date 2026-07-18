@@ -18,6 +18,8 @@ from quacking.agents.base import AgentError, AgentMetrics, set_transcript_dir
 from quacking.agents.builder import BuilderAgent, FileChange
 from quacking.agents.code_reviewer import CodeReviewerAgent
 from quacking.agents.planning import PlanningAgent, PlanningResult
+from quacking.agents.prompts import load_role_prompt
+from quacking.agents.runtime import AgentDefinition, AgentRuntime
 from quacking.agents.spec_manager import SpecManagerAgent
 from quacking.agents.spec_reviewer import SpecReviewerAgent
 from quacking.core.batch_api import BatchAPIClient
@@ -44,6 +46,7 @@ from quacking.core.models import (
 )
 from quacking.core.persistence import PersistentOrchestrator, WALEntry
 from quacking.core.work_scheduler import SchedulerError, WorkScheduler
+from quacking.core.work_tracker import PlaneWorkTracker, TrackerEvent
 from quacking.tracking.database import TrackingDatabase
 from quacking.tracking.metrics import MetricsTracker
 
@@ -152,7 +155,15 @@ class VDDOrchestrator:
         )
         self.history_mgr = HistoryManager(self.quacking_data_dir, self.project_id)
         self.ci_mgr = CIManager(self.proj_repo)
-        self.escalation_handler = EscalationHandler(self.quacking_data_dir / "escalations")
+        self.work_tracker: PlaneWorkTracker | None = None
+        if config.plane.enabled:
+            self.work_tracker = PlaneWorkTracker(
+                self.quacking_data_dir / "plane-outbox.db", config.plane.base_url,
+                config.plane.workspace, config.plane.project_id, config.plane.api_key,
+            )
+        self.escalation_handler = EscalationHandler(
+            self.quacking_data_dir / "escalations", on_created=self._track_escalation
+        )
 
         # WAL persistence for crash recovery
         self.persistence = PersistentOrchestrator(self.quacking_data_dir)
@@ -185,6 +196,8 @@ class VDDOrchestrator:
 
         # Batch API support (50% cost savings)
         self.use_batch_api = config.use_batch_api
+        if config.runtime.provider != "anthropic":
+            self.use_batch_api = False
         self._batch_client: BatchAPIClient | None = None
         if self.use_batch_api:
             self._batch_client = BatchAPIClient(
@@ -244,9 +257,55 @@ class VDDOrchestrator:
     # AGENT PROPERTIES (lazy initialization)
     # =========================================================================
 
+    def _track_escalation(self, escalation: Any) -> None:
+        """Queue external human visibility without giving agents Plane access."""
+        if self.work_tracker is None:
+            return
+        self.work_tracker.enqueue(
+            TrackerEvent(
+                key=f"escalation:{escalation.id}", title=f"Quacking escalation {escalation.id}",
+                description=f"## Question\n{escalation.question}\n\n## Context\n{escalation.context}",
+            )
+        )
+
+    def _runtime_for(self, role: str) -> tuple[AgentRuntime | None, AgentDefinition | None]:
+        """Build the selected invocation runtime and a role definition."""
+        if self.config.runtime.provider == "anthropic":
+            return None, None
+        if self.config.runtime.provider == "claude_print":
+            from quacking.agents.claude_print import ClaudePrintRuntime
+
+            runtime = ClaudePrintRuntime(
+                executable=self.config.runtime.claude_executable,
+                default_timeout_seconds=self.config.runtime.timeout_seconds,
+            )
+            return runtime, AgentDefinition(role=role, prompt_id=role)
+        if self.config.runtime.provider == "openai":
+            from quacking.agents.openai_runtime import OpenAIAgentsRuntime
+
+            runtime = OpenAIAgentsRuntime(
+                api_key=self.config.runtime.openai_api_key,
+                base_url=self.config.runtime.openai_base_url,
+                timeout_seconds=self.config.runtime.timeout_seconds,
+            )
+            return runtime, AgentDefinition(role=role, prompt_id=role)
+        if self.config.runtime.provider == "umans":
+            from quacking.agents.openai_runtime import OpenAICompatibleRuntime
+
+            runtime = OpenAICompatibleRuntime(
+                api_key=self.config.runtime.umans_api_key,
+                base_url=self.config.runtime.umans_base_url,
+                timeout_seconds=self.config.runtime.timeout_seconds,
+            )
+            return runtime, AgentDefinition(role=role, prompt_id=role)
+        raise OrchestratorError(
+            f"Runtime provider '{self.config.runtime.provider}' is not implemented yet"
+        )
+
     @property
     def planning_agent(self) -> PlanningAgent:
         if self._planning_agent is None:
+            runtime, definition = self._runtime_for("planning")
             self._planning_agent = PlanningAgent(
                 model=self.config.models.planning,
                 api_key=self.config.anthropic_api_key,
@@ -255,6 +314,9 @@ class VDDOrchestrator:
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
                 use_cc_sdk_transport=self.config.cc_sdk_transport,
+                runtime=runtime,
+                definition=definition,
+                system_prompt=load_role_prompt("planning"),
             )
             self._planning_agent._on_rate_limit = self._handle_rate_limit
         return self._planning_agent
@@ -262,6 +324,7 @@ class VDDOrchestrator:
     @property
     def builder_agent(self) -> BuilderAgent:
         if self._builder_agent is None:
+            runtime, definition = self._runtime_for("builder")
             max_tokens = self.config.builder.max_tokens_per_step
             if max_tokens is None:
                 max_tokens = get_model_max_output_tokens(self.config.models.builder)
@@ -277,6 +340,9 @@ class VDDOrchestrator:
                     4096, get_model_max_output_tokens(self.config.models.analysis)
                 ),
                 use_cc_sdk_transport=self.config.cc_sdk_transport,
+                runtime=runtime,
+                definition=definition,
+                system_prompt=load_role_prompt("builder"),
             )
             self._builder_agent._on_rate_limit = self._handle_rate_limit
         return self._builder_agent
@@ -295,13 +361,14 @@ class VDDOrchestrator:
     @property
     def active_builder(self) -> Any:
         """Return the active builder agent (CC or standard based on config)."""
-        if self.config.cc_builder.enabled:
+        if self.config.runtime.provider == "anthropic" and self.config.cc_builder.enabled:
             return self.cc_builder_agent
         return self.builder_agent
 
     @property
     def spec_reviewer(self) -> SpecReviewerAgent:
         # Always create fresh instance (ephemeral)
+        runtime, definition = self._runtime_for("spec_reviewer")
         agent = SpecReviewerAgent(
             model=self.config.models.reviewer,
             api_key=self.config.anthropic_api_key,
@@ -310,6 +377,9 @@ class VDDOrchestrator:
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
             use_cc_sdk_transport=self.config.cc_sdk_transport,
+            runtime=runtime,
+            definition=definition,
+            system_prompt=load_role_prompt("spec_reviewer"),
         )
         agent._on_rate_limit = self._handle_rate_limit
         return agent
@@ -317,6 +387,7 @@ class VDDOrchestrator:
     @property
     def code_reviewer(self) -> CodeReviewerAgent:
         # Always create fresh instance (ephemeral)
+        runtime, definition = self._runtime_for("code_reviewer")
         agent = CodeReviewerAgent(
             model=self.config.models.reviewer,
             api_key=self.config.anthropic_api_key,
@@ -325,6 +396,9 @@ class VDDOrchestrator:
             batch_client=self._batch_client,
             use_batch_api=self.use_batch_api,
             use_cc_sdk_transport=self.config.cc_sdk_transport,
+            runtime=runtime,
+            definition=definition,
+            system_prompt=load_role_prompt("code_reviewer"),
         )
         agent._on_rate_limit = self._handle_rate_limit
         return agent
@@ -332,12 +406,16 @@ class VDDOrchestrator:
     @property
     def spec_manager(self) -> SpecManagerAgent:
         if self._spec_manager is None:
+            runtime, definition = self._runtime_for("spec_manager")
             self._spec_manager = SpecManagerAgent(
                 model=self.config.models.spec_manager,
                 api_key=self.config.anthropic_api_key,
                 batch_client=self._batch_client,
                 use_batch_api=self.use_batch_api,
                 use_cc_sdk_transport=self.config.cc_sdk_transport,
+                runtime=runtime,
+                definition=definition,
+                system_prompt=load_role_prompt("spec_manager"),
             )
             self._spec_manager._on_rate_limit = self._handle_rate_limit
         return self._spec_manager
@@ -743,6 +821,12 @@ class VDDOrchestrator:
     async def _tick(self) -> None:
         """Single iteration of the orchestration loop."""
         log = getattr(self, "_log", lambda x: None)
+
+        if self.work_tracker is not None:
+            try:
+                await asyncio.to_thread(self.work_tracker.flush)
+            except Exception as error:
+                self._logger.warning("plane_tracker_sync_failed", error=str(error))
 
         # Check for pending escalations
         if self.escalation_handler.has_blocking_escalations():
